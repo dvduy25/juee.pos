@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import type { ClientSession } from 'mongoose';
@@ -7,6 +8,8 @@ import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, type Scope } from '../middleware/business-access';
 import { BookingRequest, Branch, Subscription, Tenant, bookingRequestStates } from '../models';
+import { bookingCoverPath, readBookingCover, serveBookingCover } from '../services/booking-cover';
+import { productImageLimits } from '../services/product-image';
 import { idempotent } from '../services/sales';
 import { businessAccessStatus } from '../services/tenants';
 import { mongoId } from '../utils/db';
@@ -17,6 +20,7 @@ const pageSize = 30;
 const unavailable = 'Chi nhánh hiện không nhận đặt trước qua link này.';
 const addressPart = z.string().max(90).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-f0-9]{24})?$/i)
   .transform(value => value.toLowerCase());
+const coverVersion = z.string().regex(/^[a-f0-9]{32}$/);
 const bookingInput = z.object({
   guestName: label,
   phone: accountPhone,
@@ -48,14 +52,15 @@ async function publicBranch(scope: Scope, session?: ClientSession) {
   const branchFilter = { _id: scope.branchId, tenantId: scope.tenantId, onlineBookingEnabled: true };
   const branch = session
     ? await Branch.findOneAndUpdate(branchFilter, { $set: { writeToken: randomUUID() } }, { session, timestamps: false }).select('name mode').lean()
-    : await Branch.findOne(branchFilter).select('name mode').lean();
+    : await Branch.findOne(branchFilter).select('name mode bookingCoverVersion').lean();
   if (!branch) throw new NotFoundException(unavailable);
   const tenant = await Tenant.findOne({ _id: scope.tenantId, locked: { $ne: true } }).select('name').session(session ?? null).lean();
   const subscription = await Subscription.findOne({ tenantId: scope.tenantId }).select('status').session(session ?? null).lean();
   if (!tenant || businessAccessStatus(subscription?.status) !== 'ACTIVE') {
     throw new NotFoundException(unavailable);
   }
-  return { storeName: tenant.name, branchName: branch.name, mode: branch.mode };
+  return { storeName: tenant.name, branchName: branch.name, mode: branch.mode,
+    coverUrl: bookingCoverPath(scope, branch.bookingCoverVersion) };
 }
 
 @Controller('bookings/:store/:branch')
@@ -63,6 +68,14 @@ export class PublicBookingsController {
   @Get()
   async info(@Param('store') store: string, @Param('branch') branch: string) {
     return publicBranch(await bookingScope(store, branch));
+  }
+
+  @Get('cover/:version')
+  async cover(@Param('store') store: string, @Param('branch') branch: string, @Param('version') rawVersion: string) {
+    const version = read(coverVersion, rawVersion);
+    const scope = await bookingScope(store, branch);
+    await publicBranch(scope);
+    return serveBookingCover(scope, version, true);
   }
 
   @Post()
@@ -98,7 +111,8 @@ export class BookingRequestsController {
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1)
       .select('guestName phone startsAt endsAt partySize note createdAt').lean();
     const bookingPath = `/dat-truoc/${tenant.bookingSlug ?? scope.tenantId}/${branch.bookingSlug ?? scope.branchId}`;
-    return { enabled: !!branch.onlineBookingEnabled, bookingPath, items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
+    return { enabled: !!branch.onlineBookingEnabled, bookingPath, coverVersion: branch.bookingCoverVersion,
+      items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
   }
 
   @Patch('settings')
@@ -109,6 +123,38 @@ export class BookingRequestsController {
       const { scope } = await access(req, tenantId, branchId, 'bookings.configure', session);
       await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId }, { $set: { onlineBookingEnabled: enabled } }, { session });
       return { enabled };
+    });
+  }
+
+  @Get('cover/:version')
+  async previewCover(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Param('version') version: string) {
+    const { scope } = await access(req, tenantId, branchId, 'bookings.configure');
+    return serveBookingCover(scope, read(coverVersion, version));
+  }
+
+  @Patch('cover')
+  @UseInterceptors(FileInterceptor('image', { limits: productImageLimits }))
+  async saveCover(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string,
+    @UploadedFile() file?: { buffer: Buffer }) {
+    verifyOrigin(req);
+    await access(req, tenantId, branchId, 'bookings.configure');
+    const cover = await readBookingCover(file);
+    return transaction(async session => {
+      const { scope } = await access(req, tenantId, branchId, 'bookings.configure', session);
+      await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId },
+        { $set: { bookingCoverVersion: cover.version, bookingCoverBytes: cover.bytes } }, { session });
+      return { coverVersion: cover.version };
+    });
+  }
+
+  @Delete('cover')
+  async removeCover(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string) {
+    verifyOrigin(req);
+    return transaction(async session => {
+      const { scope } = await access(req, tenantId, branchId, 'bookings.configure', session);
+      await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId },
+        { $unset: { bookingCoverVersion: 1, bookingCoverBytes: 1 } }, { session });
+      return { coverVersion: null };
     });
   }
 

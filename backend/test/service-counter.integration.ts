@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import mongoose from 'mongoose';
+import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
 import { AuditLog, Bill, BookingRequest, Branch, HotelBooking, IdempotencyRecord, MemberPayment, Membership, Order, OutboxEvent, Payment, Product,
   ProductVariant, PurchaseReceipt, Refund, Subscription, Tenant, TicketSale, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
@@ -33,8 +34,9 @@ test('service branches sell warehouse goods from reception and account for them 
   const tenantIds: string[] = [legacySite.id];
   const request = (route: string, method = 'GET', body?: unknown, token?: string, key = randomUUID()) =>
     fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
-      method, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(5000),
-      headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key, ...(token && { Authorization: `Bearer ${token}` }) },
+      method, body: body instanceof FormData ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      headers: { Origin: origin, ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        'Idempotency-Key': key, ...(token && { Authorization: `Bearer ${token}` }) },
     });
   const expectJson = async (response: Response, status = 201) => {
     assert.equal(response.status, status, await response.clone().text());
@@ -205,6 +207,7 @@ test('service branches sell warehouse goods from reception and account for them 
         const oldLink = `/bookings/${site.id}/${branchId}`;
         const queuePath = `${root}/booking-requests`;
         const settings = `${queuePath}/settings`;
+        const cover = `${queuePath}/cover`;
         assert.equal((await request(publicLink)).status, 404);
         assert.equal((await request(queuePath)).status, 401);
         const delegatedCredentials = { email: `booking-${randomUUID()}@example.com`, password: credentials.password };
@@ -214,8 +217,35 @@ test('service branches sell warehouse goods from reception and account for them 
         await Membership.create({ tenantId: scope.tenantId, userId: delegatedUser.id, role: 'MANAGER', branchIds: [scope.branchId] });
         const { accessToken: delegated } = await expectJson(await request('/auth/login', 'POST', delegatedCredentials));
         assert.equal((await request(settings, 'PATCH', { enabled: true }, delegated)).status, 403);
+        async function coverForm(background: string) {
+          const bytes = await sharp({ create: { width: 1600, height: 900, channels: 3, background } }).png().toBuffer();
+          const form = new FormData();
+          form.set('image', new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'cover.png');
+          return form;
+        }
+        assert.equal((await request(cover, 'PATCH', await coverForm('#274f42'), delegated)).status, 403);
         await expectJson(await request(settings, 'PATCH', { enabled: true }, manager), 200);
         assert.deepEqual(await expectJson(await request(publicLink), 200), { storeName: site.name, branchName: 'Quầy chính', mode });
+        await expectJson(await request(settings, 'PATCH', { enabled: false }, manager), 200);
+        const firstCover = await expectJson(await request(cover, 'PATCH', await coverForm('#274f42'), manager), 200);
+        const firstPublicCover = `${oldLink}/cover/${firstCover.coverVersion}`;
+        assert.equal((await request(firstPublicCover)).status, 404);
+        assert.equal((await request(`${cover}/${firstCover.coverVersion}`, 'GET', undefined, delegated)).status, 403);
+        const preview = await request(`${cover}/${firstCover.coverVersion}`, 'GET', undefined, manager);
+        assert.equal(preview.status, 200);
+        assert.equal(preview.headers.get('content-type'), 'image/webp');
+        assert.equal((await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).width, 1440);
+        await expectJson(await request(settings, 'PATCH', { enabled: true }, manager), 200);
+        assert.equal((await expectJson(await request(publicLink), 200)).coverUrl, '/api/v1' + firstPublicCover);
+        assert.equal((await request(firstPublicCover)).status, 200);
+        const nextCover = await expectJson(await request(cover, 'PATCH', await coverForm('#694d37'), manager), 200);
+        assert.notEqual(nextCover.coverVersion, firstCover.coverVersion);
+        assert.equal((await request(firstPublicCover)).status, 404);
+        const nextPublicCover = `${oldLink}/cover/${nextCover.coverVersion}`;
+        assert.equal((await request(nextPublicCover)).status, 200);
+        await expectJson(await request(cover, 'DELETE', undefined, manager), 200);
+        assert.equal((await request(nextPublicCover)).status, 404);
+        assert.equal((await expectJson(await request(publicLink), 200)).coverUrl, undefined);
         const submission = { guestName: 'Khách đặt trước', phone: '0901234567', partySize: 2, note: 'Đến sớm',
           startsAt: new Date(Date.now() + 86_400_000).toISOString(), endsAt: new Date(Date.now() + 90_000_000).toISOString() };
         assert.equal((await request(publicLink, 'POST', { ...submission, endsAt: submission.startsAt })).status, 400);

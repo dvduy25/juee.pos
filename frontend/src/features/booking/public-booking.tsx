@@ -9,7 +9,7 @@ import type { Branch } from '@/types/business';
 import { usesTables } from '@/types/business';
 import { TableBooking } from './table-booking';
 
-type BookingInfo = { storeName: string; branchName: string; mode: Branch['mode'] };
+type BookingInfo = { storeName: string; branchName: string; mode: Branch['mode']; coverUrl?: string };
 
 export function PublicBooking({ tenantId, branchId }: { tenantId: string; branchId: string }) {
   const { t } = useLanguage();
@@ -46,6 +46,8 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<{ startsAt: string; partySize: number }>();
   const [error, setError] = useState('');
+  const [failedCover, setFailedCover] = useState<string>();
+  const coverUrl = info.coverUrl === failedCover ? undefined : info.coverUrl;
   const submitting = useRef(false);
   const lastAttempt = useRef<{ payload: string; key: string }>(undefined);
   const hotel = info.mode === 'HOTEL';
@@ -82,7 +84,8 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
   }
 
   if (usesTables(info.mode)) return <TableBooking storeName={info.storeName} branchName={info.branchName}
-    today={today} pending={pending} error={error} sent={sent} onSubmit={send}/>;
+    today={today} pending={pending} error={error} sent={sent} onSubmit={send}
+    coverUrl={coverUrl} onCoverError={() => setFailedCover(coverUrl)}/>;
 
   return <div className="booking-public-grid">
     <section className="booking-public-intro">
@@ -90,7 +93,8 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
       <p className="booking-store-name">{info.storeName}</p>
       <h1>{t(title)}</h1>
       <p className="booking-branch-name"><MapPin size={17} aria-hidden="true"/>{info.branchName}</p>
-      <p>{t("Chi nhánh sẽ liên hệ qua số điện thoại bạn cung cấp để xác nhận.")}</p>
+      <p className="muted">{t("Chi nhánh sẽ liên hệ qua số điện thoại bạn cung cấp để xác nhận.")}</p>
+      {coverUrl && <img className="booking-public-cover" src={coverUrl} alt="" decoding="async" onError={() => setFailedCover(coverUrl)}/>}
     </section>
     {sent ? <section className="card booking-public-card" role="status">
       <span className="booking-public-icon"><Check size={26} aria-hidden="true"/></span>

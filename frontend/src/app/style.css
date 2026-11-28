@@ -127,20 +127,22 @@ small { display: block; color: var(--muted); }
   .branch-selection-mobile-picker { display: grid; gap: 6px; }
   .branch-selection-mobile-picker select { width: 100%; font-size: 16px; }
 }
-.booking-page { min-height: 100dvh; padding: 0 var(--page-gutter) 42px; color: var(--ink);
+.booking-page { --booking-content-width: calc(var(--workspace-content-width) - 2 * var(--page-gutter));
+  min-height: 100dvh; padding: 0 var(--page-gutter) 42px; color: var(--ink);
   background: radial-gradient(ellipse at 12% 0%, var(--tint), transparent 62%), var(--surface); }
 .booking-public-header { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  max-width: 1000px; margin-inline: auto; min-height: 68px; border-bottom: 1px solid var(--line); }
+  max-width: var(--booking-content-width); margin-inline: auto; min-height: 68px; border-bottom: 1px solid var(--line); }
 .booking-public-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); align-items: start;
-  gap: clamp(24px, 6vw, 76px); max-width: 1000px; margin: clamp(28px, 6vw, 80px) auto 0; }
+  gap: clamp(24px, 6vw, 76px); max-width: var(--booking-content-width); margin: clamp(28px, 6vw, 80px) auto 0; }
 .booking-public-intro { display: grid; justify-items: start; gap: 12px; overflow-wrap: anywhere; }
 .booking-public-icon { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px;
   color: var(--accent); background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent), var(--line) 77%); }
 .booking-store-name { font-weight: 700; color: var(--accent); }
 .booking-public-intro h1 { font-size: clamp(34px, 5vw, 58px); }
-.booking-public-intro p:last-child, .booking-public-card > p { color: var(--muted); }
+.booking-public-card > p { color: var(--muted); }
 .booking-branch-name { display: flex; align-items: center; gap: 8px; }
 .booking-branch-name svg { flex-shrink: 0; }
+.booking-public-cover { width: 100%; max-height: 355px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 16px; }
 .booking-public-card.card { padding: clamp(18px, 3.6vw, 32px); border-radius: 18px; box-shadow: 0 12px 38px #19243a0c; }
 .booking-public-card > .booking-public-icon { margin-bottom: 16px; }
 .booking-public-card .button { justify-self: start; gap: 16px; min-height: 44px; }
@@ -148,8 +150,11 @@ small { display: block; color: var(--muted); }
 .booking-field-grid input { min-width: 0; }
 .booking-unavailable { max-width: 460px; margin: 42px auto 0; display: grid; gap: 14px; justify-items: start; }
 .booking-unavailable .skeleton { width: 100%; }
-.booking-admin, .booking-link, .booking-queue { display: grid; gap: 14px; }
-.booking-link h2, .booking-queue h2 { margin-bottom: 4px; }
+.booking-admin, .booking-link, .booking-cover-settings, .booking-queue { display: grid; gap: 14px; }
+.booking-link h2, .booking-cover-settings h2, .booking-queue h2 { margin-bottom: 4px; }
+.booking-cover-settings form { justify-items: start; }
+.booking-cover-settings form label { width: min(100%, 460px); }
+.booking-cover-preview { width: min(100%, 300px); max-height: 180px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; }
 .booking-link-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .booking-link-controls input { flex: 1 1 230px; min-width: 0; }
 .booking-link-controls small { flex-basis: 100%; }

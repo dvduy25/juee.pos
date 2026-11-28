@@ -12,7 +12,6 @@ main.booking-page--table {
 
 .booking-page--table .booking-public-header {
   min-height: 62px;
-  max-width: 1100px;
 }
 
 .booking-page--table .booking-public-header .brand {
@@ -24,7 +23,7 @@ main.booking-page--table {
   grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
   align-items: start;
   gap: clamp(20px, 4vw, 52px);
-  max-width: 1100px;
+  max-width: var(--booking-content-width);
   margin: clamp(18px, 4vw, 52px) auto 0;
 }
 
@@ -68,21 +67,11 @@ main.booking-page--table {
 }
 
 .table-booking-photo {
-  display: flex;
-  justify-content: flex-end;
-  align-items: flex-end;
-  min-height: clamp(250px, 33vw, 395px);
-  margin: 0;
-  padding: 12px;
-  background: #775b42 url('/juee-site/assets/restaurant-service.webp') 44% center / cover no-repeat;
-}
-
-.table-booking-photo figcaption {
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: #201c15dc;
-  color: #fff8ef;
-  font-size: 11px;
+  display: block;
+  width: 100%;
+  max-height: 395px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
 }
 
 .table-booking-panel {
@@ -260,9 +249,12 @@ main.booking-page--table {
   }
 
   .table-booking-venue {
+    border-radius: 16px;
+  }
+
+  .table-booking-venue--with-cover {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-    border-radius: 16px;
   }
 
   .table-booking-venue-copy {
@@ -275,9 +267,9 @@ main.booking-page--table {
   }
 
   .table-booking-photo {
-    min-height: 0;
-    padding: 6px;
-    background-position: 38% center;
+    height: 100%;
+    min-width: 0;
+    aspect-ratio: auto;
   }
 
   .table-booking-panel {

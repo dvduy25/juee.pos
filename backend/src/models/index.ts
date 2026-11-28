@@ -75,6 +75,8 @@ const branches = new Schema({
   bankAccount: { type: new Schema({ bank: String, account: String, holder: String }, { _id: false }) },
   retailTaxBps: { type: Number, min: 0, max: 10000, validate: Number.isInteger },
   onlineBookingEnabled: { type: Boolean, default: false },
+  bookingCoverVersion: String,
+  bookingCoverBytes: { type: Buffer, select: false },
 }, { collection: 'Branch', timestamps: true });
 branches.index({ tenantId: 1, bookingSlug: 1 }, bookingSlugIndex);
 export const Branch = model('Branch', branches);

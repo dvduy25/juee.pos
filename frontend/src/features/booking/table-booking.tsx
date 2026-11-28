@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, CalendarDays, Check, ChevronDown, MapPin, Minus, Plus, UsersRound } from 'lucide-react';
 import { useLanguage } from '@/i18n/language';
 
-export function TableBooking({ storeName, branchName, today, pending, error, sent, onSubmit }: {
+export function TableBooking({ storeName, branchName, today, pending, error, sent, onSubmit, coverUrl, onCoverError }: {
   storeName: string;
   branchName: string;
   today: string;
@@ -12,6 +12,8 @@ export function TableBooking({ storeName, branchName, today, pending, error, sen
   error: string;
   sent?: { startsAt: string; partySize: number };
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  coverUrl?: string;
+  onCoverError: () => void;
 }) {
   const { language, t } = useLanguage();
   const [partySize, setPartySize] = useState('1');
@@ -23,13 +25,13 @@ export function TableBooking({ storeName, branchName, today, pending, error, sen
   }
 
   return <div className="table-booking">
-    <div className="table-booking-venue">
+    <div className={coverUrl ? 'table-booking-venue table-booking-venue--with-cover' : 'table-booking-venue'}>
       <div className="table-booking-venue-copy">
         <p>{storeName}</p>
         <h1>{t("Đặt bàn")}</h1>
         <span><MapPin size={17} aria-hidden="true"/>{branchName}</span>
       </div>
-      <figure className="table-booking-photo"><figcaption>{t("Ảnh minh họa")}</figcaption></figure>
+      {coverUrl && <img className="table-booking-photo" src={coverUrl} alt="" decoding="async" onError={onCoverError}/>}
     </div>
     {sent ? <section className="table-booking-panel table-booking-confirmation">
       <span className="table-booking-confirmation-icon"><Check size={25} aria-hidden="true"/></span>

@@ -7,11 +7,12 @@ import { Pager, State } from '@/components/business-ui';
 import { useBusiness } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
 import { api } from '@/services/api-client';
+import { BookingCoverSettings } from './booking-cover-settings';
 
 const statuses = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', DECLINED: 'Đã từ chối' } as const;
 type Status = keyof typeof statuses;
 type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number; note?: string };
-type BookingQueue = { enabled: boolean; bookingPath?: string; items: Booking[]; hasMore: boolean };
+type BookingQueue = { enabled: boolean; bookingPath?: string; coverVersion?: string; items: Booking[]; hasMore: boolean };
 
 export function BookingRequests() {
   const { branch, role, root, tenantId } = useBusiness();
@@ -73,6 +74,8 @@ export function BookingRequests() {
         </div>}
       </>}
     </section>
+    {role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}
+      onChange={() => client.invalidateQueries({ queryKey })}/>}
     <section className="card booking-queue">
       <h2><CalendarDays size={19} aria-hidden="true"/>{t("Yêu cầu đặt trước")}</h2>
       <div className="status-filters" role="group" aria-label={t("Trạng thái đặt trước")}>
