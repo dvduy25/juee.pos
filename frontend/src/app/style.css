@@ -8,6 +8,7 @@
   --ink: #19243a; --muted: #56637a; --line: #e1e6f0; --field-line: #c9d2e2;
   --panel: #fff; --surface: #f4f6fb; --on-accent: #fff;
   --page-gutter: clamp(15px, 2.4vw, 38px); --header-height: 64px;
+  --workspace-content-width: 1560px;
   --radius: 12px; --floating-shadow: 0 20px 48px #14213429;
 }
 :root, [data-theme] {
@@ -80,7 +81,7 @@ small { display: block; color: var(--muted); }
 .setup-form-heading h1 { margin: 0; }
 .setup-form-heading h1:focus { outline: none; }
 .setup-form .button { justify-self: start; }
-.branch-selection-content { max-width: 1150px; }
+.branch-selection-content { width: 100%; max-width: var(--workspace-content-width); }
 .branch-selection-content > .auth-header { flex-wrap: wrap; margin-bottom: clamp(14px, 3vw, 28px); }
 .branch-selection-intro { position: relative; isolation: isolate; overflow: hidden; display: grid; gap: 10px;
   padding: clamp(24px, 4.5vw, 56px); margin-bottom: clamp(12px, 2.4vw, 24px); border-radius: 20px;
@@ -116,6 +117,9 @@ small { display: block; color: var(--muted); }
 .branch-selection-entry .setup-icon { width: 44px; height: 44px; border-radius: 12px; }
 .branch-selection-entry strong { font-size: 15px; }
 .branch-selection-arrow { color: var(--accent); }
+@media(min-width: 900px) {
+  .branch-selection-branches { grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); }
+}
 @media(max-width: 650px) {
   .branch-selection-intro { border-radius: 15px; }
   .branch-selection { grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -452,7 +456,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .desk-profile-identity { padding: 5px 8px 9px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .desk-crumb { color: var(--muted); font-size: 13px; }
 .desk-crumb strong, .desk-crumb a { color: var(--ink); }
-.desk-content { width: 100%; max-width: 1560px; margin-inline: auto; padding: clamp(12px, 1.5vw, 20px) var(--page-gutter) 24px; }
+.desk-content { width: 100%; max-width: var(--workspace-content-width); margin-inline: auto; padding: clamp(12px, 1.5vw, 20px) var(--page-gutter) 24px; }
 .desk-content h1 { font-size: clamp(20px, 1.9vw, 26px); line-height: 1.2; }
 .desk-content .page-heading { margin-bottom: 12px; }
 .desk-content:has(> .service-workspace) { max-width: none; }
