@@ -11,7 +11,7 @@ import { api } from '@/services/api-client';
 const statuses = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', DECLINED: 'Đã từ chối' } as const;
 type Status = keyof typeof statuses;
 type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number; note?: string };
-type BookingQueue = { enabled: boolean; items: Booking[]; hasMore: boolean };
+type BookingQueue = { enabled: boolean; bookingPath?: string; items: Booking[]; hasMore: boolean };
 
 export function BookingRequests() {
   const { branch, role, root, tenantId } = useBusiness();
@@ -23,11 +23,12 @@ export function BookingRequests() {
   const [copyMessage, setCopyMessage] = useState('');
   const linkField = useRef<HTMLInputElement>(null);
   useEffect(() => setOrigin(window.location.origin), []);
-  const link = `${origin}/dat-truoc/${tenantId}/${branch.id}`;
   const path = root + '/booking-requests';
   const queryKey = ['booking-requests', tenantId, branch.id];
   const queue = useQuery({ queryKey: [...queryKey, status, page],
     queryFn: () => api<BookingQueue>(`${path}?status=${status}&page=${page}`), refetchInterval: status === 'PENDING' ? 15000 : false });
+  const bookingPath = queue.data?.bookingPath ?? `/dat-truoc/${tenantId}/${branch.id}`;
+  const link = origin + bookingPath;
   const update = useMutation({
     mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'> } }) =>
       api(path + '/' + target, 'PATCH', body),
@@ -52,7 +53,7 @@ export function BookingRequests() {
     <section className="card booking-link">
       <div>
         <h2><Link2 size={19} aria-hidden="true"/>{t("Link đặt trước của chi nhánh")}</h2>
-        <p className="muted">{t("Gửi link này cho khách để nhận yêu cầu đặt trước.")}</p>
+        <p className="muted">{t(queue.data?.enabled === false ? "Bật nhận đặt trước để khách dùng link này." : "Gửi link này cho khách để nhận yêu cầu đặt trước.")}</p>
       </div>
       {queue.isSuccess && <>
         <div className="actions">
@@ -62,11 +63,13 @@ export function BookingRequests() {
             update.mutate({ target: 'settings', body: { enabled: !queue.data.enabled } });
           }}>{t(queue.data.enabled ? "Tắt nhận đặt trước" : "Bật nhận đặt trước")}</button>}
         </div>
-        {queue.data.enabled && origin && <div className="booking-link-controls">
+        {origin && <div className="booking-link-controls">
           <input aria-label={t("Link đặt trước của chi nhánh")} value={link} readOnly ref={linkField}/>
-          <button className="button" type="button" onClick={() => void copyLink()}><Copy size={16} aria-hidden="true"/>{t("Sao chép link")}</button>
-          <a className="plain" href={link} target="_blank" rel="noreferrer">{t("Mở trang của khách")} <ArrowUpRight size={16} aria-hidden="true"/></a>
-          {copyMessage && <small role="status">{t(copyMessage)}</small>}
+          {queue.data.enabled && <>
+            <button className="button" type="button" onClick={() => void copyLink()}><Copy size={16} aria-hidden="true"/>{t("Sao chép link")}</button>
+            <a className="plain" href={link} target="_blank" rel="noreferrer">{t("Mở trang của khách")} <ArrowUpRight size={16} aria-hidden="true"/></a>
+            {copyMessage && <small role="status">{t(copyMessage)}</small>}
+          </>}
         </div>}
       </>}
     </section>

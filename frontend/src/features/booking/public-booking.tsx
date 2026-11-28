@@ -7,6 +7,7 @@ import { useLanguage } from '@/i18n/language';
 import { ApiError, api, requestKey } from '@/services/api-client';
 import type { Branch } from '@/types/business';
 import { usesTables } from '@/types/business';
+import { TableBooking } from './table-booking';
 
 type BookingInfo = { storeName: string; branchName: string; mode: Branch['mode'] };
 
@@ -24,7 +25,7 @@ export function PublicBooking({ tenantId, branchId }: { tenantId: string; branch
     return () => { active = false; };
   }, [path, attempt]);
 
-  return <main className="booking-page" data-theme={info?.mode}>
+  return <main className={info && usesTables(info.mode) ? 'booking-page booking-page--table' : 'booking-page'} data-theme={info?.mode}>
     <header className="booking-public-header">
       <span className="brand"><Layers3 size={23} aria-hidden="true"/> JUEE POS</span>
       <LanguageSwitch/>
@@ -43,13 +44,13 @@ export function PublicBooking({ tenantId, branchId }: { tenantId: string; branch
 function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<{ startsAt: string; partySize: number }>();
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const lastAttempt = useRef<{ payload: string; key: string }>(undefined);
   const hotel = info.mode === 'HOTEL';
   const tickets = info.mode === 'TICKETS';
-  const title = hotel ? 'Đặt phòng' : tickets ? 'Đặt vé' : usesTables(info.mode) ? 'Đặt bàn' : 'Đặt trước';
+  const title = hotel ? 'Đặt phòng' : tickets ? 'Đặt vé' : 'Đặt trước';
   const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -71,7 +72,7 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
     submitting.current = true;
     try {
       await api(path, 'POST', input, { 'Idempotency-Key': lastAttempt.current.key });
-      setSent(true);
+      setSent({ startsAt: input.startsAt, partySize: input.partySize });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không gửi được yêu cầu. Vui lòng thử lại.');
     } finally {
@@ -79,6 +80,9 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
       submitting.current = false;
     }
   }
+
+  if (usesTables(info.mode)) return <TableBooking storeName={info.storeName} branchName={info.branchName}
+    today={today} pending={pending} error={error} sent={sent} onSubmit={send}/>;
 
   return <div className="booking-public-grid">
     <section className="booking-public-intro">

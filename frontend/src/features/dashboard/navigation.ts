@@ -1,9 +1,11 @@
-import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, CreditCard, History, IdCard, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingCart, Tags, Ticket, Users } from 'lucide-react';
+import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
 import type { Branch, WorkspaceMode } from '@/types/business';
 import { usesMemberships, usesServiceCounter, usesTables } from '@/types/business';
 
 export const branchNames = { RETAIL: 'Bán lẻ', RESTAURANT: 'Nhà hàng', HYBRID: 'Kết hợp', CAFE: 'Quán nước', GYM: 'Phòng gym', POOL: 'Bể bơi',
   HOTEL: 'Nhà nghỉ / Khách sạn', TICKETS: 'Thu vé' };
+export const branchIcons = { RETAIL: Store, RESTAURANT: Utensils, HYBRID: Layers3, CAFE: Coffee, GYM: Dumbbell, POOL: Waves,
+  HOTEL: BedDouble, TICKETS: Ticket };
 export const roleNames: Record<string, string> = {
   OWNER: 'Chủ doanh nghiệp', MANAGER: 'Quản lý', CASHIER: 'Thu ngân', WAITER: 'Phục vụ',
   KITCHEN: 'Nhân viên bếp', INVENTORY: 'Nhân viên kho', ACCOUNTANT: 'Kế toán', COACH: 'Huấn luyện viên',

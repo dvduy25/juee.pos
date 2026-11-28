@@ -37,6 +37,7 @@ import { PayrollController } from './controllers/payroll';
 import { accountMailConfigured } from './services/account-email';
 import { googleConfig } from './services/google-auth';
 import { subscriptionPaymentConfig } from './services/subscription-payments';
+import { ensureBookingAddresses } from './services/booking-address';
 
 @Catch(mongoose.mongo.MongoServerError, mongoose.Error.ValidationError, mongoose.Error.CastError)
 class DatabaseErrors implements ExceptionFilter {
@@ -126,6 +127,7 @@ async function main() {
   if (!Number.isInteger(proxyHops) || proxyHops < 0) throw new Error('Invalid TRUST_PROXY_HOPS');
   await connectDatabase();
   await ensureRegistrationPhones();
+  await ensureBookingAddresses();
   await BookingRequest.createIndexes();
   if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
   else if (googleConfig()) await verifyProductionIndexes(['User']);

@@ -1,6 +1,7 @@
 import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
+import { Types } from 'mongoose';
 import { z } from 'zod';
 import { authenticate, verifyOrigin } from '../middleware/auth';
 import { found, mongoId } from '../utils/db';
@@ -14,6 +15,7 @@ import { canManageBranches } from '../middleware/policy';
 import { branchLocation } from '../validators/order-location';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { ownerPerformance } from '../services/owner-performance';
+import { bookingSlug, withUniqueBookingSlug } from '../services/booking-address';
 
 const branchSchema = z.object({
   name: label, mode: z.enum(branchModes),
@@ -71,19 +73,21 @@ export class TenantsController {
   async create(@Req() req: Request, @Body() body: unknown) {
     verifyOrigin(req);
     const input = read(tenantInput, body);
-    return transaction(async session => {
+    const tenantId = new Types.ObjectId();
+    return withUniqueBookingSlug(useSuffix => transaction(async session => {
       const { id: sessionId, userId } = await authenticate(req, { management: true, session });
       const plan = await Plan.findOne({ code: freePlanCode }).select('_id').session(session).orFail();
       const [revision] = await revisions(plan._id, session);
       if (!revision) throw new ConflictException('Cấu hình dịch vụ miễn phí chưa sẵn sàng.');
-      const tenant = await Tenant.insertOne({ name: input.name }, { session });
-      const tenantId = tenant._id;
+      const tenant = await new Tenant({
+        _id: tenantId, name: input.name, bookingSlug: bookingSlug(input.name, 'cua-hang', useSuffix ? tenantId : undefined),
+      }).save({ session });
       await Membership.insertOne({ tenantId, userId, role: 'OWNER', branchIds: [] }, { session });
-      const branch = await Branch.insertOne({ tenantId, ...input.branch }, { session });
+      const branch = await Branch.insertOne({ tenantId, ...input.branch, bookingSlug: bookingSlug(input.branch.name, 'chi-nhanh') }, { session });
       await Subscription.insertOne({ tenantId, planVersionId: revision._id, status: 'ACTIVE' }, { session });
       await UserSession.updateOne({ _id: sessionId }, { $set: { selectedBranch: { tenantId, branchId: branch._id } } }, { session });
-      return { _id: tenantId, name: tenant.name, createdAt: tenant.createdAt, branches: [branch.toObject()] };
-    });
+      return { _id: tenantId, name: tenant.name, createdAt: tenant.createdAt, bookingSlug: tenant.bookingSlug, branches: [branch.toObject()] };
+    }));
   }
 
   @Get(':id')
@@ -123,14 +127,18 @@ export class TenantsController {
   async createBranch(@Req() req: Request, @Param('id') rawId: string, @Body() body: unknown) {
     const tenantId = read(objectId, rawId);
     const input = read(branchSchema, body);
-    return transaction(async session => {
+    const branchId = new Types.ObjectId();
+    return withUniqueBookingSlug(useSuffix => transaction(async session => {
       const { userId } = await authenticate(req, { management: true, session });
       const { membership } = await tenantMembership(userId, tenantId, session);
       if (!canManageBranches(membership.role)) throw new ForbiddenException();
       await Tenant.updateOne({ _id: tenantId, locked: { $ne: true } }, { $set: { branchWriteToken: randomUUID() } }, { session });
       await requireBusinessAvailable(tenantId, session, true);
-      return (await Branch.insertOne({ tenantId, ...input }, { session })).toObject();
-    });
+      const branch = await new Branch({
+        ...input, _id: branchId, tenantId, bookingSlug: bookingSlug(input.name, 'chi-nhanh', useSuffix ? branchId : undefined),
+      }).save({ session });
+      return branch.toObject();
+    }));
   }
 
   @Patch(':id/branches/:branchId')

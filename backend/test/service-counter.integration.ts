@@ -24,11 +24,13 @@ test('service branches sell warehouse goods from reception and account for them 
   const seeded = spawnSync(process.execPath, ['--import', 'tsx', 'src/jobs/seed.ts'], { env, encoding: 'utf8', timeout: 15000 });
   assert.equal(seeded.status, 0, seeded.stderr);
   await connectDatabase();
+  const legacySite = await Tenant.create({ name: 'Tiệm Trà Đá' });
+  const legacyBranch = await Branch.create({ tenantId: legacySite._id, name: 'Quận 1', mode: 'CAFE', onlineBookingEnabled: true });
   const server = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], { env, stdio: 'ignore' });
   const exited = once(server, 'exit');
 
   const userIds: string[] = [];
-  const tenantIds: string[] = [];
+  const tenantIds: string[] = [legacySite.id];
   const request = (route: string, method = 'GET', body?: unknown, token?: string, key = randomUUID()) =>
     fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
       method, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(5000),
@@ -45,6 +47,8 @@ test('service branches sell warehouse goods from reception and account for them 
       if (!healthy) await setTimeout(200);
     }
     assert.ok(healthy);
+    assert.deepEqual(await expectJson(await request('/bookings/tiem-tra-da/quan-1'), 200),
+      { storeName: legacySite.name, branchName: legacyBranch.name, mode: 'CAFE' });
     const today = facilityToday();
     const [expired, nearest, preferred, latest] = [-2, 3, 10, 20].map(days => shiftDays(today, days));
     for (const [index, mode] of ['GYM', 'POOL', 'HOTEL', 'TICKETS'].entries()) {
@@ -55,6 +59,17 @@ test('service branches sell warehouse goods from reception and account for them 
       const site = await expectJson(await request('/tenants', 'POST', { name: `Quầy ${mode}`,
         branch: { name: 'Quầy chính', mode, location: { latitude: 21, longitude: 105, radiusMeters: 100 } } }, owner));
       tenantIds.push(site.id);
+      assert.equal(site.bookingSlug, `quay-${mode.toLowerCase()}`);
+      assert.equal(site.branches[0].bookingSlug, 'quay-chinh');
+      if (index === 0) {
+        const sameName = await expectJson(await request('/tenants', 'POST', { name: site.name,
+          branch: { name: 'Quầy chính', mode, location: { latitude: 21, longitude: 105, radiusMeters: 100 } } }, owner));
+        tenantIds.push(sameName.id);
+        assert.equal(sameName.bookingSlug, `${site.bookingSlug}--${sameName.id}`);
+        const duplicateBranch = await expectJson(await request(`/tenants/${site.id}/branches`, 'POST',
+          { name: 'Quầy chính', mode, location: { latitude: 21, longitude: 105, radiusMeters: 100 } }, owner));
+        assert.equal(duplicateBranch.bookingSlug, `quay-chinh--${duplicateBranch.id}`);
+      }
       const branchId = site.branches[0].id;
       const root = `/tenants/${site.id}/branches/${branchId}`;
       const scope = { tenantId: new mongoose.Types.ObjectId(site.id), branchId: new mongoose.Types.ObjectId(branchId) };
@@ -186,7 +201,8 @@ test('service branches sell warehouse goods from reception and account for them 
       const actorId = new mongoose.Types.ObjectId(user.id);
       let service;
       if (mode === 'HOTEL') {
-        const publicLink = `/bookings/${site.id}/${branchId}`;
+        const publicLink = `/bookings/${site.bookingSlug}/${site.branches[0].bookingSlug}`;
+        const oldLink = `/bookings/${site.id}/${branchId}`;
         const queuePath = `${root}/booking-requests`;
         const settings = `${queuePath}/settings`;
         assert.equal((await request(publicLink)).status, 404);
@@ -205,14 +221,17 @@ test('service branches sell warehouse goods from reception and account for them 
         assert.equal((await request(publicLink, 'POST', { ...submission, endsAt: submission.startsAt })).status, 400);
         const key = randomUUID();
         const booking = await expectJson(await request(publicLink, 'POST', submission, undefined, key));
-        assert.deepEqual(await expectJson(await request(publicLink, 'POST', submission, undefined, key)), booking);
+        assert.deepEqual(await expectJson(await request(oldLink, 'POST', submission, undefined, key)), booking);
         assert.deepEqual(Object.keys(booking), ['id']);
         const pending = await expectJson(await request(queuePath, 'GET', undefined, delegated), 200);
+        assert.equal(pending.bookingPath, '/dat-truoc/quay-hotel/quay-chinh');
         assert.deepEqual(pending.items.map((item: { id: string }) => item.id), [booking.id]);
         assert.equal(pending.items[0].phone, '+84901234567');
         const reviewPath = `${queuePath}/${booking.id}`;
         await expectJson(await request(reviewPath, 'PATCH', { status: 'CONFIRMED' }, delegated), 200);
         assert.equal((await request(reviewPath, 'PATCH', { status: 'DECLINED' }, manager)).status, 409);
+        await expectJson(await request(`/tenants/${site.id}`, 'PATCH', { name: 'Khách sạn đã đổi tên' }, manager), 200);
+        assert.equal((await expectJson(await request(publicLink), 200)).storeName, 'Khách sạn đã đổi tên');
         await expectJson(await request(settings, 'PATCH', { enabled: false }, manager), 200);
         assert.equal((await request(publicLink)).status, 404);
         assert.equal((await request(publicLink, 'POST', submission)).status, 404);

@@ -14,6 +14,9 @@ import { accountPhone, label, objectId, read } from '../validators/common';
 
 const dayMs = 86_400_000;
 const pageSize = 30;
+const unavailable = 'Chi nhánh hiện không nhận đặt trước qua link này.';
+const addressPart = z.string().max(90).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-f0-9]{24})?$/i)
+  .transform(value => value.toLowerCase());
 const bookingInput = z.object({
   guestName: label,
   phone: accountPhone,
@@ -27,32 +30,46 @@ const queueQuery = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
 }).strict();
 
+async function bookingScope(rawStore: string, rawBranch: string): Promise<Scope> {
+  const store = read(addressPart, rawStore);
+  const branch = read(addressPart, rawBranch);
+  const storeId = objectId.safeParse(store);
+  const branchId = objectId.safeParse(branch);
+  const tenantId = storeId.success ? mongoId(storeId.data) :
+    (await Tenant.findOne({ bookingSlug: store, locked: { $ne: true } }).select('_id').lean())?._id;
+  if (!tenantId) throw new NotFoundException(unavailable);
+  const resolvedBranch = branchId.success ? mongoId(branchId.data) :
+    (await Branch.findOne({ tenantId, bookingSlug: branch }).select('_id').lean())?._id;
+  if (!resolvedBranch) throw new NotFoundException(unavailable);
+  return { tenantId, branchId: resolvedBranch };
+}
+
 async function publicBranch(scope: Scope, session?: ClientSession) {
   const branchFilter = { _id: scope.branchId, tenantId: scope.tenantId, onlineBookingEnabled: true };
   const branch = session
     ? await Branch.findOneAndUpdate(branchFilter, { $set: { writeToken: randomUUID() } }, { session, timestamps: false }).select('name mode').lean()
     : await Branch.findOne(branchFilter).select('name mode').lean();
-  if (!branch) throw new NotFoundException('Chi nhánh hiện không nhận đặt trước qua link này.');
+  if (!branch) throw new NotFoundException(unavailable);
   const tenant = await Tenant.findOne({ _id: scope.tenantId, locked: { $ne: true } }).select('name').session(session ?? null).lean();
   const subscription = await Subscription.findOne({ tenantId: scope.tenantId }).select('status').session(session ?? null).lean();
   if (!tenant || businessAccessStatus(subscription?.status) !== 'ACTIVE') {
-    throw new NotFoundException('Chi nhánh hiện không nhận đặt trước qua link này.');
+    throw new NotFoundException(unavailable);
   }
   return { storeName: tenant.name, branchName: branch.name, mode: branch.mode };
 }
 
-@Controller('bookings/:tenantId/:branchId')
+@Controller('bookings/:store/:branch')
 export class PublicBookingsController {
   @Get()
-  info(@Param('tenantId') tenantId: string, @Param('branchId') branchId: string) {
-    return publicBranch({ tenantId: mongoId(read(objectId, tenantId)), branchId: mongoId(read(objectId, branchId)) });
+  async info(@Param('store') store: string, @Param('branch') branch: string) {
+    return publicBranch(await bookingScope(store, branch));
   }
 
   @Post()
-  async create(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Body() body: unknown) {
+  async create(@Req() req: Request, @Param('store') store: string, @Param('branch') branch: string, @Body() body: unknown) {
     verifyOrigin(req);
-    const scope = { tenantId: mongoId(read(objectId, tenantId)), branchId: mongoId(read(objectId, branchId)) };
     const input = read(bookingInput, body);
+    const scope = await bookingScope(store, branch);
     return idempotent(scope, 'online-booking', req.get('idempotency-key'), input, async session => {
       const { mode } = await publicBranch(scope, session);
       const now = Date.now();
@@ -75,12 +92,13 @@ export class PublicBookingsController {
 export class BookingRequestsController {
   @Get()
   async list(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Query() query: unknown) {
-    const { scope, branch } = await access(req, tenantId, branchId, 'bookings.manage');
+    const { scope, tenant, branch } = await access(req, tenantId, branchId, 'bookings.manage');
     const { status, page } = read(queueQuery, query);
     const items = await BookingRequest.find({ ...scope, status })
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1)
       .select('guestName phone startsAt endsAt partySize note createdAt').lean();
-    return { enabled: !!branch.onlineBookingEnabled, items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
+    const bookingPath = `/dat-truoc/${tenant.bookingSlug ?? scope.tenantId}/${branch.bookingSlug ?? scope.branchId}`;
+    return { enabled: !!branch.onlineBookingEnabled, bookingPath, items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
   }
 
   @Patch('settings')

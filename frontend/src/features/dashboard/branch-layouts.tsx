@@ -4,14 +4,12 @@ import { useLanguage } from '@/i18n/language';
 import { Suspense, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { ArrowLeft, BedDouble, Building2, Coffee, Dumbbell, Plus, Store, Ticket, Utensils, Waves } from 'lucide-react';
+import { ArrowLeft, Building2, Plus, Store } from 'lucide-react';
 import type { WorkspaceLayoutProps } from '@/components/workspace';
 import { DeskFrame } from '@/components/desk-frame';
 import { companyHref, companyNavigation, companySection } from '@/features/company/navigation';
-import { branchNames, roleNames } from './navigation';
+import { branchIcons, branchNames, roleNames } from './navigation';
 import type { Branch, WorkspaceMode } from '@/types/business';
-
-const icons = { RETAIL: Store, RESTAURANT: Utensils, CAFE: Coffee, GYM: Dumbbell, POOL: Waves, HOTEL: BedDouble, TICKETS: Ticket };
 
 type LayoutProps = WorkspaceLayoutProps & {
   mode?: WorkspaceMode;
@@ -57,7 +55,7 @@ export function CompanyLayout({ branchMode, active = false, onCreateBusiness, ..
 
 export function BranchLayout(props: LayoutProps) {
   const { t } = useLanguage();
-  const Icon = props.mode ? icons[props.mode] : Store;
+  const Icon = props.mode ? branchIcons[props.mode] : Store;
   const reception = props.mode === 'GYM' || props.mode === 'POOL' || props.mode === 'HOTEL';
   const footer = props.role && <div className="desk-role"><Building2 size={17} aria-hidden="true"/><div><strong>{props.tenant}</strong>
     <small>{reception && props.role === 'CASHIER' ? t("Lễ tân") : roleNames[props.role] ?? props.role}</small></div></div>;

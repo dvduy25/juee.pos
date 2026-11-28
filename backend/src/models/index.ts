@@ -53,12 +53,15 @@ export const UserSession = model('Session', new Schema({
   selectedBranch: new Schema({ tenantId: id, branchId: id }, { _id: false }),
 }, { collection: 'Session', timestamps: true }));
 
-export const Tenant = model('Tenant', new Schema({
-  name: text, locked: { type: Boolean, default: false }, branchWriteToken: String,
-}, { collection: 'Tenant', timestamps: true }));
+const bookingSlugIndex = { unique: true, partialFilterExpression: { bookingSlug: { $type: 'string' } } };
+const tenants = new Schema({
+  name: text, locked: { type: Boolean, default: false }, branchWriteToken: String, bookingSlug: String,
+}, { collection: 'Tenant', timestamps: true });
+tenants.index({ bookingSlug: 1 }, bookingSlugIndex);
+export const Tenant = model('Tenant', tenants);
 
-export const Branch = model('Branch', new Schema({
-  name: text, tenantId: { ...id, index: true }, mode: { ...text, enum: branchModes }, writeToken: String,
+const branches = new Schema({
+  name: text, tenantId: { ...id, index: true }, mode: { ...text, enum: branchModes }, writeToken: String, bookingSlug: String,
   location: new Schema({ latitude: { type: Number, required: true, min: -90, max: 90 },
     longitude: { type: Number, required: true, min: -180, max: 180 },
     radiusMeters: { type: Number, required: true, min: 20, max: 2000, validate: Number.isInteger } }, { _id: false }),
@@ -72,7 +75,9 @@ export const Branch = model('Branch', new Schema({
   bankAccount: { type: new Schema({ bank: String, account: String, holder: String }, { _id: false }) },
   retailTaxBps: { type: Number, min: 0, max: 10000, validate: Number.isInteger },
   onlineBookingEnabled: { type: Boolean, default: false },
-}, { collection: 'Branch', timestamps: true }));
+}, { collection: 'Branch', timestamps: true });
+branches.index({ tenantId: 1, bookingSlug: 1 }, bookingSlugIndex);
+export const Branch = model('Branch', branches);
 
 export const bookingRequestStates = ['PENDING', 'CONFIRMED', 'DECLINED'] as const;
 const bookingRequests = new Schema({
