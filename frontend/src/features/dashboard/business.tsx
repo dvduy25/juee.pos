@@ -29,14 +29,12 @@ import { StoreSubscription } from './store-subscription';
 import { WorkModeControl } from './work-mode';
 import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
-import { BookingRequests } from './booking-requests';
 
 const views: Partial<Record<Section, ComponentType>> = {
   pos: Pos, orders: Orders, tables: Tables, kitchen: Kitchen,
   payments: PaymentDesk, members: MemberDirectory, 'member-visits': MemberVisits, 'member-classes': MemberClasses,
   'hotel-rooms': HotelRooms, 'hotel-bookings': HotelBookings, 'hotel-calendar': HotelCalendar,
   'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
-  'booking-requests': BookingRequests,
 };
 function employeeSections(mode: WorkspaceMode): Section[] {
   if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counterSections];

@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Calculator, ClipboardX, Dumbbell, Fingerprint, IdCard, LayoutDashboard, LayoutGrid, Package, ReceiptText, Settings, Shield, ShoppingBag, Store, Tags, Ticket, Users, Utensils, Wallet, Warehouse } from 'lucide-react';
+import { BarChart3, BedDouble, Calculator, CalendarDays, ClipboardX, Dumbbell, Fingerprint, IdCard, LayoutDashboard, LayoutGrid, Package, ReceiptText, Settings, Shield, ShoppingBag, Store, Tags, Ticket, Users, Utensils, Wallet, Warehouse } from 'lucide-react';
 import { usesMemberships, usesRetail, usesTables, type Branch } from '@/types/business';
 
 const groups = [
@@ -8,6 +8,7 @@ const groups = [
     { id: 'staff', label: 'Nhân viên và quản lý', Icon: Users },
   ] },
   { label: 'Cửa hàng', items: [
+    { id: 'booking-requests', label: 'Đặt trước', Icon: CalendarDays },
     { id: 'products', label: 'Sản phẩm', Icon: Package },
     { id: 'menu', label: 'Thực đơn', Icon: Utensils },
     { id: 'categories', label: 'Danh mục', Icon: Tags },
@@ -54,6 +55,7 @@ export function companyNavigation(mode?: Branch['mode'], active = true, role = '
     overview: true, branches: true, staff: true, products: retail, menu: food, categories: retail || food,
     tables: food, buffet: food, members: membership, 'member-plans': membership, 'member-check-in': membership,
     'hotel-settings': mode === 'HOTEL', 'ticket-types': mode === 'TICKETS',
+    'booking-requests': role === 'OWNER' || role === 'MANAGER',
     promotions: retail, customers: retail || food, warehouse: true, purchases: true, reports: true, cashbook: true,
     transactions: retail || food, cancellations: true, accounting: true, subscription: true, security: true,
     'warehouse-ai': role === 'OWNER' || role === 'MANAGER',

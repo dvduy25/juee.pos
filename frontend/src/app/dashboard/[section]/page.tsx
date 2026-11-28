@@ -1,6 +1,7 @@
 import { BusinessDashboard } from '@/features/dashboard/business';
 import { redirect } from 'next/navigation';
 import { dashboardHref } from '@/features/dashboard/navigation';
+import { companyHref } from '@/features/company/navigation';
 import { takeawayMenuHref } from '@/types/business';
 
 export default async function Page({ params, searchParams }: {
@@ -10,6 +11,7 @@ export default async function Page({ params, searchParams }: {
   if (section === 'takeaway') redirect(takeawayMenuHref());
   if (section === 'inventory') redirect('/dashboard/company?tab=warehouse');
   if (section === 'branches') redirect('/dashboard/company?tab=branches');
+  if (section === 'booking-requests') redirect(companyHref(section));
   if (section === 'staff') redirect('/dashboard/company?tab=staff');
   if (section === 'member-plans') redirect('/dashboard/company?tab=member-plans');
   if (section === 'member-devices') redirect('/dashboard/company?tab=member-check-in');

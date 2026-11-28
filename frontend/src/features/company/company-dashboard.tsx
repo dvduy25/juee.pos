@@ -29,6 +29,7 @@ function TabLoading() {
   return <PageLoading/>;
 }
 const Reports = dynamic(() => import('@/features/dashboard/reports').then(module => module.Reports), { loading: TabLoading });
+const BookingRequests = dynamic(() => import('./booking-requests').then(module => module.BookingRequests), { loading: TabLoading });
 const OwnerPerformance = dynamic(() => import('./owner-performance').then(module => module.OwnerPerformance), { loading: TabLoading });
 const Catalog = dynamic(() => import('./catalog').then(module => module.Catalog), { loading: TabLoading });
 const Categories = dynamic(() => import('./catalog').then(module => module.Categories), { loading: TabLoading });
@@ -72,6 +73,7 @@ export function CompanyDashboard({ requested }: { requested?: string }) {
     {canImport && aiKind && <AiImport key={branch.id + aiKind} kind={aiKind}/>}
     {current === 'overview' && <CompanyOverview/>}
     {current === 'branches' && <BranchSettings member={company.membership} branches={branches} onCreate={company.createBusiness} embedded/>}
+    {current === 'booking-requests' && <BookingRequests key={branch.id}/>}
     {current === 'products' && <RetailCatalog key={branch.id}/>}
     {current === 'menu' && <div className="company-catalog">
       <p className="muted">{t("Thực đơn dùng chung trong doanh nghiệp. Định lượng nguyên liệu, giá riêng và tình trạng bán áp dụng tại")} <strong>{branch.name}</strong>.</p>
