@@ -149,7 +149,7 @@ export function CustomerLogin() {
     });
   }
 
-  return <AuthScene interactive title={t("Đăng nhập")} description={t("Vào cửa hàng của bạn trên JUEE POS.")}>
+  return <AuthScene interactive back title={t("Đăng nhập")} description={t("Vào cửa hàng của bạn trên JUEE POS.")}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
       <fieldset disabled={pending} aria-busy={pending}>

@@ -6,6 +6,7 @@ import { Suspense, useEffect, useRef, type ReactNode, type RefObject } from 'rea
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { ChevronDown, Layers3, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
+import { maskAccountEmail } from '@/lib/format';
 import type { WorkspaceLayoutProps } from './workspace';
 import { FullscreenButton } from './fullscreen-button';
 
@@ -71,7 +72,7 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
               <span className="desk-username">{user.name}</span><ChevronDown size={14} aria-hidden="true"/>
             </summary>
             <div className="desk-profile-menu">
-              <div className="desk-profile-identity"><strong>{user.name}</strong><small>{user.email}</small></div>
+              <div className="desk-profile-identity"><strong>{user.name}</strong><small>{maskAccountEmail(user.email)}</small></div>
               {accountSecurityHref && <Link className="plain" href={accountSecurityHref} onClick={() => { if (account.current) account.current.open = false; }}>
                 <Shield size={16}/> {t("Bảo mật tài khoản")}</Link>}
               <button className="plain" type="button" onClick={() => { if (account.current) account.current.open = false; onLogout(); }}>

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
-import { submit, value } from '@/lib/format';
+import { maskAccountEmail, submit, value } from '@/lib/format';
 import { roleNames } from '@/features/dashboard/navigation';
 import type { Branch } from '@/types/business';
 import { StaffAvatar, StaffIdentityFields, useStaffIdentity } from './staff-identity';
@@ -56,7 +56,8 @@ export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
     {notice && <p className="success" role="status">{notice}</p>}
     {employees.data?.map(item => <div className="list-row service-list-row" key={item.id}>
       <div className="staff-identity-avatar"><StaffAvatar id={item.id} version={item.staffAvatarVersion}/><div>
-        <strong>{employeeName(item)}</strong><small>{[(item.role === 'OWNER' || item.role === 'MANAGER') && item.user?.email, item.phone].filter(Boolean).join(' · ')}</small>
+        <strong>{employeeName(item)}</strong><small>{[(item.role === 'OWNER' || item.role === 'MANAGER') && item.user?.email &&
+          maskAccountEmail(item.user.email), item.phone].filter(Boolean).join(' · ')}</small>
         {item.position && <small>{item.position}</small>}
         <small>{item.role === 'OWNER' ? t("Tất cả chi nhánh") :
           branches.filter(branch => item.branchIds.includes(branch.id)).map(branch => branch.name).join(', ')}</small>
@@ -151,7 +152,7 @@ function StaffForm({ employee, initialRole, close, saved }: {
       });
     })}>
       {needsAccount && <label>{t("Email đăng nhập")}<input name="email" type="email" maxLength={254} required/></label>}
-      {role === 'MANAGER' && employee?.user && <p className="muted">{t("Email đăng nhập ·")} {employee.user.email}</p>}
+      {role === 'MANAGER' && employee?.user && <p className="muted">{t("Email đăng nhập ·")} {maskAccountEmail(employee.user.email)}</p>}
       <div className="columns"><label>{t("Họ tên")}<input name="staffName" maxLength={120}
         required={role !== 'MANAGER' || (needsAccount && createAccount)} defaultValue={employee?.staffName ?? employee?.user?.name}/></label>
         <label>{t("Số điện thoại")}<input name="phone" type="tel" autoComplete="off" pattern={'[+]?[0-9]{7,15}'} maxLength={16} defaultValue={employee?.phone ?? ''}/></label></div>
@@ -201,7 +202,7 @@ function ManagerAssignments({ employee, close, saved }: { employee: Employee; cl
   const action = useAction();
   const [error, setError] = useState('');
   return <BusinessDialog title={t("Phân quyền cửa hàng")} close={close} pending={action.pending}>
-    <p><strong>{employeeName(employee)}</strong>{employee.user && ` · ${employee.user.email}`}</p>
+    <p><strong>{employeeName(employee)}</strong>{employee.user && ` · ${maskAccountEmail(employee.user.email)}`}</p>
     <form onSubmit={event => submit(event, form => {
       const branchIds = form.getAll('branch');
       setError(branchIds.length ? '' : 'Hãy chọn ít nhất một cửa hàng hoặc chi nhánh. Dùng Ngừng hoạt động để thu hồi toàn bộ quyền.');
@@ -219,7 +220,7 @@ function ResetManagerPassword({ employee, close, saved }: { employee: Employee; 
   const action = useAction();
   const [mismatch, setMismatch] = useState(false);
   return <BusinessDialog title={t("Đặt lại mật khẩu quản lý")} close={close} pending={action.pending}>
-    <p><strong>{employeeName(employee)}</strong> · {employee.user?.email}</p>
+    <p><strong>{employeeName(employee)}</strong>{employee.user && ` · ${maskAccountEmail(employee.user.email)}`}</p>
     <form onSubmit={event => submit(event, form => {
       const password = form.get('password');
       const same = password === form.get('confirm');

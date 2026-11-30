@@ -92,7 +92,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const loading = tenants.isPending || (!security && !choosing && !!tenantId && branches.isPending) ||
     (branch?.mode === 'HYBRID' && !mode);
   if (switching || (loading && !error)) return <PageLoading fullPage dark={props.dark}/>;
-  if (choosing && !error) return <ChooseBranch businesses={manageable} dark={props.dark} error={props.error}
+  if (choosing && !error) return <ChooseBranch businesses={manageable} email={props.user.email} error={props.error}
     onLogout={props.onLogout} onSelected={scope => startSwitch(() => props.onBranchChange(scope))}/>;
 
   const allowedSections = mode ? employeeSections(mode) : [];

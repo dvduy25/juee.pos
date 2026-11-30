@@ -11,6 +11,7 @@
   display: grid;
   align-items: center;
   grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   padding: 22px clamp(18px, 6.2vw, 108px) clamp(26px, 5vw, 64px);
   background: #19132a;
@@ -54,6 +55,7 @@
   border-color: #ffffff5c;
   background: #2318349c;
 }
+.access-header .access-logout { gap: 6px; min-height: 40px; white-space: nowrap; }
 .access-card {
   width: min(100%, 440px);
   min-width: 0;
@@ -65,29 +67,40 @@
   box-shadow: 0 22px 64px #110a2266, 0 1px 0 #fff9 inset;
   --ink: #211932;
   --panel: #fff;
+  --surface: #faf7ff;
   --muted: #675d76;
   --line: #ece4f3;
   --field-line: #d9cfe6;
   --accent: #6440c7;
   --tint: #f3edff;
-  animation: access-card-enter 550ms cubic-bezier(.18,.72,.25,1) both;
+  --access-turn: -34deg;
+  --access-slide: 14px;
+  transform-origin: left center;
+  animation: access-page-turn 540ms cubic-bezier(.2,.72,.23,1) both;
 }
-.access-title { display: grid; gap: 7px; margin-bottom: 21px; }
+.access-card[data-turn="back"] { --access-turn: 34deg; --access-slide: -14px; transform-origin: right center; }
+.access-card[data-size="wide"] { width: min(100%, var(--workspace-content-width)); }
+.access-card[data-size="medium"] { width: min(100%, 740px); }
+.access-title { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 21px; }
+.access-title > div { display: grid; gap: 7px; }
 .access-title h1 { font-size: clamp(30px, 4vw, 40px); font-weight: 770; letter-spacing: -.04em; }
-.access-title > p { color: var(--muted); }
+.access-title h1[tabindex="-1"]:focus { outline: none; }
+.access-title > div > p { color: var(--muted); }
+.access-account { display: grid; gap: 2px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.access-account bdi { color: var(--ink); font-weight: 650; overflow-wrap: anywhere; }
 .access-form { gap: 14px; }
 .access-form > fieldset { min-width: 0; display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
 .access-field { font-size: 14px; gap: 5px; }
 .access-password-field { display: grid; }
 .access-password-field > label { font-size: inherit; }
-.access-card input {
+.access-card :is(input, select) {
   min-height: 45px;
   padding-inline: 12px;
   border-radius: 10px;
   font-weight: 450;
   transition: border-color 170ms, box-shadow 170ms;
 }
-.access-card input:focus {
+.access-card :is(input, select):focus {
   outline: 0;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px #8f65df23;
@@ -228,7 +241,10 @@
   }
 }
 @keyframes access-backdrop { from { opacity: .45; transform: scale(1.025); } to { opacity: 1; transform: scale(1); } }
-@keyframes access-card-enter { from { opacity: 0; transform: translateY(13px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes access-page-turn {
+  from { opacity: .28; transform: perspective(1200px) translateX(var(--access-slide)) rotateY(var(--access-turn)); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes access-spin { to { transform: rotate(360deg); } }
 @media (max-width: 650px) {
   .access-page {
@@ -240,10 +256,15 @@
     justify-items: center;
   }
   .access-header { width: min(100%, 440px); }
+  .access-page[data-size] .access-header { width: 100%; }
+  .access-header .access-logout { padding-inline: 8px; font-size: .78rem; }
   .access-card { border-radius: 16px; }
+}
+@media (max-width: 360px) {
+  .access-logout svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .access-page::before, .access-card, .access-card .access-spinner { animation: none; }
-  .access-card :is(input, .access-submit) { transition: none; }
+  .access-card :is(input, select, .access-submit) { transition: none; }
   .access-card .access-submit:not(:disabled):hover { transform: none; }
 }

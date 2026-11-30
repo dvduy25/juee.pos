@@ -8,6 +8,20 @@ export const vietnamDateTimeInput = (value: string) => value.length === 16 ? `${
 export const value = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
 export const amount = (form: FormData, name: string) => Number(value(form, name));
 
+export function maskAccountEmail(email: string) {
+  function mask(value: string, visible: number) {
+    const characters = Array.from(value);
+    return characters.slice(0, Math.min(visible, Math.max(0, characters.length - 1))).join('') + '•••';
+  }
+
+  const separator = email.lastIndexOf('@');
+  if (separator < 1) return mask(email, 2);
+  const domain = email.slice(separator + 1);
+  const suffix = domain.lastIndexOf('.');
+  return mask(email.slice(0, separator), 2) + '@' +
+    (suffix > 0 ? mask(domain.slice(0, suffix), 1) + domain.slice(suffix) : mask(domain, 1));
+}
+
 export async function printReceipt() {
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
   window.print();
