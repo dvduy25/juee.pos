@@ -2,6 +2,7 @@
 
 import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, setToken } from '@/services/api-client';
@@ -138,6 +139,7 @@ function loginDestination() {
 
 export function CustomerLogin() {
   const { t } = useLanguage();
+  const router = useRouter();
   const { run, error, pending, coolingDown } = useAuthSubmit();
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -145,7 +147,7 @@ export function CustomerLogin() {
     const form = new FormData(event.currentTarget);
     void run(async () => {
       await signIn(String(form.get('email')).trim(), String(form.get('password')));
-      window.location.replace(loginDestination());
+      router.replace(loginDestination());
     });
   }
 
@@ -170,6 +172,7 @@ export function CustomerLogin() {
 
 export function CustomerRegister() {
   const { t } = useLanguage();
+  const router = useRouter();
   const { run, error, pending, coolingDown } = useAuthSubmit();
   const [confirmationError, setConfirmationError] = useState(false);
   const [created, setCreated] = useState(false);
@@ -201,7 +204,7 @@ export function CustomerRegister() {
           setCreated(true);
           throw cause;
         }
-        window.location.replace('/dashboard');
+        router.replace('/dashboard');
       }
     });
   }

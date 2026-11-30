@@ -2,9 +2,11 @@
 
 import { useLanguage } from '@/i18n/language';
 import { LanguageSwitch } from '@/components/language-switch';
-import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 import { Layers3 } from 'lucide-react';
 import { FullscreenButton } from '@/components/fullscreen-button';
+
+let previousFrame: { screen: string; width: number; height: number; viewport: number; leftAt: number } | undefined;
 
 export function AuthScene({ title, description, interactive = false, size, step, back = false, focusTitle = false,
   headerAction, titleAside, children }: {
@@ -21,7 +23,32 @@ export function AuthScene({ title, description, interactive = false, size, step,
 }) {
   const { homeHref, t } = useLanguage();
   const lastPointer = useRef<{ x: number; y: number; direction: number }>(null);
+  const card = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+
+  useLayoutEffect(() => {
+    const frame = card.current;
+    if (!frame || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+    const screen = window.location.pathname + (step ? '#' + step : '');
+    const measure = () => ({
+      width: frame.offsetWidth, height: frame.offsetHeight, viewport: document.documentElement.clientWidth,
+    });
+    let current = measure();
+    const previous = previousFrame;
+    previousFrame = undefined;
+    if (previous && previous.screen !== screen && Date.now() - previous.leftAt < 10000 &&
+      Math.abs(previous.viewport - current.viewport) <= 24 && current.width && current.height) {
+      frame.style.setProperty('--access-start-width', String(previous.width / current.width));
+      frame.style.setProperty('--access-start-height', String(previous.height / current.height));
+    }
+    // The outgoing card may already be detached by the time React runs cleanup.
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { current = measure(); });
+    observer?.observe(frame);
+    return () => {
+      observer?.disconnect();
+      if (current.width && current.height) previousFrame = { ...current, screen, leftAt: Date.now() };
+    };
+  }, [size, step]);
 
   useEffect(() => {
     if (focusTitle) heading.current?.focus();
@@ -61,15 +88,19 @@ export function AuthScene({ title, description, interactive = false, size, step,
       </a>
       <div className="access-header-tools"><LanguageSwitch/><FullscreenButton/>{headerAction}</div>
     </header>
-    <section key={step} className="access-card" data-size={size} data-turn={back ? 'back' : 'forward'} aria-labelledby="access-title">
-      <div className="access-title">
-        <div>
-          <h1 ref={heading} id="access-title" tabIndex={focusTitle ? -1 : undefined}>{title}</h1>
-          {description && <p>{description}</p>}
+    <section ref={card} key={step} className="access-card" data-size={size} data-turn={back ? 'back' : 'forward'} aria-labelledby="access-title">
+      <div className="access-sheet">
+        <div className="access-sheet-content">
+          <div className="access-title">
+            <div>
+              <h1 ref={heading} id="access-title" tabIndex={focusTitle ? -1 : undefined}>{title}</h1>
+              {description && <p>{description}</p>}
+            </div>
+            {titleAside}
+          </div>
+          {children}
         </div>
-        {titleAside}
       </div>
-      {children}
     </section>
   </main>;
 }

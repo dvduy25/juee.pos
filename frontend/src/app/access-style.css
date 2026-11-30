@@ -22,7 +22,6 @@
   inset: 0;
   content: '';
   background: var(--access-backdrop);
-  animation: access-backdrop 900ms cubic-bezier(.2,.7,.25,1) both;
 }
 .access-header {
   display: flex;
@@ -59,12 +58,7 @@
 .access-card {
   width: min(100%, 440px);
   min-width: 0;
-  padding: clamp(20px, 3.1vw, 38px);
-  border: 1px solid #fff8;
-  border-radius: 22px;
   color: #211932;
-  background: #fefcff;
-  box-shadow: 0 22px 64px #110a2266, 0 1px 0 #fff9 inset;
   --ink: #211932;
   --panel: #fff;
   --surface: #faf7ff;
@@ -73,12 +67,33 @@
   --field-line: #d9cfe6;
   --accent: #6440c7;
   --tint: #f3edff;
-  --access-turn: -34deg;
-  --access-slide: 14px;
-  transform-origin: left center;
-  animation: access-page-turn 540ms cubic-bezier(.2,.72,.23,1) both;
+  --access-turn: -16deg;
+  --access-slide: 10px;
+  --access-motion: 600ms cubic-bezier(.22,.78,.24,1) both;
 }
-.access-card[data-turn="back"] { --access-turn: 34deg; --access-slide: -14px; transform-origin: right center; }
+.access-sheet {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(21px, calc(3.1vw + 1px), 39px);
+  border-radius: 22px;
+  transform-origin: left center;
+  animation: access-page-turn var(--access-motion);
+}
+.access-sheet::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: '';
+  border: 1px solid #fff8;
+  border-radius: inherit;
+  background: #fefcff;
+  box-shadow: 0 22px 64px #110a2266, 0 1px 0 #fff9 inset;
+  transform-origin: left center;
+  animation: access-sheet-resize var(--access-motion);
+}
+.access-sheet-content { animation: access-sheet-reveal var(--access-motion); }
+.access-card[data-turn="back"] { --access-turn: 16deg; --access-slide: -10px; }
+.access-card[data-turn="back"] .access-sheet { transform-origin: right center; }
 .access-card[data-size="wide"] { width: min(100%, var(--workspace-content-width)); }
 .access-card[data-size="medium"] { width: min(100%, 740px); }
 .access-title { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 21px; }
@@ -240,9 +255,16 @@
     }
   }
 }
-@keyframes access-backdrop { from { opacity: .45; transform: scale(1.025); } to { opacity: 1; transform: scale(1); } }
 @keyframes access-page-turn {
-  from { opacity: .28; transform: perspective(1200px) translateX(var(--access-slide)) rotateY(var(--access-turn)); }
+  from { transform: perspective(1900px) translate3d(var(--access-slide), 5px, 0) rotateY(var(--access-turn)); }
+  to { transform: perspective(1900px) translate3d(0, 0, 0) rotateY(0deg); }
+}
+@keyframes access-sheet-resize {
+  from { transform: scale(var(--access-start-width, .965), var(--access-start-height, .965)); }
+  to { transform: scale(1); }
+}
+@keyframes access-sheet-reveal {
+  from, 16% { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
 }
 @keyframes access-spin { to { transform: rotate(360deg); } }
@@ -258,13 +280,13 @@
   .access-header { width: min(100%, 440px); }
   .access-page[data-size] .access-header { width: 100%; }
   .access-header .access-logout { padding-inline: 8px; font-size: .78rem; }
-  .access-card { border-radius: 16px; }
+  .access-sheet { border-radius: 16px; }
 }
 @media (max-width: 360px) {
   .access-logout svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .access-page::before, .access-card, .access-card .access-spinner { animation: none; }
+  .access-sheet, .access-sheet::before, .access-sheet-content, .access-card .access-spinner { animation: none; }
   .access-card :is(input, select, .access-submit) { transition: none; }
   .access-card .access-submit:not(:disabled):hover { transform: none; }
 }
