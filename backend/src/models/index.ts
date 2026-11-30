@@ -95,6 +95,7 @@ const stockLot = new Schema({ expiresOn: String, quantity: money }, { _id: false
 const warehouseItems = new Schema({ tenantId: id, branchId: id, code: text, name: text, unit: text,
   barcode: String, categoryId: Schema.Types.ObjectId, size: String, color: String, unitCost: { ...money, required: false },
   expiresOn: String, lots: { type: [stockLot], default: undefined }, priorityExpiry: String,
+  ingredientShortage: { ...money, required: false },
   onHand: { ...money, default: 0 }, minimum: { ...money, default: 0 }, revision: { ...money, default: 0 },
 }, { timestamps: true });
 warehouseItems.index({ tenantId: 1, branchId: 1, code: 1 }, { unique: true });
@@ -108,12 +109,21 @@ const warehouseMovements = new Schema({ tenantId: id, branchId: id, itemId: id, 
   operation: { ...text, enum: warehouseOperations }, quantity: money, before: money, after: money, actorId: Schema.Types.ObjectId, note: text,
   referenceId: Schema.Types.ObjectId, expiresOn: String, countBasis, itemRevision: { ...money, required: false }, unitCost: { ...money, required: false },
   correctedQuantity: { ...money, required: false }, correctedAt: Date,
+  ingredientShortageBefore: { ...money, required: false }, ingredientShortageAfter: { ...money, required: false },
   lotAllocation: { type: [stockLot], default: undefined }, lotsAfter: { type: [stockLot], default: undefined },
   correctedLots: { type: [stockLot], default: undefined },
 }, { timestamps: true });
 warehouseMovements.index({ tenantId: 1, branchId: 1, createdAt: -1, _id: -1 });
 warehouseMovements.index({ tenantId: 1, branchId: 1, itemId: 1, createdAt: -1, _id: -1 });
 export const WarehouseMovement = model('WarehouseMovement', warehouseMovements);
+
+const ingredientShortages = new Schema({
+  tenantId: id, branchId: id, itemId: id, orderId: id, orderItemId: id, remaining: money,
+  coveredLots: { type: [stockLot], default: undefined },
+}, { timestamps: true });
+ingredientShortages.index({ tenantId: 1, branchId: 1, itemId: 1, createdAt: 1, _id: 1 }, { partialFilterExpression: { remaining: { $gt: 0 } } });
+ingredientShortages.index({ tenantId: 1, branchId: 1, orderId: 1, orderItemId: 1 });
+export const IngredientShortage = model('IngredientShortage', ingredientShortages);
 
 const purchaseLines = new Schema({ itemId: id, name: text, code: text, unit: text, quantity: money, unitCost: money,
   subtotal: money, taxBps: money, taxAmount: money, expiresOn: String }, { _id: false });

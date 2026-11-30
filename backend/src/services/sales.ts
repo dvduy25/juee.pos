@@ -10,7 +10,7 @@ import { buffetAmount, unservedQuantity, type Buffet } from './table-checkout';
 import { isBuffetIncluded } from './buffet';
 import { addIngredientUsage } from './dish-recipes';
 import { lines, readIdempotencyKey } from '../validators/sales';
-import { Bill, BranchProductPrice, Customer, DiningTable, DishRecipe, IdempotencyRecord, KitchenTicket, Order, Payment, PaymentIntent, Product, ProductVariant, Register, Shift, TableSession, UnavailableProduct, WarehouseItem } from '../models';
+import { Bill, BranchProductPrice, Customer, DiningTable, DishRecipe, IdempotencyRecord, IngredientShortage, KitchenTicket, Order, Payment, PaymentIntent, Product, ProductVariant, Register, Shift, TableSession, UnavailableProduct, WarehouseItem } from '../models';
 import { requireDiscountCode, retailAmounts, retailPricing, retailProductPrice } from './retail';
 import { ingredientLineCost } from './revenue';
 import { recordWarehouseMovement, warehouseRecipeNote, warehouseSaleNote } from './warehouse';
@@ -66,6 +66,7 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
   const warehouse = new Map(warehouseIds.length ? (await WarehouseItem.find({ ...scope, _id: { $in: warehouseIds } }).session(session))
     .map(item => [String(item._id), item] as const) : []);
   const allocations = new Map<string, StockLot[]>();
+  const shortages = new Map<string, { itemId: Types.ObjectId; orderItemId: Types.ObjectId; remaining: number }[]>();
   const availableLots = new Map([...warehouse].map(([id, item]) => [id, stockLots(item)]));
   const today = facilityToday();
   const branchPrices = await BranchProductPrice.find({ ...scope, variantId: { $in: variants.map(item => item._id) } }).session(session).lean();
@@ -99,20 +100,26 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
       throw new ConflictException(`${product.name} chưa có định lượng nguyên liệu tại chi nhánh này.`);
     }
     const ingredients = buffetIncluded ? undefined : recipe;
+    const orderItemId = new Types.ObjectId();
     const used = new Map<string, number>();
     if (stockId) used.set(stockId, line.quantity * 1000);
     if (ingredients?.length) addIngredientUsage(used, ingredients, line.quantity);
     const lineLots = [...used].flatMap(([id, quantity]) => {
       const item = found(warehouse.get(id), 'Không tìm thấy nguyên liệu của món trong kho chi nhánh.');
       const lots = availableLots.get(id)!;
-      if (quantity > availableStock({ onHand: item.onHand, lots }, today)) {
-        const message = productType === 'RETAIL' ? `${item.name} không đủ tồn kho còn hạn.` : input.source === 'QR' ?
-          'Không đủ nguyên liệu cho số phần đã chọn.' : `Không đủ nguyên liệu còn hạn: ${item.name}.`;
-        throw new ConflictException(message);
+      const available = availableStock({ onHand: item.onHand, lots }, today);
+      if (id === stockId && available < line.quantity * 1000) {
+        throw new ConflictException(`${item.name} không đủ tồn kho còn hạn.`);
       }
-      const allocation = issueStockLots(lots, quantity, today, item.priorityExpiry);
+      const issued = Math.min(quantity, available);
+      const allocation = issueStockLots(lots, issued, today, item.priorityExpiry);
       availableLots.set(id, applyStockLotChanges(lots, allocation.map(lot => ({ ...lot, quantity: -lot.quantity }))));
       addLotAllocation(allocations, id, allocation);
+      if (issued < quantity) {
+        const itemShortages = shortages.get(id) ?? [];
+        itemShortages.push({ itemId: item._id, orderItemId, remaining: quantity - issued });
+        shortages.set(id, itemShortages);
+      }
       return allocation.map(lot => ({ ...lot, itemId: item._id }));
     });
     const ingredientCosts = ingredientLineCost(recipe?.map(item => ({ quantity: item.quantity,
@@ -122,20 +129,23 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
     const size = productType === 'RETAIL' ? variant.attributes?.size ?? stock?.size : undefined;
     const basePrice = settings?.price ?? variant.basePrice;
     const unitPrice = productType === 'RETAIL' ? retailProductPrice(basePrice, product.retailDiscountPercent) : basePrice;
-    return { _id: new Types.ObjectId(), productId: product._id, variantId: variant._id, sku: stock?.code ?? variant.sku,
+    return { _id: orderItemId, productId: product._id, variantId: variant._id, sku: stock?.code ?? variant.sku,
       name: size ? `${name} · ${size}` : name, warehouseItemId: stock?._id, unitCost, ingredients,
       stockLots: lineLots.length ? lineLots : undefined, buffetIncluded, ...ingredientCosts,
       unitPrice: (buffetIncluded ? 0 : unitPrice) + modifiers.reduce((sum, item) => sum + item.additionalPrice, 0), quantity: line.quantity,
       modifiers, note: line.note };
   });
-  return { items, warehouse, allocations, retail: productType === 'RETAIL' };
+  return { items, warehouse, allocations, shortages, retail: productType === 'RETAIL' };
 }
 
 export async function issueOrderStock(scope: Scope, prepared: Awaited<ReturnType<typeof prepareOrderItems>>, orderId: Types.ObjectId,
   actorId: string | undefined, session: ClientSession) {
   for (const [id, lotAllocation] of prepared.allocations) {
+    const shortages = prepared.shortages.get(id) ?? [];
+    if (shortages.length) await IngredientShortage.insertMany(shortages.map(shortage => ({ ...scope, orderId, ...shortage })), { session });
     await recordWarehouseMovement(scope, prepared.warehouse.get(id)!, { operation: 'ISSUE', quantity: lotAllocation.reduce((sum, lot) => sum + lot.quantity, 0),
-      lotAllocation, note: prepared.retail ? warehouseSaleNote : warehouseRecipeNote, actorId, referenceId: orderId }, session);
+      lotAllocation, ingredientShortageChange: shortages.reduce((sum, shortage) => sum + shortage.remaining, 0),
+      note: prepared.retail ? warehouseSaleNote : warehouseRecipeNote, actorId, referenceId: orderId }, session);
   }
 }
 
@@ -169,7 +179,11 @@ function addLotAllocation(allocations: Map<string, StockLot[]>, id: string, lots
 }
 
 export async function restoreOrderIngredients(scope: Scope, order: InstanceType<typeof Order>, lineIds: ReadonlySet<string>, actorId: string, session: ClientSession) {
+  if (!lineIds.size) return;
+  const debts = await IngredientShortage.find({ ...scope, orderId: order._id, orderItemId: { $in: [...lineIds] } }).session(session).lean();
+  const debtByLine = new Map(debts.map(debt => [`${debt.orderItemId}:${debt.itemId}`, debt]));
   const allocations = new Map<string, StockLot[]>();
+  const released = new Map<string, number>();
   for (const line of order.items) {
     if (!lineIds.has(String(line._id))) continue;
     const quantities = new Map<string, number>();
@@ -177,14 +191,21 @@ export async function restoreOrderIngredients(scope: Scope, order: InstanceType<
     for (const [id, quantity] of quantities) {
       const savedLots = line.stockLots?.filter(lot => String(lot.itemId) === id)
         .map(({ expiresOn, quantity }) => ({ expiresOn, quantity }));
-      addLotAllocation(allocations, id, savedLots?.length ? savedLots : [{ quantity }]);
+      const debt = debtByLine.get(`${line._id}:${id}`);
+      if (debt) {
+        addLotAllocation(allocations, id, [...savedLots ?? [], ...debt.coveredLots ?? []]);
+        released.set(id, (released.get(id) ?? 0) + debt.remaining);
+      } else {
+        addLotAllocation(allocations, id, savedLots?.length ? savedLots : [{ quantity }]);
+      }
     }
   }
   for (const [id, lotAllocation] of allocations) {
     const item = found(await WarehouseItem.findOne({ ...scope, _id: id }).session(session), 'Không tìm thấy nguyên liệu trong kho chi nhánh.');
     await recordWarehouseMovement(scope, item, { operation: 'RECEIPT', quantity: lotAllocation.reduce((sum, lot) => sum + lot.quantity, 0),
-      lotAllocation, note: 'Hoàn nguyên liệu do hủy món', actorId, referenceId: order._id }, session);
+      lotAllocation, ingredientShortageChange: -(released.get(id) ?? 0), note: 'Hoàn nguyên liệu do hủy món', actorId, referenceId: order._id }, session);
   }
+  if (debts.length) await IngredientShortage.deleteMany({ ...scope, _id: { $in: debts.map(debt => debt._id) } }).session(session);
 }
 
 type StockReturn = { lineId: string; quantity: number };

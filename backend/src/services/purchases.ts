@@ -34,10 +34,9 @@ export async function savePurchase(scope: Scope, actorId: string, input: z.outpu
   const receipt = await PurchaseReceipt.insertOne({ ...scope, actorId, ...input, lines, subtotal, taxAmount, totalAmount }, { session });
   for (const line of lines) {
     const item = byId.get(String(line.itemId))!;
-    item.unitCost = roundedMoney(BigInt(item.onHand) * BigInt(item.unitCost ?? line.unitCost) +
-      BigInt(line.quantity) * BigInt(line.unitCost), BigInt(item.onHand + line.quantity));
     await recordWarehouseMovement(scope, item, { operation: 'RECEIPT', quantity: line.quantity,
-      actorId, note: `Nhập hàng · ${input.supplier}`, referenceId: receipt._id, expiresOn: line.expiresOn ?? null }, session);
+      actorId, note: `Nhập hàng · ${input.supplier}`, referenceId: receipt._id, expiresOn: line.expiresOn ?? null,
+      settleIngredientShortages: true, receivedUnitCost: line.unitCost }, session);
   }
   await logChange(scope, actorId, 'PURCHASE_CREATE', receipt._id, session);
   return receipt.toObject();

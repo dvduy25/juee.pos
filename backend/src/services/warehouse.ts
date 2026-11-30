@@ -4,6 +4,9 @@ import type { ClientSession, Types } from 'mongoose';
 import { WarehouseItem, WarehouseMovement, type warehouseOperations } from '../models';
 import type { Scope } from '../middleware/business-access';
 import { applyStockLotChanges, issueStockLots, keepDepletedLots, stockLots, type StockLot } from './stock-lots';
+import { coverIngredientShortages } from './ingredient-shortages';
+import { facilityToday } from './membership-plans';
+import { roundedMoney } from './retail';
 
 export const warehouseQuantity = z.string().trim().regex(/^\d{1,9}(?:\.\d{1,3})?$/, 'Số lượng phải có tối đa 3 chữ số thập phân.')
   .transform(value => {
@@ -43,7 +46,9 @@ export async function warehouseCountBasis(scope: Scope, itemId: Types.ObjectId, 
   const [sales] = await WarehouseMovement.aggregate<{ quantity: number }>([
     { $match: { ...scope, itemId, operation: 'ISSUE', note: { $in: [warehouseSaleNote, warehouseRecipeNote] },
       referenceId: { $type: 'objectId' }, ...since } },
-    { $group: { _id: null, quantity: { $sum: '$quantity' } } },
+    { $group: { _id: null, quantity: { $sum: { $add: ['$quantity', { $subtract: [
+      { $ifNull: ['$ingredientShortageAfter', 0] }, { $ifNull: ['$ingredientShortageBefore', 0] },
+    ] }] } } } },
   ]).session(session);
   return { soldQuantity: sales?.quantity ?? 0,
     ...(previous ? { previousCountId: previous._id, previousCountAt: previous.createdAt, previousCountQuantity: previous.correctedQuantity ?? previous.after } : {}) };
@@ -61,16 +66,25 @@ export async function recordWarehouseMovement(scope: Scope, item: InstanceType<t
   operation: typeof warehouseOperations[number]; quantity: number; note: string; actorId?: string; referenceId?: Types.ObjectId;
   expiresOn?: string | null; countBasis?: Awaited<ReturnType<typeof warehouseCountBasis>>;
   lotAllocation?: readonly StockLot[]; countedLots?: readonly StockLot[];
+  ingredientShortageChange?: number; settleIngredientShortages?: boolean; receivedUnitCost?: number;
 }, session: ClientSession) {
-  const { expiresOn, lotAllocation, countedLots, ...entry } = input;
+  const { expiresOn, lotAllocation, countedLots, ingredientShortageChange = 0, settleIngredientShortages, receivedUnitCost, ...entry } = input;
   const before = item.onHand;
-  const after = warehouseBalance(input.operation, before, input.quantity);
+  const shortageBefore = item.ingredientShortage ?? 0;
+  const covered = input.operation === 'RECEIPT' && settleIngredientShortages && (!expiresOn || expiresOn >= facilityToday())
+    ? Math.min(shortageBefore, input.quantity) : 0;
+  if (covered > 0) await coverIngredientShortages(scope, item._id, { expiresOn, quantity: covered }, session);
+  const shortageAfter = shortageBefore + ingredientShortageChange - covered;
+  if (shortageAfter < 0 || !Number.isSafeInteger(shortageAfter)) throw new ConflictException('Số lượng nguyên liệu cần bù không hợp lệ.');
+  const physicalQuantity = input.quantity - covered;
+  const shortageChanged = shortageAfter !== shortageBefore;
+  const after = shortageChanged && physicalQuantity === 0 ? before : warehouseBalance(input.operation, before, physicalQuantity);
   const current = stockLots(item);
   const count = input.operation === 'COUNT';
   const inStock = count && !countedLots ? current.filter(lot => lot.quantity > 0) : [];
   if (inStock.length > 1) throw new ConflictException('Hãy nhập số lượng kiểm kê theo từng hạn sử dụng.');
-  const allocation = count ? undefined : lotAllocation ?? (input.operation === 'RECEIPT' ? [{ expiresOn, quantity: input.quantity }] :
-    issueStockLots(current, input.quantity, undefined, item.priorityExpiry));
+  const allocation = count ? undefined : lotAllocation ?? (input.operation === 'RECEIPT' ? [{ expiresOn, quantity: physicalQuantity }] :
+    issueStockLots(current, physicalQuantity, undefined, item.priorityExpiry));
   const next = count ? applyStockLotChanges([], countedLots ?? [{ expiresOn: expiresOn === undefined ? inStock[0]?.expiresOn ?? item.expiresOn : expiresOn,
     quantity: input.quantity }]) : applyStockLotChanges(current, allocation!.map(lot => ({ ...lot,
     quantity: input.operation === 'ISSUE' ? -lot.quantity : lot.quantity })));
@@ -78,6 +92,11 @@ export async function recordWarehouseMovement(scope: Scope, item: InstanceType<t
   const tracked = keepDepletedLots(current, next);
   if (tracked.length > 500) throw new ConflictException('Mặt hàng có quá nhiều lô. Hãy xác nhận các lô đã hết trước khi thêm lô mới.');
   item.onHand = after;
+  if (receivedUnitCost != null) {
+    item.unitCost = after ? roundedMoney(BigInt(before) * BigInt(item.unitCost ?? receivedUnitCost) +
+      BigInt(physicalQuantity) * BigInt(receivedUnitCost), BigInt(after)) : receivedUnitCost;
+  }
+  if (shortageChanged) item.set('ingredientShortage', shortageAfter || undefined);
   item.set('lots', tracked);
   if (item.priorityExpiry && !next.some(lot => lot.expiresOn === item.priorityExpiry)) item.set('priorityExpiry', undefined);
   item.set('expiresOn', undefined);
@@ -85,6 +104,7 @@ export async function recordWarehouseMovement(scope: Scope, item: InstanceType<t
   await item.save({ session });
   return WarehouseMovement.insertOne({ ...scope, itemId: item._id, itemCode: item.code, itemName: item.name, unit: item.unit,
     ...entry, before, after: item.onHand, unitCost: item.unitCost, itemRevision: item.revision,
+    ...(shortageChanged ? { ingredientShortageBefore: shortageBefore, ingredientShortageAfter: shortageAfter } : {}),
     lotAllocation: allocation && applyStockLotChanges([], allocation), lotsAfter: count ? next : undefined,
     expiresOn: count ? (next.length === 1 ? next[0].expiresOn : undefined) : expiresOn }, { session });
 }

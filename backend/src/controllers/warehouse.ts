@@ -240,7 +240,7 @@ export class WarehouseController {
         await warehouseCountBasis(scope, item._id, session) : undefined;
       const movement = await recordWarehouseMovement(scope, item,
         { operation: input.operation, quantity: input.quantity, note: input.note, actorId, expiresOn: input.expiresOn,
-          countedLots: input.countedLots, countBasis }, session);
+          countedLots: input.countedLots, countBasis, settleIngredientShortages: true }, session);
       return { ...movement.toObject(), lotsAfter: stockLots(item) };
     });
   }

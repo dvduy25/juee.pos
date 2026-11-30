@@ -7,8 +7,9 @@ import { setTimeout } from 'node:timers/promises';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
-import { AuditLog, Bill, BookingRequest, Branch, HotelBooking, IdempotencyRecord, MemberPayment, Membership, Order, OutboxEvent, Payment, Product,
-  ProductVariant, PurchaseReceipt, Refund, Subscription, Tenant, TicketSale, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
+import { AuditLog, Bill, BookingRequest, Branch, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage, KitchenTicket,
+  MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession, Tenant, TicketSale,
+  UnavailableProduct, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
 
 test('service branches sell warehouse goods from reception and account for them separately', { timeout: 45000 }, async () => {
@@ -36,7 +37,7 @@ test('service branches sell warehouse goods from reception and account for them 
     fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
       method, body: body instanceof FormData ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
       headers: { Origin: origin, ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-        'Idempotency-Key': key, ...(token && { Authorization: `Bearer ${token}` }) },
+        'Idempotency-Key': key, ...(token && { Authorization: token.startsWith('Guest ') ? token : `Bearer ${token}` }) },
     });
   const expectJson = async (response: Response, status = 201) => {
     assert.equal(response.status, status, await response.clone().text());
@@ -53,6 +54,78 @@ test('service branches sell warehouse goods from reception and account for them 
       { storeName: legacySite.name, branchName: legacyBranch.name, mode: 'CAFE' });
     const today = facilityToday();
     const [expired, nearest, preferred, latest] = [-2, 3, 10, 20].map(days => shiftDays(today, days));
+    {
+      const credentials = { email: `dish-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
+      const user = await expectJson(await request('/auth/register', 'POST', { ...credentials, name: 'Chủ nhà hàng', phone: '0901234539' }));
+      userIds.push(user.id);
+      const { accessToken: owner } = await expectJson(await request('/auth/login', 'POST', credentials));
+      const location = { latitude: 21, longitude: 105, radiusMeters: 100 };
+      const site = await expectJson(await request('/tenants', 'POST', { name: 'Nhà hàng thử nghiệm',
+        branch: { name: 'Nhà hàng', mode: 'RESTAURANT', location } }, owner));
+      tenantIds.push(site.id);
+      const root = `/tenants/${site.id}/branches/${site.branches[0].id}`;
+      const flour = await expectJson(await request(`${root}/warehouse/items`, 'POST',
+        { name: 'Bột gạo', code: 'BOT', unit: 'kg', minimum: '0' }, owner));
+      async function purchase(lines: { quantity: string; expiresOn: string }[]) {
+        await expectJson(await request(`${root}/purchases`, 'POST', { supplier: 'Kho nguyên liệu', method: 'CASH',
+          lines: lines.map(line => ({ ...line, itemId: flour.id, unitCost: 20000, taxBps: 0 })) }, owner));
+      }
+      const stock = async () => expectJson(await request(`${root}/warehouse/items/${flour.id}`, 'GET', undefined, owner), 200);
+      await purchase([{ quantity: '1', expiresOn: expired }, { quantity: '0.1', expiresOn: nearest }]);
+      const dish = await expectJson(await request(`${root}/products`, 'POST', { name: 'Bánh cuốn', productType: 'FOOD', variants: [{ basePrice: 35000 }],
+        ingredients: [{ itemId: flour.id, quantity: '0.4' }] }, owner));
+      const items = [{ variantId: dish.variants[0].id, quantity: 1 }];
+      const { id: tableId } = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn 1' }, owner));
+      const qr = await expectJson(await request(`${root}/tables/${tableId}/qr`, 'GET', undefined, owner), 200);
+      const tableToken = new URL(qr.url).pathname.split('/').pop();
+      const { id: tableSessionId } = await expectJson(await request(`${root}/table-sessions`, 'POST', { tableId }, owner));
+      const position = () => ({ latitude: location.latitude, longitude: location.longitude, accuracy: 8, measuredAt: Date.now() });
+      const { token } = await expectJson(await request(`/guest/sessions/${site.id}/${tableToken}`, 'POST', { position: position() }));
+      const guest = `Guest ${token}`;
+      const menuPath = `/guest/menu/${site.id}/${tableToken}`;
+      const [menuDish] = (await expectJson(await request(menuPath), 200)).products;
+      assert.equal(menuDish.recipeStatus, 'LOW');
+      assert.equal(menuDish.variants[0].paused, undefined);
+      const posInput = { items, productType: 'FOOD', tableId, tableSessionId };
+      const posOrder = await expectJson(await request(`${root}/orders`, 'POST', posInput, owner));
+      const guestKey = randomUUID();
+      const guestOrder = await expectJson(await request('/guest/orders', 'POST', { items, position: position() }, guest, guestKey));
+      assert.deepEqual(await expectJson(await request('/guest/orders', 'POST', { items, position: position() }, guest, guestKey)), guestOrder);
+      const soldStock = await stock();
+      assert.equal(soldStock.onHand, 1000);
+      assert.equal(soldStock.ingredientShortage, 700);
+      const oldestAllocation = soldStock.lots.find((lot: { expiresOn: string }) => lot.expiresOn === nearest);
+      assert.equal(oldestAllocation.quantity, 0);
+      const pause = `${root}/products/${dish.id}/availability`;
+      await expectJson(await request(pause, 'PATCH', { paused: true }, owner), 200);
+      assert.equal((await expectJson(await request(menuPath), 200)).products[0].variants[0].paused, true);
+      assert.equal((await request(`${root}/orders`, 'POST', posInput, owner)).status, 409);
+      assert.equal((await request('/guest/orders', 'POST', { items, position: position() }, guest)).status, 409);
+      await expectJson(await request(pause, 'PATCH', { paused: false }, owner), 200);
+
+      await purchase([{ quantity: '0.2', expiresOn: expired }]);
+      const beforeReceipt = await stock();
+      assert.equal(beforeReceipt.onHand, 1200);
+      assert.equal(beforeReceipt.ingredientShortage, 700);
+      await expectJson(await request(`${root}/warehouse/movements`, 'POST', { itemId: flour.id, operation: 'RECEIPT', quantity: '0.2',
+        revision: beforeReceipt.revision, note: 'Bù nguyên liệu', expiresOn: preferred }, owner));
+      assert.equal((await stock()).ingredientShortage, 500);
+      await expectJson(await request(`${root}/orders/${posOrder.id}/cancel`, 'POST', { reason: 'Khách đổi món' }, owner));
+      const afterCancel = await stock();
+      assert.equal(afterCancel.ingredientShortage, 400);
+      assert.equal(afterCancel.onHand, 1500);
+      assert.deepEqual(afterCancel.lots, [{ expiresOn: expired, quantity: 1200 }, { expiresOn: nearest, quantity: 100 },
+        { expiresOn: preferred, quantity: 200 }]);
+      await purchase([{ quantity: '0.55', expiresOn: latest }]);
+      const restocked = await stock();
+      assert.equal(restocked.onHand, 1650);
+      assert.equal(restocked.ingredientShortage, undefined);
+      await expectJson(await request(`${root}/orders/${guestOrder.id}/cancel`, 'POST', { reason: 'Khách ngừng gọi món' }, owner));
+      const finalStock = await stock();
+      assert.equal(finalStock.onHand, 2050);
+      assert.equal(finalStock.lots.at(-1).quantity, 550);
+      assert.equal(await IngredientShortage.countDocuments({ tenantId: site.id }), 0);
+    }
     for (const [index, mode] of ['GYM', 'POOL', 'HOTEL', 'TICKETS'].entries()) {
       const credentials = { email: `counter-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
       const user = await expectJson(await request('/auth/register', 'POST', { ...credentials, name: 'Quản lý quầy', phone: `090123452${index}` }));
@@ -307,8 +380,9 @@ test('service branches sell warehouse goods from reception and account for them 
     await exited;
     try {
       const tenantId = { $in: tenantIds.map(id => new mongoose.Types.ObjectId(id)) };
-      await Promise.all([AuditLog, Bill, BookingRequest, Branch, HotelBooking, IdempotencyRecord, MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant,
-        PurchaseReceipt, Refund, Subscription, TicketSale, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
+      await Promise.all([AuditLog, Bill, BookingRequest, Branch, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage,
+        KitchenTicket, MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession,
+        TicketSale, UnavailableProduct, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
       await Tenant.deleteMany({ _id: tenantId });
       await UserSession.deleteMany({ userId: { $in: userIds } });
       await User.deleteMany({ _id: { $in: userIds } });

@@ -96,7 +96,7 @@ export async function catalog(scope: Scope, opts: {
       modifierGroups: item.modifierGroups ?? [], variants: item.warehouseItemId ? retailVariants.map(variant => ({ ...variant,
         sku: stock?.code ?? variant.sku, barcode: stock?.barcode ?? undefined,
         attributes: { size: variant.attributes?.size ?? stock?.size, color: variant.attributes?.color ?? stock?.color }, paused: variant.paused || (!opts.ignoreRecipeStock && available < 1000),
-      })) : recipeStatus ? variants.map(variant => ({ ...variant, paused: true })) : variants };
+      })) : recipeStatus === 'MISSING' ? variants.map(variant => ({ ...variant, paused: true })) : variants };
   });
 }
 

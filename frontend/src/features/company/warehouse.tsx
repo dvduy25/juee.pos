@@ -14,14 +14,15 @@ import { usesRetail, usesTables } from '@/types/business';
 
 type Lot = { expiresOn?: string | null; quantity: number };
 type Item = { id: string; code: string; name: string; unit: string; onHand: number; minimum: number; revision: number; lots?: Lot[]; available?: number;
-  barcode?: string; categoryId?: string; size?: string; color?: string; unitCost?: number; expiresOn?: string | null; priorityExpiry?: string; countBasis?: CountBasis };
+  barcode?: string; categoryId?: string; size?: string; color?: string; unitCost?: number; expiresOn?: string | null; priorityExpiry?: string; countBasis?: CountBasis;
+  ingredientShortage?: number };
 type ItemDetails = Item & { lots: Lot[]; today: string; soonUntil: string };
 type WarehouseList = { items: Item[]; total: number; low: number; empty: number; soon: number; expired: number; today: string; soonUntil: string };
 type CountBasis = { soldQuantity: number; previousCountId?: string; previousCountAt?: string; previousCountQuantity?: number };
 const operations = { RECEIPT: 'Nhập kho', ISSUE: 'Xuất kho', COUNT: 'Kiểm kê' } as const;
 type Operation = keyof typeof operations;
 type Movement = { id: string; itemId: string; itemCode: string; itemName: string; unit: string; operation: Operation;
-  correctedQuantity?: number; correctedAt?: string; referenceId?: string; unitCost?: number;
+  correctedQuantity?: number; correctedAt?: string; referenceId?: string; unitCost?: number; ingredientShortageBefore?: number; ingredientShortageAfter?: number;
   lotsAfter?: Lot[]; correctedLots?: Lot[]; lotAllocation?: Lot[];
   before: number; after: number; note: string; actorName?: string; createdAt: string; expiresOn?: string | null; countBasis?: CountBasis };
 type Selection = { item: Item; kind: 'edit' | 'move'; operation?: Operation };
@@ -181,6 +182,7 @@ function WarehouseWorkspace({ purpose }: { purpose: 'count' | 'catalog' | 'gener
               <div><strong>{quantity(item.onHand)} {item.unit}</strong>
                 <small>{item.unitCost != null ? t("Giá nhập bình quân {0}/{1}", currency.format(item.unitCost), item.unit) : t("Chưa có giá nhập")}</small>
                 {available !== item.onHand && <small>{t("Còn hạn")} {quantity(available)} {item.unit}</small>}
+                {!!item.ingredientShortage && <small>{t("Cần bù nguyên liệu {0} {1}", quantity(item.ingredientShortage), item.unit)}</small>}
                 {!countOnly && <small>{t("Ngưỡng cảnh báo")} {quantity(item.minimum)}</small>}</div>
               {(!countOnly || stock !== 'AVAILABLE') && <span className={stock === 'AVAILABLE' ? 'badge' : 'badge warning'}>
                 {stock === 'EMPTY' && item.onHand > 0 ? t("Hết hàng còn hạn") : t(stockLabels[stock])}</span>}
@@ -451,6 +453,8 @@ function MovementHistory({ item, clear, showCountDetails = false }: { item?: Pic
           <CountDifference difference={(entry.correctedQuantity ?? entry.after) - entry.before} unit={entry.unit}/>
           {entry.correctedAt && <small>{t("Đã sửa")} {date(entry.correctedAt)}</small>}
         </> : <small>{quantity(entry.before)} → {quantity(entry.after)} {entry.unit}</small>}
+        {entry.ingredientShortageBefore !== undefined && entry.ingredientShortageAfter !== undefined &&
+          <small>{t("Nguyên liệu cần bù {0} → {1} {2}", quantity(entry.ingredientShortageBefore), quantity(entry.ingredientShortageAfter), entry.unit)}</small>}
         {(entry.correctedLots ?? entry.lotsAfter ?? entry.lotAllocation)?.filter(lot => lot.expiresOn).map((lot, index) =>
           <small key={index}>HSD {expiry(lot.expiresOn!)} · {quantity(lot.quantity)} {entry.unit}</small>)}
         {!entry.correctedLots && !entry.lotsAfter && !entry.lotAllocation && entry.expiresOn && <small>HSD {expiry(entry.expiresOn)}</small>}</div>

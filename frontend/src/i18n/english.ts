@@ -660,6 +660,8 @@ export const english: Readonly<Record<string, string>> = {
   "Thuế nhập": "Input tax",
   "Thuế đầu vào": "Input tax",
   "Thiếu nguyên liệu": "Insufficient ingredients",
+  "Cần bù nguyên liệu {0} {1}": "Ingredients to replenish: {0} {1}",
+  "Nguyên liệu cần bù {0} → {1} {2}": "Ingredients to replenish: {0} → {1} {2}",
   "Hàng hóa": "Inventory",
   "Kho hàng": "Inventory",
   "Danh mục hàng kho": "Inventory catalog",

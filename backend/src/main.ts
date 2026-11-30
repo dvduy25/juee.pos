@@ -30,7 +30,7 @@ import { TaxDeclarationsController } from './controllers/tax-declarations';
 import { HotelController } from './controllers/hotel';
 import { TicketsController } from './controllers/tickets';
 import { BookingRequestsController, PublicBookingsController } from './controllers/bookings';
-import { BookingRequest } from './models';
+import { BookingRequest, IngredientShortage } from './models';
 import { StaffWorkController } from './controllers/staff-work';
 import { StaffDeviceController } from './controllers/staff-devices';
 import { PayrollController } from './controllers/payroll';
@@ -128,7 +128,7 @@ async function main() {
   await connectDatabase();
   await ensureRegistrationPhones();
   await ensureBookingAddresses();
-  await BookingRequest.createIndexes();
+  await Promise.all([BookingRequest.createIndexes(), IngredientShortage.createIndexes()]);
   if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
   else if (googleConfig()) await verifyProductionIndexes(['User']);
   if (subscriptionPayments) await verifyProductionIndexes(['SaaSCheckout', 'SaaSInvoice', 'IncomingTransfer']);

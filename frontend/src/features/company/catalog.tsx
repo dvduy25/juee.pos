@@ -418,11 +418,12 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
             </div>
           </div>
           <div className="actions">
-            <span className={`badge${food && (soldOut || item.recipeStatus) && item.status === 'ACTIVE' ? ' warning' : ''}`}>
-              {item.status !== 'ACTIVE' ? t("Ngừng bán") : item.recipeStatus === 'MISSING' ? t("Chưa có định lượng") :
-                item.recipeStatus === 'LOW' ? t("Thiếu nguyên liệu") : food && soldOut ? t("Hết món") : t("Đang bán")}
+            <span className={`badge${food && (soldOut || item.recipeStatus === 'MISSING') && item.status === 'ACTIVE' ? ' warning' : ''}`}>
+              {item.status !== 'ACTIVE' ? t("Ngừng bán") : item.paused ? t("Hết món") : item.recipeStatus === 'MISSING' ? t("Chưa có định lượng") :
+                food && soldOut ? t("Hết món") : t("Đang bán")}
             </span>
-            {food && (!item.recipeStatus || item.paused) && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <button type="button"
+            {food && item.recipeStatus === 'LOW' && item.status === 'ACTIVE' && <span className="badge warning">{t("Thiếu nguyên liệu")}</span>}
+            {food && (item.recipeStatus !== 'MISSING' || item.paused) && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <button type="button"
               className="plain" disabled={action.pending} onClick={() => void action.send(`/products/${item.id}/availability`, { paused: !soldOut },
                 { method: 'PATCH', message: soldOut ? 'Đã bán lại món.' : 'Đã đánh dấu hết món.' })}>{soldOut ? t("Bán lại") : t("Đánh dấu hết món")}</button>}
             {canEdit && item.status === 'ACTIVE' && <button type="button" className="plain member-delete" disabled={action.pending}
