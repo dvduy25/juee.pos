@@ -69,7 +69,9 @@
   --tint: #f3edff;
   --access-turn: -42deg;
   --access-slide: 14px;
-  --access-motion: 680ms cubic-bezier(.26,.42,.23,1) both;
+  --access-turn-time: 310ms;
+  --access-resize-time: 370ms;
+  --access-turn-easing: cubic-bezier(.26,.42,.23,1);
 }
 .access-sheet {
   position: relative;
@@ -77,7 +79,7 @@
   padding: clamp(21px, calc(3.1vw + 1px), 39px);
   border-radius: 22px;
   transform-origin: left center;
-  animation: access-page-turn var(--access-motion);
+  animation: access-page-turn var(--access-turn-time) var(--access-turn-easing) both;
 }
 .access-sheet::before {
   position: absolute;
@@ -89,15 +91,18 @@
   background: #fefcff;
   box-shadow: 0 22px 64px #110a2266, 0 1px 0 #fff9 inset;
   transform-origin: left center;
-  animation: access-sheet-resize var(--access-motion);
+  animation: access-sheet-resize var(--access-resize-time) cubic-bezier(.3,.2,.25,1) var(--access-turn-time) both;
 }
-.access-sheet-content { animation: access-sheet-reveal var(--access-motion); }
+.access-sheet-content { animation: access-sheet-reveal var(--access-resize-time) ease-out var(--access-turn-time) both; }
 .access-card[data-turn="back"] { --access-turn: 42deg; --access-slide: -14px; }
 .access-card[data-turn="back"] .access-sheet { transform-origin: right center; }
-.access-card[data-turn="arrival"] { --access-motion: 840ms cubic-bezier(.3,.2,.25,1) both; }
+.access-card[data-turn="arrival"] {
+  --access-turn-time: 420ms;
+  --access-resize-time: 420ms;
+  --access-turn-easing: cubic-bezier(.3,.2,.25,1);
+}
 :where(.access-card[data-turn="arrival"]) .access-sheet { animation-name: access-arrival-turn; }
 :where(.access-card[data-turn="arrival"]) .access-sheet::before { animation-name: access-arrival-expand; }
-:where(.access-card[data-turn="arrival"]) .access-sheet-content { animation-name: access-arrival-reveal; }
 .access-card[data-size="wide"] { width: min(100%, var(--workspace-content-width)); }
 .access-card[data-size="medium"] { width: min(100%, 740px); }
 .access-title { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 21px; }
@@ -273,17 +278,13 @@
 }
 @keyframes access-arrival-turn {
   from { transform: perspective(1750px) rotateY(0); }
-  29% { transform: perspective(1750px) translateX(17px) rotateY(-54deg); }
-  81%, to { transform: perspective(1750px) rotateY(0); }
+  48% { transform: perspective(1750px) translateX(17px) rotateY(-54deg); }
+  to { transform: perspective(1750px) rotateY(0); }
 }
 @keyframes access-arrival-expand {
-  from, 17% { transform: scale(var(--access-start-width, .62), var(--access-start-height, .88)); }
-  78% { transform: scale(1.016, 1.024); }
+  from { transform: scale(var(--access-start-width, .62), var(--access-start-height, .88)); }
+  80% { transform: scale(1.016, 1.024); }
   to { transform: scale(1); }
-}
-@keyframes access-arrival-reveal {
-  from, 37% { opacity: 0; transform: translateY(8px); }
-  85%, to { opacity: 1; transform: none; }
 }
 @keyframes access-spin { to { transform: rotate(360deg); } }
 @media (max-width: 650px) {
