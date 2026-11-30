@@ -67,9 +67,9 @@
   --field-line: #d9cfe6;
   --accent: #6440c7;
   --tint: #f3edff;
-  --access-turn: -16deg;
-  --access-slide: 10px;
-  --access-motion: 600ms cubic-bezier(.22,.78,.24,1) both;
+  --access-turn: -42deg;
+  --access-slide: 14px;
+  --access-motion: 680ms cubic-bezier(.26,.42,.23,1) both;
 }
 .access-sheet {
   position: relative;
@@ -92,8 +92,12 @@
   animation: access-sheet-resize var(--access-motion);
 }
 .access-sheet-content { animation: access-sheet-reveal var(--access-motion); }
-.access-card[data-turn="back"] { --access-turn: 16deg; --access-slide: -10px; }
+.access-card[data-turn="back"] { --access-turn: 42deg; --access-slide: -14px; }
 .access-card[data-turn="back"] .access-sheet { transform-origin: right center; }
+.access-card[data-turn="arrival"] { --access-motion: 840ms cubic-bezier(.3,.2,.25,1) both; }
+:where(.access-card[data-turn="arrival"]) .access-sheet { animation-name: access-arrival-turn; }
+:where(.access-card[data-turn="arrival"]) .access-sheet::before { animation-name: access-arrival-expand; }
+:where(.access-card[data-turn="arrival"]) .access-sheet-content { animation-name: access-arrival-reveal; }
 .access-card[data-size="wide"] { width: min(100%, var(--workspace-content-width)); }
 .access-card[data-size="medium"] { width: min(100%, 740px); }
 .access-title { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 21px; }
@@ -266,6 +270,20 @@
 @keyframes access-sheet-reveal {
   from, 16% { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
+}
+@keyframes access-arrival-turn {
+  from { transform: perspective(1750px) rotateY(0); }
+  29% { transform: perspective(1750px) translateX(17px) rotateY(-54deg); }
+  81%, to { transform: perspective(1750px) rotateY(0); }
+}
+@keyframes access-arrival-expand {
+  from, 17% { transform: scale(var(--access-start-width, .62), var(--access-start-height, .88)); }
+  78% { transform: scale(1.016, 1.024); }
+  to { transform: scale(1); }
+}
+@keyframes access-arrival-reveal {
+  from, 37% { opacity: 0; transform: translateY(8px); }
+  85%, to { opacity: 1; transform: none; }
 }
 @keyframes access-spin { to { transform: rotate(360deg); } }
 @media (max-width: 650px) {

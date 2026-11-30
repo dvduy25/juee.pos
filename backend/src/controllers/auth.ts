@@ -190,11 +190,12 @@ export class AuthController {
   }
 
   @Get('google/start')
-  startGoogle(@Query('from') from: unknown, @Query('next') next: unknown, @Query('origin') origin: unknown, @Res() res: Response) {
+  startGoogle(@Query('from') from: unknown, @Query('next') next: unknown, @Query('origin') origin: unknown,
+    @Query('transition') transition: unknown, @Res() res: Response) {
     const entry = from === 'register' ? 'register' : 'login';
     const config = googleConfig(process.env, origin);
     if (!config) return res.redirect(303, `/${entry}?google=unavailable`);
-    const flow = beginGoogle(config, entry, typeof next === 'string' ? next : '');
+    const flow = beginGoogle(config, entry, typeof next === 'string' ? next : '', transition === 'access');
     const cookie = googleFlowCookie();
     const signup = googleSignupCookie();
     res.set('Referrer-Policy', 'no-referrer');
@@ -228,7 +229,8 @@ export class AuthController {
         return res.redirect(303, '/register/google');
       }
       sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
-      return res.redirect(303, googleDestination(flow.next, config.origin));
+      const next = googleDestination(flow.next, config.origin);
+      return res.redirect(303, flow.accessTransition ? '/login?' + new URLSearchParams({ google: 'connected', next }) : next);
     } catch (cause) {
       if (cause instanceof ConflictException) return failure('existing');
       if (cause instanceof ForbiddenException) return failure('restricted');

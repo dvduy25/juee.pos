@@ -32,7 +32,7 @@ export function googleSignupCookie() {
 const googleEntry = z.enum(['login', 'register']);
 const flowOrigin = z.string().max(512).optional();
 const flowSchema = z.object({ state: challenge, nonce: challenge, verifier: challenge, from: googleEntry,
-  next: z.string().max(1500), origin: flowOrigin });
+  next: z.string().max(1500), origin: flowOrigin, accessTransition: z.literal(true).optional() });
 type Flow = z.infer<typeof flowSchema>;
 const googleSubject = z.string().regex(/^[!-~]{1,255}$/);
 const signupSchema = z.object({ subject: googleSubject, email: accountEmail, name: label, next: z.string().max(1500), origin: flowOrigin });
@@ -65,9 +65,9 @@ export function googleDestination(value: string, origin: string) {
   return '/dashboard';
 }
 
-export function beginGoogle(config: Config, from: Flow['from'], next: string) {
+export function beginGoogle(config: Config, from: Flow['from'], next: string, accessTransition = false) {
   const flow: Flow = { state: random(), nonce: random(), verifier: random(), from,
-    next: googleDestination(next, config.origin), origin: config.origin };
+    next: googleDestination(next, config.origin), origin: config.origin, accessTransition: accessTransition || undefined };
   const cookie = jwt.sign(flow, signingSecret(), { issuer: stateIssuer, expiresIn: transactionLifetime, algorithm: 'HS256' });
   const url = new URL(authorizeEndpoint);
   url.search = new URLSearchParams({

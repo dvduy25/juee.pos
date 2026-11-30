@@ -8,7 +8,7 @@ import { FullscreenButton } from '@/components/fullscreen-button';
 
 let previousFrame: { screen: string; width: number; height: number; viewport: number; leftAt: number } | undefined;
 
-export function AuthScene({ title, description, interactive = false, size, step, back = false, focusTitle = false,
+export function AuthScene({ title, description, interactive = false, size, step, back = false, arrival = false, focusTitle = false,
   headerAction, titleAside, children }: {
   title: string;
   description?: string;
@@ -16,6 +16,7 @@ export function AuthScene({ title, description, interactive = false, size, step,
   size?: 'wide' | 'medium';
   step?: string;
   back?: boolean;
+  arrival?: boolean;
   focusTitle?: boolean;
   headerAction?: ReactNode;
   titleAside?: ReactNode;
@@ -88,7 +89,8 @@ export function AuthScene({ title, description, interactive = false, size, step,
       </a>
       <div className="access-header-tools"><LanguageSwitch/><FullscreenButton/>{headerAction}</div>
     </header>
-    <section ref={card} key={step} className="access-card" data-size={size} data-turn={back ? 'back' : 'forward'} aria-labelledby="access-title">
+    <section ref={card} key={step} className="access-card" data-size={size}
+      data-turn={arrival ? 'arrival' : back ? 'back' : 'forward'} aria-labelledby="access-title">
       <div className="access-sheet">
         <div className="access-sheet-content">
           <div className="access-title">

@@ -6,7 +6,7 @@ import { redirect, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, useTransition, type ComponentType, type ReactNode } from 'react';
 import { Building2, ChevronDown, Store, Utensils } from 'lucide-react';
-import { api } from '@/services/api-client';
+import { workspaceBranches, workspaceTenants } from '@/services/workspace-start';
 import { PageLoading } from '@/components/page-loading';
 import { Workspace, type BranchSelection, type WorkspaceLayoutProps } from '@/components/workspace';
 import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use-business';
@@ -73,15 +73,14 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
     try { saved = localStorage.getItem('juee-hybrid-mode'); } catch { /* The workspace can run without persisted preferences. */ }
     setPreferred(saved === 'RESTAURANT' ? 'RESTAURANT' : 'RETAIL');
   }, []);
-  const tenants = useQuery({ queryKey: ['tenants', props.user.staffMode?.branchId ?? 'management'], queryFn: () => api<Membership[]>('/tenants'), refetchInterval: 15000 });
+  const tenants = useQuery({ ...workspaceTenants(props.user.staffMode?.branchId), refetchInterval: 15000 });
   const manageable = tenants.data?.filter(item => item.role === 'OWNER' || item.role === 'MANAGER') ?? [];
   const choosing = !security && !selectedScope && manageable.length > 0;
   const selectable = company ? manageable : tenants.data;
   const member = selectedScope && !companySecurity ? selectable?.find(item => item.tenant.id === selectedScope.tenantId) :
     selectable?.find(item => item.tenant.id === selectedScope?.tenantId) ?? selectable?.[0];
   const tenantId = member?.tenant.id;
-  const branches = useQuery({ queryKey: ['branches', tenantId, staffMode], enabled: !!tenantId && !personalSecurity && !choosing, refetchInterval: 15000,
-    queryFn: () => api<Branch[]>(`/tenants/${tenantId}/branches`) });
+  const branches = useQuery({ ...workspaceBranches(tenantId, staffMode), enabled: !!tenantId && !personalSecurity && !choosing, refetchInterval: 15000 });
   const branch = selectedScope ? branches.data?.find(item => item.id === selectedScope.branchId) : branches.data?.[0];
   const requested = pathname.split('/')[2] || (branch?.mode === 'HOTEL' ? 'hotel-rooms' : branch?.mode === 'TICKETS' ? 'ticket-sales' : 'overview');
   const section = Object.hasOwn(navigation, requested) ? requested as Section : undefined;
@@ -92,7 +91,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const loading = tenants.isPending || (!security && !choosing && !!tenantId && branches.isPending) ||
     (branch?.mode === 'HYBRID' && !mode);
   if (switching || (loading && !error)) return <PageLoading fullPage dark={props.dark}/>;
-  if (choosing && !error) return <ChooseBranch businesses={manageable} email={props.user.email} error={props.error}
+  if (choosing && !error) return <ChooseBranch businesses={manageable} email={props.user.email} error={props.error} fromLogin={props.fromLogin}
     onLogout={props.onLogout} onSelected={scope => startSwitch(() => props.onBranchChange(scope))}/>;
 
   const allowedSections = mode ? employeeSections(mode) : [];

@@ -4,8 +4,9 @@ import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, LoaderCircle } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, api, setToken } from '@/services/api-client';
+import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from 'react';
+import { ApiError, api, restore, setToken } from '@/services/api-client';
+import { prepareWorkspace } from '@/services/workspace-start';
 import { AuthScene } from './auth-scene';
 
 const googleMessages: Record<string, string> = {
@@ -40,7 +41,7 @@ function GoogleAccess({ from }: { from: 'login' | 'register' }) {
 
   if (!available && !Object.hasOwn(googleMessages, status)) return null;
   const registering = from === 'register';
-  const params = new URLSearchParams({ from, origin, ...(next && { next }) });
+  const params = new URLSearchParams({ from, origin, transition: 'access', ...(next && { next }) });
   const divider = <div className="access-divider"><span>{registering ? t("hoặc đăng ký bằng email") : t("hoặc")}</span></div>;
   return <div className={registering ? 'access-provider access-provider-first' : 'access-provider'}>
     {Object.hasOwn(googleMessages, status) && <p className="error access-feedback" role="alert">{t(googleMessages[status])}</p>}
@@ -100,7 +101,7 @@ function useAuthSubmit() {
     return () => window.clearTimeout(timer);
   }, [retryAt]);
 
-  async function run(action: () => Promise<void>) {
+  const run = useCallback(async (action: () => Promise<void>) => {
     if (active.current || retryAt > Date.now()) return;
     active.current = true;
     setPending(true);
@@ -114,7 +115,7 @@ function useAuthSubmit() {
       active.current = false;
       setPending(false);
     }
-  }
+  }, [retryAt]);
 
   return { run, pending, error, coolingDown: retryAt > 0 };
 }
@@ -137,24 +138,52 @@ function loginDestination() {
   return target.pathname + target.search + target.hash;
 }
 
+function useWorkspaceEntry() {
+  const router = useRouter();
+  const [entering, startEntry] = useTransition();
+  const enter = useCallback(async (destination: string) => {
+    router.prefetch(destination);
+    await prepareWorkspace();
+    startEntry(() => router.replace(destination));
+  }, [router]);
+  return { enter, entering };
+}
+
 export function CustomerLogin() {
   const { t } = useLanguage();
-  const router = useRouter();
   const { run, error, pending, coolingDown } = useAuthSubmit();
+  const { enter, entering } = useWorkspaceEntry();
+  const googleReturn = useRef(false);
+  const busy = pending || entering;
+
+  useEffect(() => {
+    if (googleReturn.current || new URLSearchParams(window.location.search).get('google') !== 'connected') return;
+    googleReturn.current = true;
+    void run(async () => {
+      if (!await restore()) throw new ApiError(401, googleMessages.failed);
+      await enter(loginDestination());
+    });
+  }, [enter, run]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    if (busy) return;
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    const email = String(form.get('email')).trim();
+    const password = String(form.get('password'));
     void run(async () => {
-      await signIn(String(form.get('email')).trim(), String(form.get('password')));
-      router.replace(loginDestination());
+      await signIn(email, password);
+      const field = element.elements.namedItem('password');
+      if (field instanceof HTMLInputElement) field.value = '';
+      await enter(loginDestination());
     });
   }
 
   return <AuthScene interactive back title={t("Đăng nhập")} description={t("Vào cửa hàng của bạn trên JUEE POS.")}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
-      <fieldset disabled={pending} aria-busy={pending}>
+      <fieldset disabled={busy} aria-busy={busy}>
         <label className="access-field">Email<input name="email" type="email" autoComplete="username" maxLength={254}
           placeholder="ban@cuahang.vn" required/></label>
         <PasswordField name="password" label={t("Mật khẩu")}/>
@@ -163,7 +192,7 @@ export function CustomerLogin() {
           <Link href="/verify-email">{t("Xác minh email")}</Link>
         </div>
       </fieldset>
-      <AccessSubmit pending={pending} coolingDown={coolingDown} label={t("Đăng nhập")} working={t("Đang đăng nhập…")}/>
+      <AccessSubmit pending={busy} coolingDown={coolingDown} label={t("Đăng nhập")} working={t("Đang đăng nhập…")}/>
     </form>
     <GoogleAccess from="login"/>
     <p className="access-footer">{t("Chưa có tài khoản?")} <Link href="/register">{t("Đăng ký")}</Link></p>
@@ -172,13 +201,15 @@ export function CustomerLogin() {
 
 export function CustomerRegister() {
   const { t } = useLanguage();
-  const router = useRouter();
   const { run, error, pending, coolingDown } = useAuthSubmit();
+  const { enter, entering } = useWorkspaceEntry();
+  const busy = pending || entering;
   const [confirmationError, setConfirmationError] = useState(false);
   const [created, setCreated] = useState(false);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const element = event.currentTarget;
     const form = new FormData(element);
     const name = String(form.get('name')).trim();
@@ -200,11 +231,11 @@ export function CustomerRegister() {
       } else {
         try {
           await signIn(email, password);
+          await enter('/dashboard');
         } catch (cause) {
           setCreated(true);
           throw cause;
         }
-        router.replace('/dashboard');
       }
     });
   }
@@ -215,7 +246,7 @@ export function CustomerRegister() {
     {!created && <GoogleAccess from="register"/>}
     {created ? <Link className="button access-submit" href="/login">{t("Đến trang đăng nhập")} <ArrowRight size={18} aria-hidden="true"/></Link> :
       <form className="access-form" method="post" onSubmit={submit}>
-        <fieldset disabled={pending} aria-busy={pending}>
+        <fieldset disabled={busy} aria-busy={busy}>
           <label className="access-field">{t("Họ và tên")}<input name="name" autoComplete="name" maxLength={120} placeholder="Nguyễn Văn An"
             pattern={'.*\\S.*'} title={t("Nhập họ và tên.")} required/></label>
           <label className="access-field">Email<input name="email" type="email" autoComplete="username" maxLength={254}
@@ -226,7 +257,7 @@ export function CustomerRegister() {
           <PasswordField name="confirm" label={t("Nhập lại mật khẩu")} registering invalid={confirmationError}
             onInput={() => setConfirmationError(false)}/>
         </fieldset>
-        <AccessSubmit pending={pending} coolingDown={coolingDown} label={t("Đăng ký")} working={t("Đang tạo tài khoản…")}/>
+        <AccessSubmit pending={busy} coolingDown={coolingDown} label={t("Đăng ký")} working={t("Đang tạo tài khoản…")}/>
       </form>}
     {!created && <p className="access-footer">{t("Đã có tài khoản?")} <Link href="/login">{t("Đăng nhập")}</Link></p>}
   </AuthScene>;
@@ -235,21 +266,25 @@ export function CustomerRegister() {
 export function GoogleRegistration() {
   const { t } = useLanguage();
   const { run, pending, error, coolingDown } = useAuthSubmit();
+  const { enter, entering } = useWorkspaceEntry();
+  const busy = pending || entering;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const phone = String(new FormData(event.currentTarget).get('phone')).trim();
     void run(async () => {
       const { destination } = await api<{ destination: string }>('/auth/google/register', 'POST', { phone });
-      window.location.replace(destination);
+      if (!await restore()) throw new ApiError(401, googleMessages.failed);
+      await enter(destination);
     });
   }
 
   return <AuthScene interactive title={t("Hoàn tất đăng ký Google")} description={t("Nhập số điện thoại của bạn để tạo tài khoản JUEE POS.")}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
-      <fieldset disabled={pending} aria-busy={pending}><PhoneField/></fieldset>
-      <AccessSubmit pending={pending} coolingDown={coolingDown} label={t("Tạo tài khoản")} working={t("Đang tạo tài khoản…")}/>
+      <fieldset disabled={busy} aria-busy={busy}><PhoneField/></fieldset>
+      <AccessSubmit pending={busy} coolingDown={coolingDown} label={t("Tạo tài khoản")} working={t("Đang tạo tài khoản…")}/>
     </form>
     <p className="access-footer"><Link href="/register">{t("Về đăng ký")}</Link></p>
   </AuthScene>;

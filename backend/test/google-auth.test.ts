@@ -32,10 +32,12 @@ test('Google sign-in binds the verified identity to the browser flow', async t =
   });
 
   const config = googleConfig({ WEB_ORIGIN: web, ...credentials }, render)!;
-  const request = beginGoogle(config, 'register', '/dashboard/security');
+  const request = beginGoogle(config, 'register', '/dashboard/security', true);
   const flow = readGoogleFlow(request.cookie);
   assert.ok(flow);
   assert.equal(flow.origin, render);
+  assert.equal(flow.accessTransition, true);
+  assert.equal(readGoogleFlow(beginGoogle(config, 'login', '/dashboard').cookie)?.accessTransition, undefined);
   const url = new URL(request.url);
   assert.equal(url.origin, 'https://accounts.google.com');
   assert.equal(url.searchParams.get('redirect_uri'), render + '/api/v1/auth/google/callback');

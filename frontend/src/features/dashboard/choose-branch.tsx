@@ -9,13 +9,15 @@ import { AuthScene } from '@/features/auth/auth-scene';
 import { useLanguage } from '@/i18n/language';
 import { maskAccountEmail } from '@/lib/format';
 import { api } from '@/services/api-client';
-import type { Branch, Membership } from '@/types/business';
+import { workspaceBranches } from '@/services/workspace-start';
+import type { Membership } from '@/types/business';
 import { branchIcons, branchNames, roleNames } from './navigation';
 
-export function ChooseBranch({ businesses, email, error, onLogout, onSelected }: {
+export function ChooseBranch({ businesses, email, error, fromLogin, onLogout, onSelected }: {
   businesses: Membership[];
   email: string;
   error: string;
+  fromLogin: boolean;
   onLogout: () => void;
   onSelected: (scope: BranchSelection) => void;
 }) {
@@ -26,8 +28,7 @@ export function ChooseBranch({ businesses, email, error, onLogout, onSelected }:
   const submitting = useRef(false);
   const business = businesses.find(item => item.tenant.id === businessId) ?? businesses[0];
   const tenantId = business.tenant.id;
-  const branches = useQuery({ queryKey: ['branches', tenantId, false],
-    queryFn: () => api<Branch[]>(`/tenants/${tenantId}/branches`) });
+  const branches = useQuery(workspaceBranches(tenantId));
 
   function chooseBusiness(id: string) {
     setBusinessId(id);
@@ -50,7 +51,8 @@ export function ChooseBranch({ businesses, email, error, onLogout, onSelected }:
     }
   }
 
-  return <AuthScene interactive size="wide" title={t("Chọn cửa hàng hoặc chi nhánh")} description={t("Chọn nơi bạn muốn làm việc trong phiên này.")}
+  return <AuthScene interactive size="wide" arrival={fromLogin} focusTitle={fromLogin}
+    title={t("Chọn cửa hàng hoặc chi nhánh")} description={t("Chọn nơi bạn muốn làm việc trong phiên này.")}
     headerAction={<button className="plain access-logout" type="button" onClick={onLogout} disabled={!!pendingBranch}>
       <LogOut size={17} aria-hidden="true"/> {t("Đăng xuất")}</button>}
     titleAside={<p className="access-account"><small>{t("Tài khoản đang đăng nhập")}</small><bdi>{maskAccountEmail(email)}</bdi></p>}>
