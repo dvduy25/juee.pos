@@ -785,6 +785,8 @@ export const english: Readonly<Record<string, string>> = {
   "Thực đơn": "Menu",
   "Thực đơn gọi món": "Menu",
   "Danh sách món": "Menu items",
+  "Chưa có món nào trong danh sách này.": "There are no dishes in this list.",
+  "Đã thêm món {0}.": "Added {0} to the menu.",
   "Thực đơn · {0}": "Menu · {0}",
   "Thanh toán hàng hóa": "Merchandise payments",
   "Tiền trả phòng": "Room checkout payments",

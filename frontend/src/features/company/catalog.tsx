@@ -2,6 +2,7 @@
 
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
+import { Plus, Search, Utensils } from 'lucide-react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -344,10 +345,11 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
   const [scannedBarcode, setScannedBarcode] = useState('');
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('active');
+  const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Product>();
   const [notice, setNotice] = useState('');
   const newProduct = useRef<HTMLFormElement>(null);
-  const [recipeVersion, setRecipeVersion] = useState(0);
+  const addDish = useRef<HTMLButtonElement>(null);
   const { role, membership } = useBusiness();
   const canEdit = role === 'OWNER' || membership.canEditSharedCatalog;
   const food = type === 'FOOD';
@@ -355,11 +357,25 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
     `/products?productType=${type}&page=${page}&q=${encodeURIComponent(q)}${status === 'archived' ? '&archived=yes&status=ARCHIVED' : ''}`);
   const categories = useData<Category[]>('/categories');
   const action = useAction();
-  return <div className={canEdit ? 'columns' : ''}><Panel title={type === 'FOOD' ? t("Danh sách món") : t("Danh sách sản phẩm")}>
+
+  function closeCreateDish() {
+    setCreating(false);
+    requestAnimationFrame(() => addDish.current?.focus());
+  }
+
+  return <div className={!food && canEdit ? 'columns' : undefined}>
+    <Panel className={food ? 'menu-list-panel' : undefined} title={food ? t("Danh sách món") : t("Danh sách sản phẩm")}
+      action={food && canEdit && <button ref={addDish} type="button" className="button" aria-haspopup="dialog" onClick={() => {
+        setNotice('');
+        setCreating(true);
+      }}><Plus size={17} aria-hidden="true"/> {t("Thêm món")}</button>}>
     {notice && <p className="success" role="status">{notice}</p>}
-    <div className="form-grid form-grid-business">
-      <label>{food ? t("Tìm món") : t("Tìm sản phẩm")}<input value={q} maxLength={100} autoComplete="off" onChange={event => { setQ(event.target.value); setCode(''); setPage(1); }}
-        placeholder={food ? t("Tên món") : t("Tên, SKU hoặc mã vạch")}/></label>
+    <div className={food ? 'menu-list-filters' : 'form-grid form-grid-business'}>
+      <label>{food ? t("Tìm món") : t("Tìm sản phẩm")}<span className={food ? 'menu-list-search' : undefined}>
+        {food && <Search size={17} aria-hidden="true"/>}
+        <input value={q} maxLength={100} autoComplete="off" onChange={event => { setQ(event.target.value); setCode(''); setPage(1); }}
+          placeholder={food ? t("Tên món") : t("Tên, SKU hoặc mã vạch")}/>
+      </span></label>
       <label>{t("Trạng thái")}<select value={status} onChange={event => { setStatus(event.target.value); setCode(''); setPage(1); }}>
         <option value="active">{t("Đang bán")}</option><option value="archived">{t("Đã xóa hoặc ngừng bán")}</option>
       </select></label>
@@ -382,56 +398,108 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
       if (name instanceof HTMLInputElement) name.focus();
       setScannedBarcode(code);
     }}>{t("Thêm sản phẩm với mã")} {code}</button>}
-    <State query={products} empty={products.data?.length === 0}/>{products.data?.map(item => {
+    <State query={products} empty={!food && products.data?.length === 0}/>
+    {food && products.isSuccess && !products.data.length && <p className="menu-empty">{t("Chưa có món nào trong danh sách này.")}</p>}
+    {!!products.data?.length && <div className={food ? 'menu-dish-list' : undefined}>{products.data.map(item => {
       const soldOut = item.paused || (item.variants.length > 0 && item.variants.every(variant => variant.paused));
-      return <div key={item.id}>
-      <div className="list-row"><div className="catalog-product-label">{item.images[0] && <img src={item.images[0]} alt="" loading="lazy"/>}
-        <div><strong>{item.name}</strong>{item.variants.map((variant, index) => <small key={variant.id}>{food ? foodVariantLabel(variant, index) : variant.sku} · {currency.format(salePrice(variant))}
-          {!food && variant.barcode && <> {t("· Mã vạch")} {variant.barcode}</>}{variant.paused && !soldOut && <> {t("· Tạm ngừng bán tại đây")}</>}</small>)}</div></div>
-        <div className="actions"><span className={`badge${food && soldOut && item.status === 'ACTIVE' ? ' warning' : ''}`}>
-          {item.status !== 'ACTIVE' ? t("Ngừng bán") : item.recipeStatus === 'MISSING' ? t("Chưa có định lượng") :
-            item.recipeStatus === 'LOW' ? t("Thiếu nguyên liệu") : food && soldOut ? t("Hết món") : t("Đang bán")}</span>
-          {food && (!item.recipeStatus || item.paused) && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <button type="button" className="plain" disabled={action.pending}
-            onClick={() => void action.send(`/products/${item.id}/availability`, { paused: !soldOut },
-              { method: 'PATCH', message: soldOut ? 'Đã bán lại món.' : 'Đã đánh dấu hết món.' })}>{soldOut ? t("Bán lại") : t("Đánh dấu hết món")}</button>}
-          {canEdit && item.status === 'ACTIVE' && <button type="button" className="plain member-delete" disabled={action.pending}
-            aria-label={t("Xóa {0}", item.name)} onClick={() => { setNotice(''); setDeleting(item); }}>{t("Xóa")}</button>}
-          {canEdit && item.status === 'ARCHIVED' && <button type="button" className="plain" disabled={action.pending}
-            onClick={() => void action.send(`/products/${item.id}`, { status: 'ACTIVE' },
-              { method: 'PATCH', message: t("Đã khôi phục {0}.", item.name) })}>{t("Khôi phục")}</button>}
-        </div></div>
-      {canEdit && <EditProduct product={item} categories={categories.data} food={food}/>}
-      {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <DishRecipeForm product={item}/>}
-      {!food && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <details className="business-details"><summary>{t("Tình trạng bán tại chi nhánh")}</summary>
-        {item.variants.map(variant => <div className="list-row" key={variant.id}><span>{variant.sku}</span><button type="button" className="plain" disabled={action.pending}
-          onClick={() => void action.send(`/products/${item.id}/variants/${variant.id}/availability`, { paused: !variant.paused },
-            { method: 'PATCH', message: variant.paused ? 'Đã bán lại tại chi nhánh.' : 'Đã tạm ngừng bán tại chi nhánh.' })}>{variant.paused ? t("Bán lại") : t("Tạm ngừng bán")}</button></div>)}
-      </details>}
-      {role === 'MANAGER' && !canEdit && item.variants.map((variant, index) => <details className="business-details" key={variant.id}>
-        <summary>{t("Giá tại chi nhánh ·")} {food ? foodVariantLabel(variant, index) : variant.sku}</summary><BranchPrice product={item} item={variant}/></details>)}</div>;
-    })}
+      return <div className={food ? 'menu-dish' : undefined} key={item.id}>
+        <div className="list-row">
+          <div className="catalog-product-label">
+            {item.images[0] ? <img src={item.images[0]} alt="" loading="lazy"/> :
+              food && <span className="menu-dish-icon"><Utensils size={22} aria-hidden="true"/></span>}
+            <div>
+              <strong>{item.name}</strong>
+              {food && <small>{categories.data?.find(category => category.id === item.categoryId)?.name ?? t("Chưa phân loại")}</small>}
+              {item.variants.map((variant, index) => <small key={variant.id}>
+                {food ? foodVariantLabel(variant, index) : variant.sku} · {currency.format(salePrice(variant))}
+                {!food && variant.barcode && <> {t("· Mã vạch")} {variant.barcode}</>}
+                {variant.paused && !soldOut && <> {t("· Tạm ngừng bán tại đây")}</>}
+              </small>)}
+            </div>
+          </div>
+          <div className="actions">
+            <span className={`badge${food && (soldOut || item.recipeStatus) && item.status === 'ACTIVE' ? ' warning' : ''}`}>
+              {item.status !== 'ACTIVE' ? t("Ngừng bán") : item.recipeStatus === 'MISSING' ? t("Chưa có định lượng") :
+                item.recipeStatus === 'LOW' ? t("Thiếu nguyên liệu") : food && soldOut ? t("Hết món") : t("Đang bán")}
+            </span>
+            {food && (!item.recipeStatus || item.paused) && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <button type="button"
+              className="plain" disabled={action.pending} onClick={() => void action.send(`/products/${item.id}/availability`, { paused: !soldOut },
+                { method: 'PATCH', message: soldOut ? 'Đã bán lại món.' : 'Đã đánh dấu hết món.' })}>{soldOut ? t("Bán lại") : t("Đánh dấu hết món")}</button>}
+            {canEdit && item.status === 'ACTIVE' && <button type="button" className="plain member-delete" disabled={action.pending}
+              aria-label={t("Xóa {0}", item.name)} onClick={() => { setNotice(''); setDeleting(item); }}>{t("Xóa")}</button>}
+            {canEdit && item.status === 'ARCHIVED' && <button type="button" className="plain" disabled={action.pending}
+              onClick={() => void action.send(`/products/${item.id}`, { status: 'ACTIVE' },
+                { method: 'PATCH', message: t("Đã khôi phục {0}.", item.name) })}>{t("Khôi phục")}</button>}
+          </div>
+        </div>
+        <div className={food ? 'menu-dish-tools' : undefined}>
+          {canEdit && <EditProduct product={item} categories={categories.data} food={food}/>}
+          {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <DishRecipeForm product={item}/>}
+          {!food && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <details className="business-details">
+            <summary>{t("Tình trạng bán tại chi nhánh")}</summary>
+            {item.variants.map(variant => <div className="list-row" key={variant.id}><span>{variant.sku}</span>
+              <button type="button" className="plain" disabled={action.pending}
+                onClick={() => void action.send(`/products/${item.id}/variants/${variant.id}/availability`, { paused: !variant.paused },
+                  { method: 'PATCH', message: variant.paused ? 'Đã bán lại tại chi nhánh.' : 'Đã tạm ngừng bán tại chi nhánh.' })}>
+                {variant.paused ? t("Bán lại") : t("Tạm ngừng bán")}
+              </button>
+            </div>)}
+          </details>}
+          {role === 'MANAGER' && !canEdit && item.variants.map((variant, index) => <details className="business-details" key={variant.id}>
+            <summary>{t("Giá tại chi nhánh ·")} {food ? foodVariantLabel(variant, index) : variant.sku}</summary>
+            <BranchPrice product={item} item={variant}/>
+          </details>)}
+        </div>
+      </div>;
+    })}</div>}
     {(food || !code) && <Pager page={page} full={products.data?.length === 50} onChange={setPage}/>}{action.feedback}
     {deleting && <ArchiveProduct product={deleting} food={food} close={() => setDeleting(undefined)} removed={() => {
       if (!code && page > 1 && (products.data?.length ?? 0) <= 1) setPage(page - 1);
       setNotice(`Đã xóa ${deleting.name} khỏi danh sách đang bán.`);
       setDeleting(undefined);
     }}/>}
-  </Panel>{canEdit && <Panel title={type === 'FOOD' ? t("Thêm món") : t("Thêm sản phẩm")}><form ref={newProduct} onSubmit={event => submit(event, (form, element) => {
-    if (!food && !value(form, 'sku') && !value(form, 'barcode')) {
+  </Panel>
+  {food && canEdit && creating && <CreateDish categories={categories.data} close={closeCreateDish} created={name => {
+    setStatus('active'); setQ(''); setPage(1);
+    setNotice(t("Đã thêm món {0}.", name));
+    closeCreateDish();
+  }}/>}
+  {!food && canEdit && <Panel title={t("Thêm sản phẩm")}><form ref={newProduct} onSubmit={event => submit(event, (form, element) => {
+    if (!value(form, 'sku') && !value(form, 'barcode')) {
       const sku = element.elements.namedItem('sku');
       if (sku instanceof HTMLInputElement) { sku.setCustomValidity('Hãy nhập SKU hoặc quét mã vạch.'); sku.reportValidity(); sku.setCustomValidity(''); }
       return;
     }
-    void action.send('/products', withProductImage(form, { ...productInput(form), variants: [variantInput(form)],
-      ...(food ? { ingredients: readDishIngredients(form) } : {}) }), { reset: element }).then(result => {
+    void action.send('/products', withProductImage(form, { ...productInput(form), variants: [variantInput(form)] }), { reset: element }).then(result => {
         if (result) {
           setScannedBarcode(''); setStatus('active'); setCode(''); setQ(''); setPage(1);
-          setRecipeVersion(version => version + 1);
         }
       });
-  })}><ProductFields categories={categories.data} type={type}/><VariantFields autoSku food={food}/>
-    {food && <DishIngredientsFields key={recipeVersion}/>}
-    <button className="button" disabled={action.pending}>{type === 'FOOD' ? t("Thêm món") : t("Thêm sản phẩm")}</button></form></Panel>}</div>;
+  })}><ProductFields categories={categories.data} type={type}/><VariantFields autoSku food={false}/>
+    <button className="button" disabled={action.pending}>{t("Thêm sản phẩm")}</button></form></Panel>}</div>;
+}
+
+function CreateDish({ categories, close, created }: { categories?: Category[]; close: () => void; created: (name: string) => void }) {
+  const { t } = useLanguage();
+  const action = useAction();
+  return <BusinessDialog title={t("Thêm món mới")} close={close} pending={action.pending} closeLabel="Hủy" className="dish-create-dialog">
+    <form onSubmit={event => submit(event, form => {
+      const product = productInput(form);
+      void action.send('/products', withProductImage(form, {
+        ...product, variants: [variantInput(form)], ingredients: readDishIngredients(form),
+      })).then(result => { if (result) created(product.name); });
+    })}>
+      <div className="dish-create-fields">
+        <ProductFields categories={categories} type="FOOD"/>
+        <VariantFields autoSku food/>
+      </div>
+      <DishIngredientsFields/>
+      {action.feedback}
+      <div className="dish-create-actions">
+        <button type="submit" className="button" disabled={action.pending}>{action.pending ? t("Đang lưu…") : t("Lưu món")}</button>
+      </div>
+    </form>
+  </BusinessDialog>;
 }
 
 function ArchiveProduct({ product, food, close, removed }: { product: Product; food: boolean; close: () => void; removed: () => void }) {
