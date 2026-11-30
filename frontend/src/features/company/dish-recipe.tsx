@@ -25,11 +25,11 @@ function IngredientRow({ item, remove }: { item?: RecipeIngredient; remove?: () 
   </div>;
 }
 
-export function DishIngredientsFields({ initial = [] }: { initial?: RecipeIngredient[] }) {
+export function DishIngredientsFields({ initial = [], disabled = false }: { initial?: RecipeIngredient[]; disabled?: boolean }) {
   const { t } = useLanguage();
   const [rows, setRows] = useState(() => (initial.length ? initial : [undefined]).map((item, id) => ({ id, item })));
   const nextRow = useRef(rows.length);
-  return <fieldset className="dish-ingredients">
+  return <fieldset className="dish-ingredients" hidden={disabled} disabled={disabled}>
     <legend>{t("Định lượng nguyên liệu cho một phần")}</legend>
     {rows.map(({ id, item }) => <IngredientRow key={id} item={item}
       remove={rows.length > 1 ? () => setRows(current => current.filter(row => row.id !== id)) : undefined}/>)}

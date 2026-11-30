@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
-import { AuditLog, Bill, BookingRequest, Branch, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage, KitchenTicket,
+import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage, KitchenTicket,
   MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession, Tenant, TicketSale,
   UnavailableProduct, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
@@ -103,6 +103,20 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal((await request('/guest/orders', 'POST', { items, position: position() }, guest)).status, 409);
       await expectJson(await request(pause, 'PATCH', { paused: false }, owner), 200);
 
+      const deduction = `${root}/products/${dish.id}/stock-deduction`;
+      await expectJson(await request(deduction, 'PATCH', { deductStock: false }, owner), 200);
+      const manualDish = (await expectJson(await request(menuPath), 200)).products[0];
+      assert.equal(manualDish.recipeStatus, undefined);
+      assert.equal(manualDish.variants[0].paused, undefined);
+      const manualItems = [{ variantId: dish.variants[0].id, quantity: 3 }];
+      const manualPos = await expectJson(await request(`${root}/orders`, 'POST', { ...posInput, items: manualItems }, owner));
+      const manualGuest = await expectJson(await request('/guest/orders', 'POST', { items: manualItems, position: position() }, guest));
+      assert.equal((await stock()).revision, soldStock.revision);
+      assert.equal(await IngredientShortage.countDocuments({ tenantId: site.id }), 2);
+      await expectJson(await request(pause, 'PATCH', { paused: true }, owner), 200);
+      assert.equal((await request('/guest/orders', 'POST', { items, position: position() }, guest)).status, 409);
+      await expectJson(await request(pause, 'PATCH', { paused: false }, owner), 200);
+
       await purchase([{ quantity: '0.2', expiresOn: expired }]);
       const beforeReceipt = await stock();
       assert.equal(beforeReceipt.onHand, 1200);
@@ -125,6 +139,28 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal(finalStock.onHand, 2050);
       assert.equal(finalStock.lots.at(-1).quantity, 550);
       assert.equal(await IngredientShortage.countDocuments({ tenantId: site.id }), 0);
+
+      await expectJson(await request(deduction, 'PATCH', { deductStock: true }, owner), 200);
+      await expectJson(await request(`${root}/orders/${manualPos.id}/cancel`, 'POST', { reason: 'Khách đổi món' }, owner));
+      await expectJson(await request(`${root}/orders/${manualGuest.id}/cancel`, 'POST', { reason: 'Khách đổi món' }, owner));
+      assert.equal((await stock()).revision, finalStock.revision);
+      await expectJson(await request(`${root}/orders`, 'POST', posInput, owner));
+      assert.equal((await stock()).onHand, finalStock.onHand - 400);
+
+      const newDish = await expectJson(await request(`${root}/products`, 'POST',
+        { name: 'Nước lọc', productType: 'FOOD', variants: [{ basePrice: 5000 }], deductStock: false }, owner));
+      assert.equal(newDish.deductStock, false);
+      const newDeduction = `${root}/products/${newDish.id}/stock-deduction`;
+      assert.equal((await request(newDeduction, 'PATCH', { deductStock: true }, owner)).status, 409);
+      await expectJson(await request(`${root}/orders`, 'POST',
+        { ...posInput, items: [{ variantId: newDish.variants[0].id, quantity: 1 }] }, owner));
+      const anotherBranch = await expectJson(await request(`/tenants/${site.id}/branches`, 'POST',
+        { name: 'Chi nhánh thứ hai', mode: 'RESTAURANT', location }, owner));
+      const anotherCatalog = await expectJson(await request(`/tenants/${site.id}/branches/${anotherBranch.id}/products?productType=FOOD`,
+        'GET', undefined, owner), 200);
+      const anotherDish = anotherCatalog.find((item: { id: string }) => item.id === newDish.id);
+      assert.equal(anotherDish.deductStock, true);
+      assert.equal(anotherDish.recipeStatus, 'MISSING');
     }
     for (const [index, mode] of ['GYM', 'POOL', 'HOTEL', 'TICKETS'].entries()) {
       const credentials = { email: `counter-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
@@ -219,6 +255,8 @@ test('service branches sell warehouse goods from reception and account for them 
       const { accessToken: cashier } = await expectJson(await request('/auth/work-mode', 'POST',
         { mode: 'STAFF', tenantId: site.id, branchId }, owner), 200);
       assert.equal((await request(`${root}/retail-products`, 'POST', { warehouseItemId: item.id, price: 1, description: '' }, cashier)).status, 403);
+      assert.equal((await request(`${root}/retail-products/${listing.id}`, 'PATCH',
+        { price: 12000, description: '', deductStock: false }, cashier)).status, 403);
       assert.equal((await request(sizes, 'POST', { size: 'S', price: 9000 }, cashier)).status, 403);
       const key = randomUUID();
       const sell = () => request(`${root}/checkout`, 'POST', checkout, cashier, key);
@@ -373,6 +411,28 @@ test('service branches sell warehouse goods from reception and account for them 
         assert.equal(first.hasMore, true);
         assert.equal(first.items.some((row: { status: string }) => row.status === 'OPEN'), true);
         assert.deepEqual(second, { items: [goodsRow], hasMore: false });
+
+        const manualItem = await expectJson(await request(`${root}/warehouse/items`, 'POST',
+          { name: 'Nước có ga', code: 'NGA', unit: 'chai', minimum: '0' }, manager));
+        const manualListing = await expectJson(await request(`${root}/retail-products`, 'POST',
+          { warehouseItemId: manualItem.id, price: 7000, description: '', deductStock: false }, manager));
+        const manualProduct = `${root}/products/${manualListing.id}`;
+        const productDetails = () => request(manualProduct, 'GET', undefined, manager).then(response => expectJson(response, 200));
+        const untracked = await productDetails();
+        assert.equal(untracked.deductStock, false);
+        assert.equal(untracked.variants[0].paused, false);
+        const manualCheckout = { method: 'CASH', productType: 'RETAIL',
+          items: [{ variantId: untracked.variants[0].id, quantity: 2 }], expectedTotal: 14000 };
+        const manualPaid = await expectJson(await request(`${root}/checkout`, 'POST', manualCheckout, manager));
+        assert.equal(manualPaid.order.items[0].warehouseItemId, undefined);
+        const listingPath = `${root}/retail-products/${manualListing.id}`;
+        const listingBody = { price: 7000, description: '', deductStock: true };
+        await expectJson(await request(listingPath, 'PATCH', listingBody, manager), 200);
+        assert.equal((await productDetails()).variants[0].paused, true);
+        assert.equal((await request(`${root}/checkout`, 'POST', manualCheckout, manager)).status, 409);
+        await expectJson(await request(`${root}/payments/${manualPaid.payment.id}/refunds`, 'POST',
+          { amount: 14000, reason: 'Khách hoàn hàng' }, manager));
+        assert.equal(await WarehouseMovement.countDocuments({ ...scope, itemId: manualItem.id }), 0);
       }
     }
   } finally {
@@ -380,7 +440,7 @@ test('service branches sell warehouse goods from reception and account for them 
     await exited;
     try {
       const tenantId = { $in: tenantIds.map(id => new mongoose.Types.ObjectId(id)) };
-      await Promise.all([AuditLog, Bill, BookingRequest, Branch, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage,
+      await Promise.all([AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage,
         KitchenTicket, MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession,
         TicketSale, UnavailableProduct, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
       await Tenant.deleteMany({ _id: tenantId });

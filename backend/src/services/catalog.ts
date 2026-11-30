@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { Types, type ClientSession } from 'mongoose';
 import { logChange, type Scope } from '../middleware/business-access';
 import { found, localFilter } from '../utils/db';
-import { BranchProductPrice, DishRecipe, Product, ProductVariant, UnavailableProduct, WarehouseItem } from '../models';
+import { BranchProductPrice, BranchProductStock, DishRecipe, Product, ProductVariant, UnavailableProduct, WarehouseItem } from '../models';
 import { buffetMenuFilter } from './buffet';
 import { availableStock } from './stock-lots';
 import { facilityToday } from './membership-plans';
@@ -17,6 +17,16 @@ export function productTypeFilter(type: 'RETAIL' | 'FOOD') {
 export function productBranchFilter(scope: Scope, localRetail = false) {
   if (localRetail) return { tenantId: scope.tenantId, retailBranchId: scope.branchId, warehouseItemId: { $ne: null } };
   return { tenantId: scope.tenantId, retailBranchId: { $in: [null, scope.branchId] } };
+}
+
+export async function manualStockProducts(scope: Scope, productIds: Types.ObjectId[], session?: ClientSession) {
+  const ids = productIds.length ? await BranchProductStock.distinct('productId', { ...scope, productId: { $in: productIds },
+    deductStock: false }).session(session ?? null) : [];
+  return new Set(ids.map(String));
+}
+
+export async function saveStockDeduction(scope: Scope, productId: Types.ObjectId, deductStock: boolean, session: ClientSession) {
+  await BranchProductStock.updateOne({ ...scope, productId }, { $set: { deductStock } }, { upsert: true, session });
 }
 
 export async function catalog(scope: Scope, opts: {
@@ -55,11 +65,12 @@ export async function catalog(scope: Scope, opts: {
     ...recipes.flatMap(recipe => recipe.ingredients.map(item => item.itemId))];
   const variants = await ProductVariant.find({ tenantId, productId: { $in: products.map(item => item._id) } })
     .select(opts.showCost ? 'productId sku barcode attributes basePrice costPrice' : 'productId sku barcode attributes basePrice').sort('sku').lean();
-  const [branchPrices, unavailable, warehouse] = await Promise.all([
+  const [branchPrices, unavailable, warehouse, manualStock] = await Promise.all([
     BranchProductPrice.find({ ...scope, variantId: { $in: variants.map(item => item._id) } }).select('variantId price paused').lean(),
     opts.productType === 'FOOD' ? UnavailableProduct.find({ ...scope, productId: { $in: products.map(item => item._id) } }).select('productId').lean() : [],
     warehouseIds.length ? WarehouseItem.find({ ...scope, _id: { $in: warehouseIds } })
       .select('name code barcode size color unit onHand expiresOn lots').lean() : [],
+    manualStockProducts(scope, products.map(item => item._id)),
   ]);
   const unavailableIds = new Set(unavailable.map(item => String(item.productId)));
   const branchSettings = new Map(branchPrices.map(item => [String(item.variantId), item]));
@@ -76,6 +87,7 @@ export async function catalog(scope: Scope, opts: {
   const today = facilityToday();
   const availableById = new Map(warehouse.map(item => [String(item._id), availableStock(item, today)]));
   return products.map(item => {
+    const deductStock = !manualStock.has(String(item._id));
     const stock = stockById.get(String(item.warehouseItemId));
     const available = availableById.get(String(item.warehouseItemId)) ?? 0;
     const originalVariants = byProduct.get(String(item._id)) ?? [];
@@ -85,17 +97,18 @@ export async function catalog(scope: Scope, opts: {
     const defaultVariant = item.warehouseItemId && variants.find(variant => variant.sku === `WH-${item.warehouseItemId}`);
     const retailVariants = defaultVariant ? [defaultVariant, ...variants.filter(variant => variant !== defaultVariant)] : variants;
     const recipe = recipeByProduct.get(String(item._id));
-    const recipeStatus = opts.productType !== 'FOOD' || opts.ignoreRecipeStock ? undefined : !recipe?.length ? (item.recipeRequired ? 'MISSING' : undefined) :
+    const recipeStatus = opts.productType !== 'FOOD' || opts.ignoreRecipeStock || !deductStock ? undefined : !recipe?.length ? (item.recipeRequired ? 'MISSING' : undefined) :
       recipe.some(line => (availableById.get(String(line.itemId)) ?? 0) < line.quantity) ? 'LOW' : undefined;
     const ingredients = opts.showRecipes ? recipe?.map(line => {
       const ingredient = stockById.get(String(line.itemId));
       return { itemId: line.itemId, quantity: line.quantity, name: ingredient?.name, unit: ingredient?.unit };
     }) : undefined;
-    return { ...item, recipeStatus, ingredients, ...(stock ? { name: stock.name, stock: available, unit: stock.unit } : {}),
+    return { ...item, deductStock, recipeStatus, ingredients, ...(stock ? { name: stock.name, stock: available, unit: stock.unit } : {}),
       paused: unavailableIds.has(String(item._id)) || undefined, productType: item.productType ?? 'BOTH', images: item.images ?? [],
       modifierGroups: item.modifierGroups ?? [], variants: item.warehouseItemId ? retailVariants.map(variant => ({ ...variant,
         sku: stock?.code ?? variant.sku, barcode: stock?.barcode ?? undefined,
-        attributes: { size: variant.attributes?.size ?? stock?.size, color: variant.attributes?.color ?? stock?.color }, paused: variant.paused || (!opts.ignoreRecipeStock && available < 1000),
+        attributes: { size: variant.attributes?.size ?? stock?.size, color: variant.attributes?.color ?? stock?.color },
+        paused: variant.paused || (!opts.ignoreRecipeStock && deductStock && available < 1000),
       })) : recipeStatus === 'MISSING' ? variants.map(variant => ({ ...variant, paused: true })) : variants };
   });
 }

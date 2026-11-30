@@ -35,14 +35,14 @@ export function AutoPrintSwitch() {
   const { root } = useBusiness();
   const key = preferenceKey(root);
   const enabled = useSyncExternalStore(subscribe, () => read(key) === 'on', () => false);
-  return <label className="receipt-print-switch no-print">
+  return <label className="option-switch no-print">
     <Printer size={17} aria-hidden="true"/>
     <span>{t("Tự động in hóa đơn")}</span>
     <input type="checkbox" role="switch" checked={enabled} onChange={event => {
       write(key, event.currentTarget.checked ? 'on' : 'off');
       window.dispatchEvent(new Event(preferenceChanged));
     }}/>
-    <span className="receipt-print-track" aria-hidden="true"/>
+    <span className="option-switch-track" aria-hidden="true"/>
   </label>;
 }
 

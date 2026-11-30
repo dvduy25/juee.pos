@@ -167,6 +167,7 @@ export function RetailCatalog() {
         <div className="catalog-product-label">{item.images[0] && <img src={item.images[0]} alt="" loading="lazy"/>}
           <div><strong>{item.name}</strong>
             <small>{item.warehouseItemId ? t("{0} · Tồn {1} {2}", item.variants[0]?.sku ?? '', (item.stock ?? 0) / 1000, item.unit ?? '') : t("Sản phẩm cũ · Chưa liên kết kho")}</small>
+            {item.warehouseItemId && item.deductStock === false && <small>{t("Trừ kho thủ công")}</small>}
             {!!item.retailDiscountPercent && <small>{t("Giảm giá sản phẩm {0}%", item.retailDiscountPercent)}</small>}
             {item.variants.map(variant => <small key={variant.id}>{item.variants.length > 1 || variant.attributes?.size
               ? `${variant.attributes?.size || t("Mặc định")} · ` : ''}{currency.format(salePrice(variant))}</small>)}
@@ -243,11 +244,13 @@ function RetailBranchSettings({ product }: { product: Product }) {
 function RetailListingForm({ product, close }: { product?: Product; close: () => void }) {
   const { t } = useLanguage();
   const action = useAction();
+  const [deductStock, setDeductStock] = useState(product?.deductStock !== false);
   return <BusinessDialog title={product ? t("Sửa thông tin bán · {0}", product.name) : t("Đăng bán từ kho")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       const body = withProductImage(form, {
         ...(product ? {} : { warehouseItemId: value(form, 'warehouseItemId'), size: value(form, 'size') || undefined }),
         description: value(form, 'description'), price: amount(form, 'price'), retailDiscountPercent: amount(form, 'retailDiscountPercent'),
+        deductStock: deductStock !== (product?.deductStock !== false) ? deductStock : undefined,
         ...(form.has('removeImage') ? { removeImage: true } : {}),
       });
       void action.send(product ? `/retail-products/${product.id}` : '/retail-products', body,
@@ -261,10 +264,32 @@ function RetailListingForm({ product, close }: { product?: Product; close: () =>
         : t("Giá bán trước thuế (đ)")}<input name="price" type="number" min="0" max="1000000000000" step="1" required
           defaultValue={product?.variants[0]?.basePrice}/></label>
       <RetailDiscountField product={product}/>
+      <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
       <ProductImageField current={product?.images[0]}/>
       <button className="button" disabled={action.pending}>{product ? t("Lưu thông tin bán") : t("Đăng bán")}</button>
     </form>{action.feedback}
   </BusinessDialog>;
+}
+
+function StockDeductionSwitch({ food = false, enabled, pending, onChange }: {
+  food?: boolean; enabled: boolean; pending: boolean; onChange: (enabled: boolean) => void;
+}) {
+  const { t } = useLanguage();
+  return <label className="option-switch" title={t("Áp dụng cho đơn bán mới tại chi nhánh này.")}>
+    <span>{food ? t("Tự động trừ nguyên liệu khi bán") : t("Tự động trừ tồn kho khi bán")}</span>
+    <input type="checkbox" role="switch" checked={enabled} disabled={pending} onChange={event => onChange(event.currentTarget.checked)}/>
+    <span className="option-switch-track" aria-hidden="true"/>
+  </label>;
+}
+
+function DishStockDeduction({ product }: { product: Product }) {
+  const action = useAction();
+  return <div className="dish-stock-setting">
+    <StockDeductionSwitch food enabled={product.deductStock !== false} pending={action.pending} onChange={deductStock => {
+      void action.send(`/products/${product.id}/stock-deduction`, { deductStock }, { method: 'PATCH' });
+    }}/>
+    {action.feedback}
+  </div>;
 }
 
 function RetailDiscountField({ product }: { product?: Product }) {
@@ -435,7 +460,10 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
         </div>
         <div className={food ? 'menu-dish-tools' : undefined}>
           {canEdit && <EditProduct product={item} categories={categories.data} food={food}/>}
-          {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <DishRecipeForm product={item}/>}
+          {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <>
+            <DishRecipeForm product={item}/>
+            <DishStockDeduction product={item}/>
+          </>}
           {!food && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <details className="business-details">
             <summary>{t("Tình trạng bán tại chi nhánh")}</summary>
             {item.variants.map(variant => <div className="list-row" key={variant.id}><span>{variant.sku}</span>
@@ -483,18 +511,20 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
 function CreateDish({ categories, close, created }: { categories?: Category[]; close: () => void; created: (name: string) => void }) {
   const { t } = useLanguage();
   const action = useAction();
+  const [deductStock, setDeductStock] = useState(true);
   return <BusinessDialog title={t("Thêm món mới")} close={close} pending={action.pending} closeLabel="Hủy" className="dish-create-dialog">
     <form onSubmit={event => submit(event, form => {
       const product = productInput(form);
       void action.send('/products', withProductImage(form, {
-        ...product, variants: [variantInput(form)], ingredients: readDishIngredients(form),
+        ...product, variants: [variantInput(form)], deductStock, ingredients: deductStock ? readDishIngredients(form) : undefined,
       })).then(result => { if (result) created(product.name); });
     })}>
       <div className="dish-create-fields">
         <ProductFields categories={categories} type="FOOD"/>
         <VariantFields autoSku food/>
       </div>
-      <DishIngredientsFields/>
+      <StockDeductionSwitch food enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
+      <DishIngredientsFields disabled={!deductStock}/>
       {action.feedback}
       <div className="dish-create-actions">
         <button type="submit" className="button" disabled={action.pending}>{action.pending ? t("Đang lưu…") : t("Lưu món")}</button>

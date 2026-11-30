@@ -462,6 +462,10 @@ const branchPrices = new Schema({ ...branchKey, variantId: id, price: { ...money
 branchPrices.index({ tenantId: 1, branchId: 1, variantId: 1 }, { unique: true });
 export const BranchProductPrice = model('BranchProductPrice', branchPrices);
 
+const branchProductStock = new Schema({ ...branchKey, productId: id, deductStock: { type: Boolean, required: true } });
+branchProductStock.index({ tenantId: 1, branchId: 1, productId: 1 }, { unique: true });
+export const BranchProductStock = model('BranchProductStock', branchProductStock);
+
 const unavailableProducts = new Schema({ ...branchKey, productId: id }, { timestamps: true });
 unavailableProducts.index({ tenantId: 1, branchId: 1, productId: 1 }, { unique: true });
 export const UnavailableProduct = model('UnavailableProduct', unavailableProducts);

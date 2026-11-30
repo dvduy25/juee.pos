@@ -9,10 +9,10 @@ import { access, logChange, requireSharedCatalog } from '../middleware/business-
 import { found, isDuplicate } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { BranchProductPrice, Category, Product, ProductVariant, TableSession, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
+import { BranchProductPrice, Category, DishRecipe, Product, ProductVariant, TableSession, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
 
 import { scopedRoute } from '../routes/branch';
-import { catalog, listWarehouseProduct, productBranchFilter, productTypeFilter, saveRetailSize } from '../services/catalog';
+import { catalog, listWarehouseProduct, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction } from '../services/catalog';
 import { dishRecipeInput, saveDishRecipe } from '../services/dish-recipes';
 import { buffetMenuFilter } from '../services/buffet';
 import { idempotent } from '../services/sales';
@@ -40,7 +40,8 @@ const productSchema = z.object({
   }).strict().refine(group => group.minSelect <= group.maxSelect && group.maxSelect <= group.options.length)).max(10).default([]),
 }).strict();
 type ProductInput = z.output<typeof productSchema>;
-const retailListing = z.object({ description: z.string().trim().max(2000), price: vnd, retailDiscountPercent, removeImage: z.literal(true).optional() }).strict();
+const retailListing = z.object({ description: z.string().trim().max(2000), price: vnd, retailDiscountPercent,
+  deductStock: z.boolean().optional(), removeImage: z.literal(true).optional() }).strict();
 
 const retailSize = z.object({ size: label, price: vnd }).strict();
 
@@ -154,8 +155,8 @@ export class CatalogController {
   @UseInterceptors(FileInterceptor('image', { limits: productImageLimits }))
   async create(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }, @Body() body: unknown,
     @UploadedFile() file?: { buffer: Buffer }) {
-    const { variants, ingredients, ...input } = read(productSchema.extend({ variants: z.array(variantSchema).min(1).max(30),
-      ingredients: dishRecipeInput.optional() }), productBody(req, body));
+    const { variants, ingredients, deductStock, ...input } = read(productSchema.extend({ variants: z.array(variantSchema).min(1).max(30),
+      ingredients: dishRecipeInput.optional(), deductStock: z.boolean().optional() }), productBody(req, body));
     const imageFile = await this.uploadImage(req, params, 'products.write', file);
     return transaction(async session => {
       const { scope, actorId, branch } = await access(req, params.tenantId, params.branchId, 'products.write', session);
@@ -163,8 +164,9 @@ export class CatalogController {
         throw new ConflictException('Hãy tạo mặt hàng trong kho chi nhánh rồi đăng bán tại quầy.');
       }
       const recipeRequired = tableBranchModes.includes(branch.mode) && input.productType !== 'RETAIL';
-      if (recipeRequired && !ingredients) throw new ConflictException('Hãy nhập định lượng nguyên liệu cho món mới.');
+      if (recipeRequired && deductStock !== false && !ingredients) throw new ConflictException('Hãy nhập định lượng nguyên liệu cho món mới.');
       if (!recipeRequired && ingredients) throw new ConflictException('Định lượng chỉ áp dụng cho món trong thực đơn.');
+      if (!recipeRequired && deductStock !== undefined) throw new ConflictException('Chỉ cài trừ kho cho món ăn hoặc sản phẩm liên kết kho.');
       await validateCategory(scope.tenantId, input.categoryId, session);
       const product = new Product({ tenantId: scope.tenantId, ...input, recipeRequired: recipeRequired || undefined });
       if (imageFile) {
@@ -173,10 +175,12 @@ export class CatalogController {
       }
       await product.save({ session });
       if (ingredients) await saveDishRecipe(scope, product._id, ingredients, session);
+      if (deductStock === false) await saveStockDeduction(scope, product._id, false, session);
       const items = await ProductVariant.insertMany(variants.map(variant => ({ tenantId: scope.tenantId, productId: product._id,
         ...variant, sku: variantSku(variant.sku, branch.mode, input.productType) })), { session });
       await logChange(scope, actorId, 'PRODUCT_CREATE', product._id, session);
-      return { ...product.toObject({ useProjection: true }), variants: items.map(item => item.toObject({ flattenMaps: true })) };
+      return { ...product.toObject({ useProjection: true }), deductStock: deductStock !== false,
+        variants: items.map(item => item.toObject({ flattenMaps: true })) };
     });
   }
 
@@ -195,6 +199,28 @@ export class CatalogController {
     });
   }
 
+  @Patch('products/:id/stock-deduction')
+  async stockDeduction(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }, @Body() body: unknown) {
+    const productId = read(objectId, params.id);
+    const { deductStock } = read(z.object({ deductStock: z.boolean() }).strict(), body);
+    return transaction(async session => {
+      const { scope, actorId, branch } = await access(req, params.tenantId, params.branchId, 'catalog.branch-write', session);
+      const product = found(await Product.findOne({ ...productBranchFilter(scope, serviceCounterModes.includes(branch.mode)),
+        _id: productId }).select('productType warehouseItemId').session(session).lean());
+      if (!product.warehouseItemId) {
+        if (!tableBranchModes.includes(branch.mode) || product.productType === 'RETAIL') {
+          throw new ConflictException('Chỉ cài trừ kho cho món ăn hoặc sản phẩm liên kết kho.');
+        }
+        if (deductStock && !await DishRecipe.exists({ ...scope, productId, 'ingredients.0': { $exists: true } }).session(session)) {
+          throw new ConflictException('Hãy lưu định lượng nguyên liệu tại chi nhánh trước khi bật tự động trừ kho.');
+        }
+      }
+      await saveStockDeduction(scope, product._id, deductStock, session);
+      await logChange(scope, actorId, 'BRANCH_STOCK_DEDUCTION_SET', product._id, session, { deductStock });
+      return { deductStock };
+    });
+  }
+
   @Post('retail-products')
   @UseInterceptors(FileInterceptor('image', { limits: productImageLimits }))
   async listWarehouseProduct(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }, @Body() body: unknown,
@@ -204,7 +230,9 @@ export class CatalogController {
     return transaction(async session => {
       const { scope, branch, actorId } = await access(req, params.tenantId, params.branchId, 'catalog.branch-write', session);
       if (!retailBranchModes.includes(branch.mode)) throw new ConflictException('Chỉ đăng bán hàng kho tại quầy bán lẻ.');
-      return { _id: await listWarehouseProduct(scope, actorId, input, session, image) };
+      const productId = await listWarehouseProduct(scope, actorId, input, session, image);
+      if (input.deductStock === false) await saveStockDeduction(scope, productId, false, session);
+      return { _id: productId };
     }).catch(error => {
       if (isDuplicate(error)) throw new ConflictException('Mặt hàng đã có trong danh sách sản phẩm.');
       throw error;
@@ -233,7 +261,9 @@ export class CatalogController {
         await ProductVariant.findOne(variants).sort('_id').session(session));
       variant.basePrice = input.price;
       await variant.save({ session });
-      await logChange(scope, actorId, 'PRODUCT_UPDATE', product._id, session);
+      if (input.deductStock !== undefined) await saveStockDeduction(scope, product._id, input.deductStock, session);
+      await logChange(scope, actorId, 'PRODUCT_UPDATE', product._id, session,
+        input.deductStock === undefined ? undefined : { deductStock: input.deductStock });
       return { _id: product._id };
     });
   }

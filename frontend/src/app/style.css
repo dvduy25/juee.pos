@@ -654,6 +654,9 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .warehouse-picker { display: grid; gap: 8px; margin-bottom: 8px; }
 .warehouse-picker select { width: 100%; }
 .dish-ingredients { display: grid; gap: 10px; min-width: 0; }
+.dish-ingredients[hidden] { display: none; }
+.dish-stock-setting { min-width: 0; }
+.dish-stock-setting .option-switch { font-size: 13px; }
 .dish-ingredients > .plain { justify-self: start; }
 .dish-ingredient-line { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .dish-ingredient-line .warehouse-picker { margin: 0; }
@@ -959,16 +962,17 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
 .bill-collect { padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
 .bill-collect input[type="number"] { font-size: 18px; font-weight: 650; }
 .bill-collect .actions { flex-wrap: wrap; }
-.receipt-print-switch { position: relative; display: flex; align-items: center; gap: 9px; min-height: 44px;
+.option-switch { position: relative; display: flex; align-items: center; gap: 9px; min-height: 44px;
   padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
-.receipt-print-switch > svg { flex-shrink: 0; color: var(--muted); }
-.receipt-print-switch input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
-.receipt-print-track { display: flex; align-items: center; flex: 0 0 38px; height: 22px; padding: 3px;
+.option-switch > svg { flex-shrink: 0; color: var(--muted); }
+.option-switch input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
+.option-switch-track { display: flex; align-items: center; flex: 0 0 38px; height: 22px; padding: 3px;
   margin-inline-start: auto; background: var(--muted); border-radius: 99px; }
-.receipt-print-track::before { content: ''; width: 16px; height: 16px; background: var(--panel); border-radius: 50%; }
-.receipt-print-switch input:checked + .receipt-print-track { background: var(--accent); }
-.receipt-print-switch input:checked + .receipt-print-track::before { transform: translateX(16px); background: var(--on-accent); }
-.receipt-print-switch input:focus-visible + .receipt-print-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+.option-switch-track::before { content: ''; width: 16px; height: 16px; background: var(--panel); border-radius: 50%; }
+.option-switch input:checked + .option-switch-track { background: var(--accent); }
+.option-switch input:checked + .option-switch-track::before { transform: translateX(16px); background: var(--on-accent); }
+.option-switch input:focus-visible + .option-switch-track { outline: 2px solid var(--accent); outline-offset: 3px; }
+.option-switch input:disabled + .option-switch-track { opacity: .55; cursor: wait; }
 .payment-empty { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 .payment-empty svg { color: var(--accent); flex-shrink: 0; }
 @media(max-width: 800px) {

@@ -4,7 +4,8 @@ export type ModifierGroup = { id: string; name: string; minSelect: number; maxSe
 export type RecipeIngredient = { itemId: string; quantity: number; name?: string; unit?: string };
 export type Product = { id: string; name: string; description?: string; images: string[]; categoryId?: string; variants: Variant[];
   productType: 'RETAIL' | 'FOOD' | 'BOTH'; status: string; modifierGroups: ModifierGroup[]; paused?: boolean; buffetExtra?: boolean;
-  warehouseItemId?: string; stock?: number; unit?: string; retailDiscountPercent?: number; ingredients?: RecipeIngredient[]; recipeStatus?: 'MISSING' | 'LOW' };
+  warehouseItemId?: string; stock?: number; unit?: string; deductStock?: boolean; retailDiscountPercent?: number;
+  ingredients?: RecipeIngredient[]; recipeStatus?: 'MISSING' | 'LOW' };
 
 export function foodVariantLabel(variant: Variant, index: number) {
   return variant.attributes?.size || (index === 0 ? 'Phần tiêu chuẩn' : `Phiên bản ${index + 1}`);

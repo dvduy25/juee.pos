@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { logChange, recordEvent, type Scope } from '../middleware/business-access';
 import { found, isDuplicate, jsonValue } from '../utils/db';
 import { transaction } from '../config/db';
-import { productBranchFilter, productTypeFilter } from './catalog';
+import { manualStockProducts, productBranchFilter, productTypeFilter } from './catalog';
 import { buffetAmount, unservedQuantity, type Buffet } from './table-checkout';
 import { isBuffetIncluded } from './buffet';
 import { addIngredientUsage } from './dish-recipes';
@@ -59,6 +59,7 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
     ...productTypeFilter(productType),
     _id: { $in: variants.map(variant => variant.productId) },
   }).session(session).lean();
+  const manualStock = await manualStockProducts(scope, products.map(item => item._id), session);
   const recipes = productType === 'FOOD' ? await DishRecipe.find({ ...scope, productId: { $in: products.map(product => product._id) } }).session(session).lean() : [];
   const recipeByProduct = new Map(recipes.map(recipe => [String(recipe.productId), recipe.ingredients]));
   const warehouseIds = [...products.flatMap(product => product.warehouseItemId ? [product.warehouseItemId] : []),
@@ -80,6 +81,7 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
     const variant = found(byId.get(line.variantId), 'Sản phẩm đã hết hoặc không tồn tại.');
     const product = found(byProduct.get(String(variant.productId)), 'Sản phẩm hiện không bán.');
     const buffetIncluded = isBuffetIncluded(tableSession, product);
+    const deductStock = !buffetIncluded && !manualStock.has(String(product._id));
     const stockId = !buffetIncluded ? product.warehouseItemId?.toString() : undefined;
     const stock = stockId ? found(warehouse.get(stockId), 'Mặt hàng không có trong kho của chi nhánh.') : undefined;
     if (unavailableIds.has(String(product._id))) throw new ConflictException(`${product.name} đang hết món tại chi nhánh.`);
@@ -96,13 +98,13 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
       return selected.map(option => ({ name: option.name, additionalPrice: option.additionalPrice }));
     });
     const recipe = recipeByProduct.get(String(product._id));
-    if (productType === 'FOOD' && !buffetIncluded && product.recipeRequired && !recipe?.length) {
+    if (productType === 'FOOD' && deductStock && product.recipeRequired && !recipe?.length) {
       throw new ConflictException(`${product.name} chưa có định lượng nguyên liệu tại chi nhánh này.`);
     }
-    const ingredients = buffetIncluded ? undefined : recipe;
+    const ingredients = deductStock ? recipe : undefined;
     const orderItemId = new Types.ObjectId();
     const used = new Map<string, number>();
-    if (stockId) used.set(stockId, line.quantity * 1000);
+    if (deductStock && stockId) used.set(stockId, line.quantity * 1000);
     if (ingredients?.length) addIngredientUsage(used, ingredients, line.quantity);
     const lineLots = [...used].flatMap(([id, quantity]) => {
       const item = found(warehouse.get(id), 'Không tìm thấy nguyên liệu của món trong kho chi nhánh.');
@@ -130,7 +132,7 @@ export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'i
     const basePrice = settings?.price ?? variant.basePrice;
     const unitPrice = productType === 'RETAIL' ? retailProductPrice(basePrice, product.retailDiscountPercent) : basePrice;
     return { _id: orderItemId, productId: product._id, variantId: variant._id, sku: stock?.code ?? variant.sku,
-      name: size ? `${name} · ${size}` : name, warehouseItemId: stock?._id, unitCost, ingredients,
+      name: size ? `${name} · ${size}` : name, warehouseItemId: deductStock ? stock?._id : undefined, unitCost, ingredients,
       stockLots: lineLots.length ? lineLots : undefined, buffetIncluded, ...ingredientCosts,
       unitPrice: (buffetIncluded ? 0 : unitPrice) + modifiers.reduce((sum, item) => sum + item.additionalPrice, 0), quantity: line.quantity,
       modifiers, note: line.note };
