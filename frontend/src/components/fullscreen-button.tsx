@@ -47,7 +47,8 @@ export function FullscreenButton({ className = 'plain' }: { className?: string }
   }
 
   const label = expanded ? t("Thoát toàn màn hình") : t("Toàn màn hình");
-  return <button type="button" className={className} aria-label={label} title={label} onClick={() => void toggle()}>
+  return <button type="button" className={`${className} fullscreen-toggle`} aria-label={label} title={label}
+    aria-pressed={expanded} onClick={() => void toggle()}>
     {expanded ? <Minimize size={18} aria-hidden="true"/> : <Maximize size={18} aria-hidden="true"/>}
   </button>;
 }

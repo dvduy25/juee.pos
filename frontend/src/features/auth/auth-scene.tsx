@@ -83,11 +83,11 @@ export function AuthScene({ title, description, interactive = false, size, step,
     onPointerMove={interactive ? moveCursorEffect : undefined}
     onPointerLeave={interactive ? event => { lastPointer.current = null; delete event.currentTarget.dataset.pointer; } : undefined}>
     {interactive && <span className="access-cursor" aria-hidden="true"><span className="access-cursor-glow"/></span>}
-    <header className="access-header">
+    <header className="access-header" data-fullscreen-header>
       <a href={homeHref} className="access-brand" aria-label={t("JUEE POS, về trang giới thiệu")}>
         <span><Layers3 size={22} aria-hidden="true"/></span>JUEE POS
       </a>
-      <div className="access-header-tools"><LanguageSwitch/><FullscreenButton/>{headerAction}</div>
+      <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/>{headerAction}</div>
     </header>
     <section ref={card} key={step} className="access-card" data-size={size}
       data-turn={arrival ? 'arrival' : back ? 'back' : 'forward'} aria-labelledby="access-title">

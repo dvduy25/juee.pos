@@ -55,7 +55,7 @@ function MemberVisitRows({ visits, onDetails, highlight = false, showLatestProgr
     const showProgress = !!visit.progress && (highlight || (showLatestProgress && index === 0));
     return <div className="list-row service-list-row member-list-row" key={visit.id}>
       <div className="member-identity">
-        <MemberPhoto memberId={visit.memberId} version={visit.photoVersion} large={highlight}/>
+        <MemberPhoto memberId={visit.memberId} version={visit.photoVersion} size={highlight ? 'large' : undefined}/>
         <div><strong>{visit.memberName}</strong><small>{[visitMethod(visit), visit.planName].filter(Boolean).join(' · ')}</small>
           {!showProgress && typeof visit.remaining === 'number' && <small>{t("Còn")} {visit.remaining} {t("lượt sau check-in")}</small>}</div>
       </div>
@@ -75,7 +75,7 @@ function MemberVisitDetails({ visit, close }: { visit: Visit; close: () => void 
   const expiry = enrollment?.expiresOn ?? member?.expiresOn;
   const photoVersion = removed ? undefined : member ? member.photo?.version : visit.photoVersion;
   return <BusinessDialog title={t("Thông tin check-in")} close={close}>
-    <div className="member-identity"><MemberPhoto memberId={visit.memberId} version={photoVersion} large/>
+    <div className="member-identity"><MemberPhoto memberId={visit.memberId} version={photoVersion} size="large"/>
       <div><strong>{member?.name ?? visit.memberName}</strong>{member && <p>{t("Mã hội viên")} <code>{member.code}</code></p>}</div>
     </div>
     <dl className="member-visit-details">
@@ -238,30 +238,34 @@ function MemberDetails({ memberId, close }: { memberId: string; close: () => voi
   const enrollment = member?.enrollment;
   const expiry = enrollment?.expiresOn ?? member?.expiresOn;
   const freeze = member?.accessStatus === 'FROZEN' ? member.freeze : undefined;
+  const photoVersion = member?.photo?.version;
 
-  return <BusinessDialog title={t("Chi tiết hội viên")} close={close}>
+  return <BusinessDialog title={t("Chi tiết hội viên")} close={close} className={photoVersion ? 'member-details-with-photo' : undefined}>
     <State query={profile}/>
-    {member && <>
-      <div className="member-identity member-profile-heading">
-        <MemberPhoto memberId={member.id} version={member.photo?.version} large/>
-        <div><h3>{member.name}</h3><span className={`badge ${member.accessStatus === 'ACTIVE' ? '' : 'warning'}`}>
-          {t(statusLabels[member.accessStatus])}
-        </span></div>
+    {member && <div className="member-profile">
+      {photoVersion && <MemberPhoto memberId={member.id} version={photoVersion} size="portrait" alt={t("Ảnh hội viên")}/>}
+      <div>
+        <div className="member-identity member-profile-heading">
+          {!photoVersion && <MemberPhoto memberId={member.id} size="large"/>}
+          <div><h3>{member.name}</h3><span className={`badge ${member.accessStatus === 'ACTIVE' ? '' : 'warning'}`}>
+            {t(statusLabels[member.accessStatus])}
+          </span></div>
+        </div>
+        <dl className="member-profile-details">
+          <dt>{t("Mã hội viên")}</dt><dd><code>{member.code}</code></dd>
+          <dt>{t("Số điện thoại")}</dt><dd>{member.phone}</dd>
+          {member.createdAt && <><dt>{t("Ngày đăng ký")}</dt><dd><time dateTime={member.createdAt}>{date(member.createdAt)}</time></dd></>}
+          <dt>{t("Gói hiện tại")}</dt><dd>{enrollment?.planName ?? member.plan ?? 'Chưa có gói'}</dd>
+          {enrollment?.startsOn && <><dt>{t("Ngày bắt đầu gói")}</dt><dd><MemberDate day={enrollment.startsOn}/></dd></>}
+          {(expiry || enrollment?.kind === 'VISITS') && <><dt>{t("Hạn gói")}</dt><dd>{expiry ? <MemberDate day={expiry}/> : t("Không có ngày hết hạn")}</dd></>}
+          {enrollment?.kind === 'VISITS' && <><dt>{t("Số lượt còn lại")}</dt><dd>{enrollment.remaining ?? 0} {t("lượt")}</dd></>}
+          {freeze && <>
+            <dt>{t("Ngày mở lại sau bảo lưu")}</dt><dd><MemberDate day={freeze.resumesOn}/></dd>
+            {freeze.reason && <><dt>{t("Lý do bảo lưu")}</dt><dd>{freeze.reason}</dd></>}
+          </>}
+        </dl>
       </div>
-      <dl className="member-profile-details">
-        <dt>{t("Mã hội viên")}</dt><dd><code>{member.code}</code></dd>
-        <dt>{t("Số điện thoại")}</dt><dd>{member.phone}</dd>
-        {member.createdAt && <><dt>{t("Ngày đăng ký")}</dt><dd><time dateTime={member.createdAt}>{date(member.createdAt)}</time></dd></>}
-        <dt>{t("Gói hiện tại")}</dt><dd>{enrollment?.planName ?? member.plan ?? 'Chưa có gói'}</dd>
-        {enrollment?.startsOn && <><dt>{t("Ngày bắt đầu gói")}</dt><dd><MemberDate day={enrollment.startsOn}/></dd></>}
-        {(expiry || enrollment?.kind === 'VISITS') && <><dt>{t("Hạn gói")}</dt><dd>{expiry ? <MemberDate day={expiry}/> : t("Không có ngày hết hạn")}</dd></>}
-        {enrollment?.kind === 'VISITS' && <><dt>{t("Số lượt còn lại")}</dt><dd>{enrollment.remaining ?? 0} {t("lượt")}</dd></>}
-        {freeze && <>
-          <dt>{t("Ngày mở lại sau bảo lưu")}</dt><dd><MemberDate day={freeze.resumesOn}/></dd>
-          {freeze.reason && <><dt>{t("Lý do bảo lưu")}</dt><dd>{freeze.reason}</dd></>}
-        </>}
-      </dl>
-    </>}
+    </div>}
   </BusinessDialog>;
 }
 
@@ -399,7 +403,7 @@ function MemberPhotoField({ member }: { member?: Member }) {
   }, [file]);
   return <>
     {image && <img className="member-photo" src={image} alt={t("Ảnh hội viên")}/>}
-    {!image && member && version && <MemberPhoto memberId={member.id} version={version} large/>}
+    {!image && member && version && <MemberPhoto memberId={member.id} version={version} size="large"/>}
     <label>{version ? t("Đổi ảnh hội viên") : t("Ảnh hội viên")}
       <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required={!member} onChange={event => {
         const input = event.currentTarget;

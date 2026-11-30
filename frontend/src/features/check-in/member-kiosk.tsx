@@ -122,7 +122,10 @@ export function MemberKiosk({ tenantId, branchId, preferredMethod }: { tenantId:
   }
 
   return <main className="member-kiosk-page" data-theme={settings?.mode === 'POOL' ? 'POOL' : 'GYM'}><section className="card member-kiosk-card">
-    <header className="guest-section-head"><div><small>{settings?.name ?? 'JUEE POS'}</small><h1>{t("Check-in hội viên")}</h1></div><div className="access-header-tools"><LanguageSwitch/><FullscreenButton/></div></header>
+    <header className="guest-section-head" data-fullscreen-header>
+      <div><small>{settings?.name ?? 'JUEE POS'}</small><h1>{t("Check-in hội viên")}</h1></div>
+      <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/></div>
+    </header>
     {key === '' && <p className="notice">{t("Hãy mở link tự check-in từ cài đặt của phòng.")}</p>}
     {key && !settings && !error && <p role="status">{t("Đang tải cài đặt phòng…")}</p>}
     {error && <p className="error" role="alert">{t(error)}</p>}

@@ -270,10 +270,10 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const feedback = <>{error && <p className="error" role="alert">{t(error)}</p>}{notice && <p className="success" role="status">{t(notice)}</p>}</>;
 
   return <main className="landing guest-order-page" data-theme={menu?.mode === 'CAFE' ? 'CAFE' : 'RESTAURANT'}><div className="guest-content">
-    <header className="guest-header"><div className="guest-top">
+    <header className="guest-header"><div className="guest-top" data-fullscreen-header>
       <div className="guest-venue"><span className="guest-venue-icon">{menu?.mode === 'CAFE' ? <Coffee size={22} aria-hidden="true"/> : <Utensils size={22} aria-hidden="true"/>}</span>
         <div><strong>{menu?.tenant ?? 'JUEE POS'}</strong>{menu && <small>{menu.branch}</small>}</div></div>
-      <div className="access-header-tools"><LanguageSwitch/><FullscreenButton/></div></div>
+      <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/></div></div>
       <div className="guest-heading"><div><h1>{menu ? t("Thực đơn · {0}", menu.table) : t("Thực đơn tại bàn")}</h1>
         {menu?.buffetName && <p className="muted">{menu.buffetName}</p>}</div>
         <div className="actions business-filters">

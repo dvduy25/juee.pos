@@ -9,7 +9,10 @@ import { FullscreenButton } from '@/components/fullscreen-button';
 export default function Pricing() {
   const { homeHref, t } = useLanguage();
   return <div className="landing">
-    <nav><a className="brand" href={homeHref}><Layers3/> JUEE POS</a><div className="actions"><Link className="button" href="/login">{t("Đăng nhập")}</Link><LanguageSwitch/><FullscreenButton/></div></nav>
+    <nav data-fullscreen-header>
+      <a className="brand" href={homeHref}><Layers3/> JUEE POS</a>
+      <div className="actions" data-fullscreen-actions><Link className="button" href="/login">{t("Đăng nhập")}</Link><LanguageSwitch/><FullscreenButton/></div>
+    </nav>
     <main className="pricing">
       <div className="page-heading"><div><h1>{t("Bảng giá")}</h1></div></div>
       <div className="pricing-grid"><section className="card">

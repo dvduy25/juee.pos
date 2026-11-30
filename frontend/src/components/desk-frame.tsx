@@ -54,11 +54,11 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
       {brand}<nav aria-label={area}>{navigation}</nav>{footer}
     </aside>
     <div className="desk-workspace">
-      <header className="desk-top">
+      <header className="desk-top" data-fullscreen-header>
         <button className="desk-icon desk-menu-toggle" type="button" aria-label={t("Mở điều hướng")} aria-haspopup="dialog"
           onClick={() => drawer.current?.showModal()}><Menu size={21}/></button>
         <div className="desk-where">{picker || heading}</div>
-        <div className="desk-account">
+        <div className="desk-account" data-fullscreen-actions>
           {workMode}
           <LanguageSwitch/>
           <FullscreenButton className="desk-icon"/>

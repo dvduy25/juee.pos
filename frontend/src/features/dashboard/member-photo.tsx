@@ -6,7 +6,9 @@ import { UserRound } from 'lucide-react';
 import { useBusiness } from '@/hooks/use-business';
 import { apiBlob } from '@/services/api-client';
 
-export function MemberPhoto({ memberId, version, large = false }: { memberId: string; version?: string; large?: boolean }) {
+export function MemberPhoto({ memberId, version, size, alt = '' }: {
+  memberId: string; version?: string; size?: 'large' | 'portrait'; alt?: string;
+}) {
   const { root } = useBusiness();
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
@@ -39,7 +41,7 @@ export function MemberPhoto({ memberId, version, large = false }: { memberId: st
     return () => URL.revokeObjectURL(url);
   }, [photo.data]);
 
-  return <span ref={ref} className={`member-avatar ${large ? 'member-avatar-large' : ''}`} aria-hidden="true">
-    {src ? <img src={src} alt=""/> : <UserRound size={large ? 40 : 22}/>}
+  return <span ref={ref} className={size ? `member-avatar member-avatar-${size}` : 'member-avatar'} aria-hidden={alt ? undefined : true}>
+    {src ? <img src={src} alt={alt}/> : <UserRound size={size ? 40 : 22} aria-hidden="true"/>}
   </span>;
 }

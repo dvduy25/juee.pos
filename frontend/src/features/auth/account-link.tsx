@@ -113,7 +113,10 @@ export function AccountLink({ mode }: { mode: Mode }) {
   </AuthScene>;
 
   return <div className="auth"><section className="card auth-card">
-    <div className="auth-header"><a className="brand" href={homeHref}><Layers3/> JUEE POS</a><div className="access-header-tools"><LanguageSwitch/><FullscreenButton/></div></div>
+    <div className="auth-header" data-fullscreen-header>
+      <a className="brand" href={homeHref}><Layers3/> JUEE POS</a>
+      <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/></div>
+    </div>
     <h1>{t(titles[mode])}</h1>
     {content}
     <Link className="plain" href="/login">{t("Về trang đăng nhập")}</Link>
