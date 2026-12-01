@@ -153,7 +153,8 @@ h2{font-size:clamp(2.12rem,3.6vw,3.35rem);font-weight:800;letter-spacing:-.054em
 @media(max-width:580px){
   .hero{padding-top:calc(var(--hero-header-height) + 32px);padding-bottom:105px;min-height:max(605px,100svh)}
   .hero-visual{--poster-side:17px}
-  .hero-poster img,.hero-poster .poster-original{object-position:72% 44%}
+  .hero-poster img{object-position:55% 44%}
+  .hero-poster .poster-original{object-position:89% 44%}
   .hero-poster::after{background:linear-gradient(90deg,#130c22df,#160e284f),linear-gradient(180deg,#0d0b1bb2,transparent 33%,#1009189e 72%,#100918ea)}
   .hero-poster figcaption{bottom:62px}
   .poster-controls{bottom:16px}
@@ -253,14 +254,19 @@ h2{font-size:clamp(2.12rem,3.6vw,3.35rem);font-weight:800;letter-spacing:-.054em
 .site-theme[hidden], .site-theme[aria-pressed="false"] .site-theme-sun,
 .site-theme[aria-pressed="true"] .site-theme-moon { display: none; }
 
-@media (max-width: 365px) {
+@media (max-width: 460px) {
   .nav .brand-pos { display: none; }
+  .nav-account { gap: 6px; }
+  .nav-account .button { padding-inline: 8px; }
   .nav-account .site-language { min-width: 32px; }
   .site-theme { width: 32px; }
 }
 
 @media (max-width: 350px) {
   .nav { gap: 6px; }
-  .nav-account { gap: 6px; }
-  .nav-account .button { padding-inline: 7px; }
+  .nav .brand { gap: 4px; font-size: 1rem; }
+  .nav .brand-mark { width: 28px; height: 28px; }
+  .nav-account { gap: 5px; font-size: .76rem; }
+  .nav-account .button { padding-inline: 5px; font-size: .76rem; }
+  .nav-account .site-language, .site-theme { min-width: 29px; width: 29px; }
 }
