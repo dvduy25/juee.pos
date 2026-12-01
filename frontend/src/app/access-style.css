@@ -1,9 +1,19 @@
 .access-page {
-  --accent: #6240c3;
-  --tint: color-mix(in srgb, var(--accent) 9%, var(--panel));
-  --access-backdrop:
-    linear-gradient(106deg, #171024e6 0%, #25183eb8 34%, #21173024 73%, #1c13254d 100%),
-    url('/juee-site/assets/hero.webp') 72% 45% / cover no-repeat;
+  --ink: #241735;
+  --panel: #fff;
+  --surface: #f4effa;
+  --muted: #675975;
+  --line: #e9dfef;
+  --field-line: #d9cde6;
+  --accent: #6140bb;
+  --tint: #eee6fc;
+  --access-sheet: #fefcff;
+  --access-edge: #fff;
+  --access-water-opacity: .56;
+  --access-water-glow: #a994e8;
+  --access-water-depth: #aebbea;
+  --access-water-base: #ece4f7;
+  --access-wordmark: #3f276f;
   min-height: 100dvh;
   position: relative;
   isolation: isolate;
@@ -14,59 +24,137 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   padding: 22px clamp(18px, 6.2vw, 108px) clamp(26px, 5vw, 64px);
-  background: #19132a;
+  background: radial-gradient(ellipse at 79% 39%, var(--access-water-glow), transparent 66%),
+    radial-gradient(ellipse at 100% 100%, var(--access-water-depth), transparent 70%), var(--access-water-base);
+  color: var(--ink);
 }
-.access-page::before {
+.access-page.dark {
+  color-scheme: dark;
+  --ink: #f5eefe;
+  --panel: #251e39;
+  --surface: #2d2443;
+  --muted: #bdafce;
+  --line: #453756;
+  --field-line: #655474;
+  --accent: #d2b9ff;
+  --tint: #3c2d60;
+  --access-sheet: #20182e;
+  --access-edge: #5d4872;
+  --access-error: #ff9caf;
+  --access-water-opacity: .66;
+  --access-water-glow: #4e377e;
+  --access-water-depth: #263771;
+  --access-water-base: #141020;
+  --access-wordmark: #e9dbff;
+}
+.access-water { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.access-water-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: var(--access-water-opacity);
+  mask-image: linear-gradient(110deg, #0006, black 64%);
+}
+.access-emblem {
+  position: absolute;
+  top: 50%; left: 77%;
+  width: clamp(170px, 27vw, 390px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  translate: -50% -50%;
+  isolation: isolate;
+  filter: drop-shadow(0 22px 45px #38206138);
+}
+.access-emblem::before, .access-emblem::after {
+  content: '';
   position: absolute;
   z-index: -1;
-  inset: 0;
+  inset: 17% -22%;
+  border: 1px solid #f7efff73;
+  border-radius: 50%;
+  opacity: 0;
+  animation: access-water-ring 1.45s .64s ease-out;
+}
+.access-emblem::after { animation-delay: .85s; }
+.access-emblem .access-mark {
+  --mark-size: 74%;
+  background: transparent;
+  box-shadow: none;
+}
+.access-emblem .access-mark::before {
   content: '';
-  background: var(--access-backdrop);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: inset 2px 2px #fff7, inset -5px -6px #31204c64, 0 20px 45px #3721765c;
+  background: linear-gradient(145deg, #c2a7ff 6%, #8e61ee 42%, #5635ae 88%);
+  animation: access-mark-tile 2.6s ease-out both;
+}
+.access-mark {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: var(--mark-size, 36px);
+  aspect-ratio: 1;
+  border-radius: 28%;
+  background: #6741d7;
+  box-shadow: inset 0 1px #ffffff6b, 0 3px 10px #3d246d26;
+  isolation: isolate;
+}
+.access-mark > i {
+  position: absolute;
+  inline-size: 43%;
+  block-size: 27%;
+  inset-inline-start: 28%;
+  inset-block-start: 28%;
+  border: var(--mark-line, 2px) solid #fff;
+  border-radius: 22%;
+  transform: rotate(-29deg);
+  filter: drop-shadow(0 2px 3px #35226e25);
+}
+.access-mark > i + i { inset-block-start: 46%; inset-inline-start: 33%; border-color: #e8daff; }
+.access-mark-morph { position: absolute; inset: 0; width: 100%; height: 100%; color: #fff; animation: access-mark-ink 2.6s ease-out both; }
+.access-mark-still { display: none; }
+.access-page[data-size="wide"] .access-emblem { opacity: .42; left: 83%; }
+@keyframes access-mark-ink {
+  0%, 60% { color: var(--access-wordmark); }
+  100% { color: #fff; }
+}
+@keyframes access-mark-tile {
+  0%, 64% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes access-water-ring {
+  0% { transform: translateY(10%) rotate(-11deg) scale(.49, .43); opacity: 0; }
+  30% { opacity: .65; }
+  100% { transform: translateY(10%) rotate(-11deg) scale(1.08, .66); opacity: 0; }
 }
 .access-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #fff;
+  color: var(--ink);
 }
 .access-brand {
   display: inline-flex;
   gap: 10px;
   align-items: center;
-  color: #fff;
+  color: var(--ink);
   font-size: 19px;
   font-weight: 770;
   letter-spacing: -.035em;
 }
-.access-brand > span {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border: 1px solid #ffffff65;
-  border-radius: 10px;
-  background: #7a58df;
-  color: #fff;
-}
 .access-header :is(.desk-icon, .icon, .plain) {
-  color: #fff;
-  border-color: #ffffff5c;
-  background: #2318349c;
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--line) 84%, var(--ink));
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
 }
+.access-header .access-theme-toggle[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
 .access-header .access-logout { gap: 6px; min-height: 40px; white-space: nowrap; }
 .access-card {
   width: min(100%, 440px);
   min-width: 0;
-  color: #211932;
-  --ink: #211932;
-  --panel: #fff;
-  --surface: #faf7ff;
-  --muted: #675d76;
-  --line: #ece4f3;
-  --field-line: #d9cfe6;
-  --accent: #6440c7;
-  --tint: #f3edff;
   --access-turn: -42deg;
   --access-slide: 14px;
   --access-turn-time: 310ms;
@@ -86,9 +174,9 @@
   z-index: -1;
   inset: 0;
   content: '';
-  border: 1px solid #fff8;
+  border: 1px solid var(--access-edge);
   border-radius: inherit;
-  background: #fefcff;
+  background: var(--access-sheet);
   box-shadow: 0 22px 64px #110a2266, 0 1px 0 #fff9 inset;
   transform-origin: left center;
   animation: access-sheet-resize var(--access-resize-time) cubic-bezier(.3,.2,.25,1) var(--access-turn-time) both;
@@ -130,9 +218,9 @@
   box-shadow: 0 0 0 3px #8f65df23;
 }
 .access-card input[aria-invalid="true"] { border-color: #b54157; }
-.access-card input::placeholder { color: #81758d; opacity: 1; }
+.access-card input::placeholder { color: var(--muted); opacity: 1; }
 .access-field small { font-weight: 450; }
-.access-field .access-field-error { color: #a82744; }
+.access-field .access-field-error { color: var(--access-error, #a82744); }
 .access-password { position: relative; display: block; }
 .access-password input { padding-inline-end: 48px; }
 .access-eye {
@@ -217,53 +305,6 @@
   letter-spacing: .32em;
   font-size: 19px;
 }
-.access-cursor { display: none; }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .access-cursor {
-    --access-x: var(--access-pointer-x, 50%);
-    --access-y: var(--access-pointer-y, 50%);
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    mask-image: radial-gradient(circle 145px at var(--access-x) var(--access-y), #000 28px, #000d 67px, transparent 100%);
-    opacity: 0;
-    transition: opacity 240ms ease-out;
-  }
-  .access-cursor-glow {
-    position: absolute;
-    z-index: 1;
-    top: var(--access-y);
-    left: var(--access-x);
-    width: 122px;
-    aspect-ratio: 1;
-    translate: -50% -50%;
-    background: radial-gradient(circle, #110a229e 0%, #1d123885 15%, #a98bd64a 28%, #9874ce19 52%, transparent 70%);
-  }
-  .access-page-interactive[data-pointer="active"] .access-cursor { opacity: 1; }
-  @supports (mask-image: linear-gradient(black, transparent)) {
-    .access-cursor::before, .access-cursor::after {
-      --access-side: 1;
-      --access-mask-angle: var(--access-direction, 0deg);
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: var(--access-backdrop);
-      transform: translate3d(calc(var(--access-shift-x, 0px) * var(--access-side)),
-        calc(var(--access-shift-y, 0px) * var(--access-side)), 0) scale(1.055);
-      transform-origin: var(--access-x) var(--access-y);
-      mask-image: linear-gradient(var(--access-mask-angle), transparent calc(50% - 9px), #000 calc(50% + 15px));
-      mask-size: 320px 320px;
-      mask-position: calc(var(--access-x) - 160px) calc(var(--access-y) - 160px);
-      mask-repeat: no-repeat;
-    }
-    .access-cursor::after {
-      --access-side: -1;
-      --access-mask-angle: calc(var(--access-direction, 0deg) + 180deg);
-    }
-  }
-}
 @keyframes access-page-turn {
   from { transform: perspective(1900px) translate3d(var(--access-slide), 5px, 0) rotateY(var(--access-turn)); }
   to { transform: perspective(1900px) translate3d(0, 0, 0) rotateY(0deg); }
@@ -289,23 +330,32 @@
 @keyframes access-spin { to { transform: rotate(360deg); } }
 @media (max-width: 650px) {
   .access-page {
-    --access-backdrop:
-      linear-gradient(180deg, #21132d60, #1a122994 52%, #21162de3),
-      url('/juee-site/assets/hero.webp') 78% 45% / cover no-repeat;
     padding: 14px 14px 26px;
     gap: 14px;
     justify-items: center;
   }
   .access-header { width: min(100%, 440px); }
+  .access-emblem { top: 19%; left: 70%; width: 190px; opacity: .45; }
+  .access-page:not([data-size]) .access-emblem { top: 105px; left: 50%; width: 114px; opacity: 1; }
+  .access-water + .access-header + .access-card:not([data-size]) { margin-top: 78px; }
+  .access-water-canvas { mask-image: none; }
   .access-page[data-size] .access-header { width: 100%; }
   .access-header .access-logout { padding-inline: 8px; font-size: .78rem; }
   .access-sheet { border-radius: 16px; }
 }
 @media (max-width: 360px) {
   .access-logout svg { display: none; }
+  .access-header { gap: 6px; }
+  .access-header-tools { gap: 4px; }
+  .access-brand { font-size: 16px; gap: 6px; }
+  .access-brand .access-mark { --mark-size: 29px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .access-sheet, .access-sheet::before, .access-sheet-content, .access-card .access-spinner { animation: none; }
+  .access-sheet, .access-sheet::before, .access-sheet-content, .access-card .access-spinner,
+  .access-emblem .access-mark::before, .access-mark-morph,
+  .access-emblem::before, .access-emblem::after { animation: none; }
+  .access-mark-animated { display: none; }
+  .access-mark-still { display: inline; }
   .access-card :is(input, select, .access-submit) { transition: none; }
   .access-card .access-submit:not(:disabled):hover { transform: none; }
 }

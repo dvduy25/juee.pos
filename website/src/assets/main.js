@@ -1,3 +1,5 @@
+import './home-interactions.js';
+
 const language = document.documentElement.lang;
 const { default: models } = await import('./models.' + language + '.js');
 

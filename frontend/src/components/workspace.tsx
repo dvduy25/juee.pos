@@ -1,6 +1,7 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { useDarkTheme } from '@/hooks/use-dark-theme';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -40,15 +41,9 @@ function Shell({ layout: Layout, children, prepared }: WorkspaceProps & { prepar
   const router = useRouter();
   const [user, setUser] = useState(prepared?.user);
   const [error, setError] = useState('');
-  const [dark, setDark] = useState(false);
-
-  function toggleTheme() {
-    localStorage.setItem('juee-theme', dark ? 'light' : 'dark');
-    setDark(!dark);
-  }
+  const { dark, toggleTheme } = useDarkTheme();
 
   useEffect(() => {
-    try { setDark(localStorage.getItem('juee-theme') === 'dark'); } catch { /* Use the default theme. */ }
     if (prepared) {
       releasePreparedWorkspace(prepared);
       return;

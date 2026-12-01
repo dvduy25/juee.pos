@@ -16,9 +16,9 @@
   <script src="__JUEE_ASSETS__/locale.js"></script>
   <script type="module" src="__JUEE_ASSETS__/main.js"></script>
 </head>
-<body>
+<body id="dau-trang">
   <a class="skip" href="#noi-dung">Đến nội dung</a>
-  <header class="masthead" id="dau-trang">
+  <header class="masthead">
     <div class="frame nav">
       <a class="brand" href="#dau-trang" aria-label="JUEE POS, về đầu trang"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span> JUEE<span class="brand-pos">POS</span></a>
       <nav aria-label="Điều hướng chính">
@@ -43,26 +43,43 @@
         </div>
       </div>
 
-      <div class="hero-visual">
-        <img src="__JUEE_ASSETS__/hero.webp" alt="" width="1440" height="960" fetchpriority="high">
-        <figure class="preview" aria-label="Minh họa bảng theo dõi doanh thu và giao dịch">
-          <div class="preview-top">
-            <span class="mini-mark" data-icon="layers" aria-hidden="true"></span>
-            <div><strong>Tổng quan</strong><small>Chi nhánh Trung tâm</small></div>
-            <span class="preview-period"><span data-icon="calendar" aria-hidden="true"></span> Hôm nay</span>
-          </div>
-          <div class="preview-metrics">
-            <div><span>Doanh thu thuần</span><strong>8.462.000 ₫</strong></div>
-            <div><span>Giao dịch</span><strong>48</strong></div>
-          </div>
-          <div class="preview-chart" aria-hidden="true">
-            <div class="preview-axes"><span>3 tr</span><span>2 tr</span><span>1 tr</span><span>0</span></div>
-            <div class="columns-chart"><i style="--bar:29%"></i><i style="--bar:42%"></i><i style="--bar:36%"></i><i style="--bar:62%"></i><i style="--bar:52%"></i><i style="--bar:78%"></i><i style="--bar:92%"></i><i style="--bar:68%"></i><i style="--bar:84%"></i><i style="--bar:62%"></i><i style="--bar:74%"></i><i style="--bar:95%"></i></div>
-            <div class="preview-hours"><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span></div>
-          </div>
-          <figcaption><span><i></i> Doanh thu theo giờ</span><span>Dữ liệu minh họa</span></figcaption>
+      <section class="hero-visual" aria-label="Ảnh giới thiệu JUEE POS">
+        <figure class="hero-poster is-active">
+          <img class="poster-original" src="__JUEE_ASSETS__/hero.webp" alt="Nhân viên dùng máy bán hàng tại quầy cà phê" width="1440" height="960" fetchpriority="high">
+          <figcaption>Quản lý cửa hàng</figcaption>
         </figure>
-      </div>
+        <figure class="hero-poster" aria-hidden="true">
+          <img src="__JUEE_ASSETS__/counter-poster.webp" alt="" width="1080" height="720" decoding="async">
+          <figcaption>Bán tại quầy</figcaption>
+        </figure>
+        <figure class="hero-poster" aria-hidden="true">
+          <img src="__JUEE_ASSETS__/table-poster.webp" alt="" width="1080" height="720" loading="lazy" decoding="async">
+          <figcaption>Gọi món tại bàn</figcaption>
+        </figure>
+        <figure class="hero-poster" aria-hidden="true">
+          <img src="__JUEE_ASSETS__/stock-poster.webp" alt="" width="1080" height="720" loading="lazy" decoding="async">
+          <figcaption>Quản lý nhập kho</figcaption>
+        </figure>
+        <figure class="hero-poster" aria-hidden="true">
+          <img src="__JUEE_ASSETS__/hotel-poster.webp" alt="" width="1080" height="720" loading="lazy" decoding="async">
+          <figcaption>Quản lý khách sạn</figcaption>
+        </figure>
+        <figure class="hero-poster" aria-hidden="true">
+          <img src="__JUEE_ASSETS__/fitness-poster.webp" alt="" width="1080" height="720" loading="lazy" decoding="async">
+          <figcaption>Check-in hội viên</figcaption>
+        </figure>
+        <div class="poster-controls" role="group" aria-label="Điều khiển ảnh giới thiệu" hidden>
+          <div class="poster-dots">
+            <button type="button" class="poster-dot" aria-label="Quản lý cửa hàng" aria-current="true"></button>
+            <button type="button" class="poster-dot" aria-label="Bán tại quầy" aria-current="false"></button>
+            <button type="button" class="poster-dot" aria-label="Gọi món tại bàn" aria-current="false"></button>
+            <button type="button" class="poster-dot" aria-label="Quản lý nhập kho" aria-current="false"></button>
+            <button type="button" class="poster-dot" aria-label="Quản lý khách sạn" aria-current="false"></button>
+            <button type="button" class="poster-dot" aria-label="Check-in hội viên" aria-current="false"></button>
+          </div>
+          <button type="button" class="poster-playback" aria-label="Tạm dừng chuyển ảnh"><span aria-hidden="true"></span></button>
+        </div>
+      </section>
     </section>
 
     <nav class="frame mobile-topics" aria-label="Tìm nội dung trên trang">
@@ -76,8 +93,8 @@
       </div>
       <div class="workflow-grid">
         <article class="workflow-card">
-          <img src="__JUEE_ASSETS__/retail-counter.webp" width="900" height="600" loading="lazy" decoding="async"
-            alt="Nhân viên quét mã vạch sản phẩm cạnh máy in hóa đơn tại quầy">
+          <img src="__JUEE_ASSETS__/counter-poster.webp" width="1080" height="720" loading="lazy" decoding="async"
+            alt="Máy bán hàng, đầu đọc thẻ và máy quét mã tại quầy">
           <div class="workflow-copy">
             <h3>Bán tại quầy</h3>
             <p>Quét mã vạch để đưa sản phẩm vào giỏ, kiểm tra khuyến mãi rồi thu tiền. Hóa đơn mở cửa sổ in sau khi thu đủ nếu đã bật tự động in.</p>
@@ -85,8 +102,8 @@
           </div>
         </article>
         <article class="workflow-card">
-          <img src="__JUEE_ASSETS__/restaurant-service.webp" width="900" height="600" loading="lazy" decoding="async"
-            alt="Đầu bếp chuyển món đã làm xong cho nhân viên phục vụ">
+          <img src="__JUEE_ASSETS__/table-poster.webp" width="1080" height="720" loading="lazy" decoding="async"
+            alt="Món ăn, cà phê và mã QR đặt trên bàn">
           <div class="workflow-copy">
             <h3>Phục vụ tại bàn</h3>
             <p>Khi khách gọi món qua QR, nhân viên xác nhận để chuyển món xuống bếp. Bếp xem thời gian chờ và ghi chú, rồi cập nhật khi món đã ra.</p>
@@ -94,8 +111,8 @@
           </div>
         </article>
         <article class="workflow-card">
-          <img src="__JUEE_ASSETS__/inventory-invoice.webp" width="900" height="600" loading="lazy" decoding="async"
-            alt="Chủ cửa hàng dùng điện thoại chụp chứng từ cạnh các thùng hàng mới">
+          <img src="__JUEE_ASSETS__/stock-poster.webp" width="1080" height="720" loading="lazy" decoding="async"
+            alt="Chứng từ và máy quét mã cạnh các thùng hàng">
           <div class="workflow-copy">
             <h3>Nhập hàng từ ảnh hóa đơn</h3>
             <p>Chụp chứng từ khi hàng vừa tới. Trợ lý kho AI đề xuất mặt hàng và số lượng để bạn đối chiếu với hàng thực nhận trước khi lưu phiếu.</p>
@@ -140,41 +157,210 @@
     <section class="management" id="quan-ly" aria-labelledby="management-title">
       <div class="frame">
         <div class="section-heading">
-          <h2 id="management-title">Từ ca làm đến sổ quỹ.</h2>
-          <p>Chủ doanh nghiệp theo dõi từng địa điểm, giao quyền cho quản lý và đối chiếu hoạt động theo kỳ.</p>
+          <h2 id="management-title">Tính năng của JUEE POS</h2>
+          <p>Xem các chức năng theo công việc. Các mục trong ứng dụng hiển thị theo mô hình kinh doanh và quyền của tài khoản.</p>
         </div>
-        <div class="management-grid">
-          <article>
-            <span class="feature-icon" data-icon="chart" aria-hidden="true"></span>
-            <h3>Doanh thu và chi phí</h3>
-            <p>Xem tiền thu, chi và lợi nhuận theo kỳ. Mở chứng từ trong sổ quỹ và tải báo cáo CSV.</p>
-          </article>
-          <article>
-            <span class="feature-icon green" data-icon="package" aria-hidden="true"></span>
-            <h3>Hàng hóa và nguyên liệu</h3>
-            <p>Nhập hàng theo lô, theo dõi hạn sử dụng và đối chiếu chênh lệch sau mỗi lần kiểm kê.</p>
-          </article>
-          <article>
-            <span class="feature-icon orange" data-icon="users" aria-hidden="true"></span>
-            <h3>Nhân viên và phân quyền</h3>
-            <p>Xếp ca, chấm công, tính lương. Chủ doanh nghiệp chọn chi nhánh và các trang quản lý được xem hoặc thao tác.</p>
-          </article>
-          <article>
-            <span class="feature-icon orange" data-icon="receipt" aria-hidden="true"></span>
-            <h3>Thanh toán và in hóa đơn</h3>
-            <p>Thu tiền mặt hoặc ghi nhận chuyển khoản. Bật tự động in để mở cửa sổ in khi đã thu đủ tiền.</p>
-          </article>
-          <article>
-            <span class="feature-icon" data-icon="scan" aria-hidden="true"></span>
-            <h3>Trợ lý kho AI</h3>
-            <p>Tải ảnh hóa đơn hoặc thực đơn. AI đề xuất mặt hàng và số lượng để bạn kiểm tra, sửa và xác nhận trước khi lưu.</p>
-          </article>
-          <article>
-            <span class="feature-icon green" data-icon="store" aria-hidden="true"></span>
-            <h3>Quản lý theo chi nhánh</h3>
-            <p>Chuyển giữa các điểm bán để xem dữ liệu từng nơi. Giao nhân viên đúng chi nhánh và quyền phù hợp với công việc.</p>
-          </article>
-        </div>
+        <nav class="feature-topics" aria-label="Nhóm tính năng">
+          <a href="#tinh-nang-ban-hang">Bán hàng và phục vụ</a>
+          <a href="#tinh-nang-dich-vu">Nhà hàng, hội viên và dịch vụ</a>
+          <a href="#tinh-nang-kho-ai">Kho hàng và trợ lý AI</a>
+          <a href="#tinh-nang-quan-tri">Vận hành, tài chính và bảo mật</a>
+        </nav>
+        <section class="feature-group" aria-labelledby="tinh-nang-ban-hang">
+          <h3 id="tinh-nang-ban-hang">Bán hàng và phục vụ</h3>
+          <div class="management-grid">
+            <article>
+              <img src="__JUEE_ASSETS__/features/pos.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Quầy bán hàng</h4>
+                <p>Tìm hàng, quét mã vạch bằng camera, thêm vào giỏ và theo dõi đơn tại quầy.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/pay.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Thanh toán và in hóa đơn</h4>
+                <p>Thu tiền hàng, gói hội viên, phòng và vé. Ghi nhận tiền mặt hoặc chuyển khoản và bật tự động in hóa đơn khi cần.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/menu.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Sản phẩm và thực đơn</h4>
+                <p>Xếp danh mục, đặt giá theo kích cỡ hoặc biến thể, thêm lựa chọn cho món và chủ động bật hoặc dừng bán.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/promo.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Khuyến mãi và mã giảm giá</h4>
+                <p>Đặt ưu đãi theo sản phẩm hoặc đơn hàng, thời gian và điều kiện áp dụng. Thu ngân dùng ưu đãi hợp lệ khi tính tiền.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/customer.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Hồ sơ khách hàng</h4>
+                <p>Lưu thông tin khách để tra cứu khi nhận đơn và kiểm tra lịch sử giao dịch.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/transactions.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Đơn hàng, hủy và hoàn tiền</h4>
+                <p>Xem đơn và chứng từ. Quản lý có quyền xử lý hủy hoặc hoàn tiền và đối chiếu lịch sử sau đó.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section class="feature-group" aria-labelledby="tinh-nang-dich-vu">
+          <h3 id="tinh-nang-dich-vu">Nhà hàng, hội viên và dịch vụ</h3>
+          <div class="management-grid">
+            <article>
+              <img src="__JUEE_ASSETS__/features/tables.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Sơ đồ bàn và gọi món QR</h4>
+                <p>Mở lượt phục vụ, nhận món khách gửi từ mã QR, chuyển bàn hoặc chuyển đơn sang mang về.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/kitchen.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Màn hình bếp và pha chế</h4>
+                <p>Nhận phiếu theo thứ tự, xem thời gian chờ, tổng hợp số phần và xác nhận từng món đã phục vụ.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/buffet.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Gói buffet</h4>
+                <p>Đặt giá người lớn và trẻ em, chọn món trong gói và cộng món gọi thêm vào hóa đơn của bàn.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/booking.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Trang đặt trước cho khách</h4>
+                <p>Chia sẻ đường dẫn riêng. Khách gửi yêu cầu, chủ cửa hàng theo dõi và xác nhận trong trang quản lý.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/members.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Hồ sơ và gói hội viên</h4>
+                <p>Quản lý hội viên phòng gym hoặc bể bơi, bán gói theo thời hạn hay số lượt và theo dõi gia hạn.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/checkin.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Check-in và lịch lớp</h4>
+                <p>Kiểm tra gói còn hiệu lực, ghi nhận lượt vào và xem lịch lớp hoặc lịch sử sử dụng.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/hotel.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Lễ tân và lịch phòng</h4>
+                <p>Xem phòng trống, giữ chỗ, nhận và trả phòng. Tính tiền theo giờ, gói lưu trú và phụ phí.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/tickets.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Bán vé và soát vé QR</h4>
+                <p>Cài loại vé và khung giờ, bán tại quầy rồi quét mã QR khi khách vào.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section class="feature-group" aria-labelledby="tinh-nang-kho-ai">
+          <h3 id="tinh-nang-kho-ai">Kho hàng và trợ lý AI</h3>
+          <div class="management-grid">
+            <article>
+              <img src="__JUEE_ASSETS__/features/purchases.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Nhập hàng và phiếu nhập</h4>
+                <p>Ghi nhà cung cấp, số lượng, giá nhập, thuế và hạn sử dụng theo từng dòng chứng từ.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/inventory.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Kho hàng và kiểm kê theo lô</h4>
+                <p>Quét mã tìm hàng, theo dõi lượng tồn theo hạn dùng, ưu tiên lô sắp hết hạn và kiểm kê từng lô.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/recipes.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Định lượng và trừ kho khi bán</h4>
+                <p>Gắn nguyên liệu theo công thức và chọn tự động trừ tồn. Cửa hàng quyết định lúc nào cần dừng bán.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/ai.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Đọc chứng từ và thực đơn bằng AI</h4>
+                <p>Dùng khóa Gemini hoặc OpenAI riêng. AI đọc ảnh, ghép món hay mặt hàng và cho xem bảng để chỉnh sửa, xác nhận trước khi lưu.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section class="feature-group" aria-labelledby="tinh-nang-quan-tri">
+          <h3 id="tinh-nang-quan-tri">Vận hành, tài chính và bảo mật</h3>
+          <div class="management-grid">
+            <article>
+              <img src="__JUEE_ASSETS__/features/branches.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Doanh nghiệp và chi nhánh</h4>
+                <p>Chọn địa điểm khi đăng nhập, quản lý theo từng mô hình và cấp quyền quản lý theo chi nhánh.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/staff.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Lịch ca và chấm công</h4>
+                <p>Xếp ca cố định hoặc linh động, đổi ca và theo dõi giờ vào ra. Có thể kết nối máy chấm công tương thích.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/payroll.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Tính lương và phiếu chi</h4>
+                <p>Tính lương theo ca hoặc giờ, đối chiếu thời gian tăng ca và ghi phiếu chi vào sổ quỹ khi chốt lương.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/reports.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Báo cáo doanh thu và lợi nhuận</h4>
+                <p>Chủ doanh nghiệp xem doanh thu, chi phí, lợi nhuận và tỷ suất theo cửa hàng, chi nhánh và kỳ báo cáo.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/cashbook.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Sổ quỹ và xuất CSV</h4>
+                <p>Đối chiếu thu chi, hóa đơn và phiếu nhập. Lọc giao dịch theo kỳ hoặc phương thức rồi tải bảng CSV.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/tax.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Thuế, kế toán và bản nháp kê khai</h4>
+                <p>Tổng hợp số liệu theo kỳ, lập bản nháp kê khai và xuất bảng đối chiếu để nộp qua hệ thống thuế.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/security.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Bảo mật tài khoản và phiên đăng nhập</h4>
+                <p>Đăng nhập bằng email hoặc Google khi được cấu hình. Có thể xem và thu hồi các phiên đang hoạt động.</p>
+              </div>
+            </article>
+          </div>
+        </section>
       </div>
     </section>
 

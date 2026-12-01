@@ -2,9 +2,11 @@
 
 import { useLanguage } from '@/i18n/language';
 import { LanguageSwitch } from '@/components/language-switch';
-import { useEffect, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
-import { Layers3 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Moon, Sun } from 'lucide-react';
 import { FullscreenButton } from '@/components/fullscreen-button';
+import { useDarkTheme } from '@/hooks/use-dark-theme';
+import { AccessMark, AccessWater } from './access-water';
 
 let previousFrame: { screen: string; width: number; height: number; viewport: number; leftAt: number } | undefined;
 
@@ -23,7 +25,8 @@ export function AuthScene({ title, description, interactive = false, size, step,
   children: ReactNode;
 }) {
   const { homeHref, t } = useLanguage();
-  const lastPointer = useRef<{ x: number; y: number; direction: number }>(null);
+  const { dark, toggleTheme } = useDarkTheme();
+  const scene = useRef<HTMLElement>(null);
   const card = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -55,39 +58,21 @@ export function AuthScene({ title, description, interactive = false, size, step,
     if (focusTitle) heading.current?.focus();
   }, [focusTitle, step]);
 
-  function moveCursorEffect(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== 'mouse') return;
-    const page = event.currentTarget;
-    const bounds = page.getBoundingClientRect();
-    const x = event.clientX - bounds.left;
-    const y = event.clientY - bounds.top;
-    const previous = lastPointer.current;
-    let direction = previous?.direction ?? 0;
-    if (previous && Math.hypot(x - previous.x, y - previous.y) > 1) {
-      const movement = Math.atan2(y - previous.y, x - previous.x);
-      const turn = 2 * (movement - direction);
-      // Reversing along the same line keeps the two sides of the opening in place.
-      direction += Math.atan2(Math.sin(turn), Math.cos(turn)) * .23;
-    }
-    lastPointer.current = { x, y, direction };
-    page.style.setProperty('--access-pointer-x', `${x}px`);
-    page.style.setProperty('--access-pointer-y', `${y}px`);
-    page.style.setProperty('--access-direction', `${direction}rad`);
-    page.style.setProperty('--access-shift-x', `${Math.sin(direction) * 10}px`);
-    page.style.setProperty('--access-shift-y', `${-Math.cos(direction) * 10}px`);
-    page.dataset.pointer = 'active';
-  }
-
-  return <main className={interactive ? 'access-page access-page-interactive' : 'access-page'}
-    data-size={size}
-    onPointerMove={interactive ? moveCursorEffect : undefined}
-    onPointerLeave={interactive ? event => { lastPointer.current = null; delete event.currentTarget.dataset.pointer; } : undefined}>
-    {interactive && <span className="access-cursor" aria-hidden="true"><span className="access-cursor-glow"/></span>}
+  return <main ref={scene} className={dark ? 'access-page dark' : 'access-page'} data-size={size}>
+    <AccessWater scene={scene} interactive={interactive}/>
     <header className="access-header" data-fullscreen-header>
       <a href={homeHref} className="access-brand" aria-label={t("JUEE POS, về trang giới thiệu")}>
-        <span><Layers3 size={22} aria-hidden="true"/></span>JUEE POS
+        <AccessMark/> JUEE POS
       </a>
-      <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/>{headerAction}</div>
+      <div className="access-header-tools" data-fullscreen-actions>
+        <LanguageSwitch/>
+        <button className="plain access-theme-toggle" type="button" aria-label={t("Giao diện tối")} aria-pressed={dark}
+          title={t(dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối")} onClick={toggleTheme}>
+          {dark ? <Sun size={18} aria-hidden="true"/> : <Moon size={18} aria-hidden="true"/>}
+        </button>
+        <FullscreenButton/>
+        {headerAction}
+      </div>
     </header>
     <section ref={card} key={step} className="access-card" data-size={size}
       data-turn={arrival ? 'arrival' : back ? 'back' : 'forward'} aria-labelledby="access-title">
