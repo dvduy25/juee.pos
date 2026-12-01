@@ -3,10 +3,11 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { AccessEmblem } from './access-emblem';
 
-const waterSize = 328;
+const waterSize = 408;
 const waterCenter = waterSize / 2;
-const rippleDuration = 1250;
-const stillRippleDuration = 3000;
+const rippleDuration = 900;
+const stillRippleDuration = 2100;
+const trailRadius = 112;
 
 type Point = { x: number; y: number };
 type Ripple = Point & { started: number };
@@ -44,7 +45,7 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
       const center = pointer;
       if (!center) { frame = 0; return; }
       frame = requestAnimationFrame(draw);
-      if (time - lastDraw < 30) return;
+      if (time - lastDraw < 24) return;
       lastDraw = time;
       context.clearRect(0, 0, waterSize, waterSize);
 
@@ -52,19 +53,19 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
       const phase = Math.max(0, time - phaseStart) / stillRippleDuration;
       for (const offset of [0, .5]) {
         const progress = (phase + offset) % 1;
-        ring(waterCenter, waterCenter, 18 + 52 * progress, 5, .28 * Math.sin(Math.PI * progress));
+        ring(waterCenter, waterCenter, 24 + 69 * progress, 7, .28 * Math.sin(Math.PI * progress));
       }
 
       ripples = ripples.filter(ripple => time - ripple.started < rippleDuration &&
-        Math.hypot(ripple.x - center.x, ripple.y - center.y) < 90);
+        Math.hypot(ripple.x - center.x, ripple.y - center.y) < trailRadius);
 
       for (const ripple of ripples) {
         const x = waterCenter + ripple.x - center.x;
         const y = waterCenter + ripple.y - center.y;
         const progress = Math.max(0, (time - ripple.started) / rippleDuration);
         const distance = Math.hypot(ripple.x - center.x, ripple.y - center.y);
-        const opacity = Math.min(1, progress * 8) * (1 - progress) ** 1.3 * (1 - distance / 90);
-        ring(x, y, 26 + 90 * progress, 10, opacity);
+        const opacity = Math.min(1, progress * 8) * (1 - progress) ** 1.3 * (1 - distance / trailRadius);
+        ring(x, y, 32 + 112 * progress, 13, opacity);
       }
     };
 
@@ -78,7 +79,7 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
 
       const now = performance.now();
       const last = ripples.at(-1);
-      if (event.type === 'pointermove' && (!last || now - last.started >= 135 || Math.hypot(next.x - last.x, next.y - last.y) > 38)) {
+      if (event.type === 'pointermove' && (!last || now - last.started >= 105 || Math.hypot(next.x - last.x, next.y - last.y) > 44)) {
         ripples.push({ ...next, started: now });
       }
       if (!frame) {

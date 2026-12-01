@@ -24,7 +24,7 @@ export function AccessEmblem() {
         {letters.map((letter, index) => {
           const mark = brandMark.paths[index];
           return <path key={letter} d={letter}>
-            <animate attributeName="d" dur="6s" repeatCount="indefinite" keyTimes="0;0.1;0.38;0.61;0.89;1" calcMode="spline"
+            <animate attributeName="d" dur="4.4s" repeatCount="indefinite" keyTimes="0;0.11;0.36;0.61;0.86;1" calcMode="spline"
               keySplines="0 0 1 1;0.4 0 0.2 1;0 0 1 1;0.4 0 0.2 1;0 0 1 1"
               values={[letter, letter, mark, mark, letter, letter].join(';')}/>
           </path>;
