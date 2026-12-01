@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#161129">
+  <meta name="theme-color" content="#fbfafc">
   <meta name="description" content="Khám phá JUEE POS, phần mềm quản lý bán hàng, nhà hàng, hội viên, khách sạn và bán vé theo chi nhánh.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="JUEE POS | Quản lý bán hàng và vận hành chi nhánh">
   <meta property="og:description" content="Khám phá quy trình bán hàng, gọi món, check-in, đặt phòng và soát vé với JUEE POS.">
   <title>JUEE POS | Quản lý bán hàng và vận hành chi nhánh</title>
   <link rel="icon" href="__JUEE_ASSETS__/mark.png" type="image/png">
+  <script src="__JUEE_ASSETS__/theme-preference.js"></script>
   <link rel="stylesheet" href="__JUEE_ASSETS__/main.css">
+  <link rel="stylesheet" href="__JUEE_ASSETS__/dark.css">
   <link rel="alternate" hreflang="vi" href="__JUEE_HOME__">
   <link rel="alternate" hreflang="en" href="__JUEE_EN_HOME__">
   <script src="__JUEE_ASSETS__/locale.js"></script>
@@ -28,13 +30,20 @@
         <a href="__JUEE_APP__/pricing">Bảng giá</a>
         <a href="#hoi-dap">Hỏi đáp</a>
       </nav>
-      <div class="nav-account">__JUEE_LANGUAGE_SWITCH__<a href="__JUEE_APP__/login">Đăng nhập</a><a class="button ink" href="__JUEE_APP__/register">Đăng ký</a></div>
+      <div class="nav-account">
+        __JUEE_LANGUAGE_SWITCH__
+        <button class="site-theme" type="button" aria-label="Giao diện tối" aria-pressed="false" hidden>
+          <svg class="site-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/></svg>
+          <svg class="site-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+        </button>
+        <a href="__JUEE_APP__/login">Đăng nhập</a><a class="button ink" href="__JUEE_APP__/register">Đăng ký</a>
+      </div>
     </div>
   </header>
 
   <main id="noi-dung">
-    <section class="frame hero" aria-labelledby="hero-title">
-      <div class="hero-content">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="frame hero-content">
         <h1 id="hero-title">Quản lý bán hàng, <em>kho và chi nhánh.</em></h1>
         <p class="hero-description">Bán tại quầy, nhận món qua QR, kiểm kê và theo dõi doanh thu trên JUEE POS. Chọn quy trình phù hợp với cửa hàng của bạn.</p>
         <div class="hero-actions">

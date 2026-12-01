@@ -1,0 +1,47 @@
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #161223;
+  --ink: #f4ecff;
+  --muted: #c0b2cf;
+  --accent: #cbb0ff;
+  --line: #443752;
+  --dark-panel: #242038;
+  --dark-section: #1d182c;
+  --dark-hover: #392b53;
+  --dark-accent-surface: #3b2d59;
+  --dark-accent-line: #664d91;
+}
+[data-theme="dark"] ::selection { color: #1d1334; background: #d9c1ff; }
+[data-theme="dark"] .masthead-raised { background: #1a1429e0; border-color: var(--line); }
+[data-theme="dark"] :is(.nav nav, .brand-pos, .footer-content p, .footer a:last-child, .footer-links) { color: var(--muted); }
+[data-theme="dark"] .footer a:last-child:hover { color: var(--accent); }
+[data-theme="dark"] .hero h1 em,
+[data-theme="dark"] .faq-list summary::after,
+[data-theme="dark"] .model-copy li::before { color: var(--accent); }
+[data-theme="dark"] :is(.skip, .model-tabs button, .model-screen, .management-grid article, .workflow-card,
+  .feature-topics a, .onboarding-steps li, .guide-topics details, .mobile-topics a, .contact-links a) {
+  background: var(--dark-panel);
+  border-color: var(--line);
+}
+[data-theme="dark"] :is(.model-tabs button, .feature-topics a) { color: var(--ink); }
+[data-theme="dark"] :is(.feature-topics a, .contact-links a, .site-theme):hover { border-color: var(--dark-accent-line); }
+[data-theme="dark"] :is(.button.ghost, .guide-topics details[open]) { border-color: var(--dark-accent-line); }
+[data-theme="dark"] :is(.button.ghost:hover, .model-tabs button:hover, .feature-topics a:hover, .site-theme:hover) { background: var(--dark-hover); }
+[data-theme="dark"] .button.ink { background: #583493; }
+[data-theme="dark"] .button.ink:hover { background: #7147b3; }
+[data-theme="dark"] .model-tabs button[aria-selected="true"] { color: var(--accent); background: var(--dark-accent-surface); border-color: var(--dark-accent-line); }
+[data-theme="dark"] .model { background: radial-gradient(ellipse at 95% 5%, #423263, transparent 60%), var(--dark-section); border-color: var(--line); }
+[data-theme="dark"] :is(.model-copy ul, .model-screen-header small, .demo-rows small) { color: var(--muted); }
+[data-theme="dark"] .onboarding-steps li::before,
+[data-theme="dark"] :is(.model-icon, .feature-icon, .model-screen-header > span, .contact-links [data-icon]) {
+  color: var(--accent);
+  background: var(--dark-accent-surface);
+}
+[data-theme="dark"] .feature-icon.green { color: #a0e1cb; background: #243e3a; }
+[data-theme="dark"] .feature-icon.orange { color: #ffd29e; background: #4b342b; }
+[data-theme="dark"] .demo-rows li { background: var(--dark-section); border-color: var(--line); }
+[data-theme="dark"] .demo-rows li.updated { background: #243731; border-color: #355a4d; }
+[data-theme="dark"] .model-screen output { color: #a0e1cb; }
+[data-theme="dark"] :is(.management, .contact) { background: var(--dark-section); }
+[data-theme="dark"] :is(.management, .contact, .feature-topics, .footer) { border-color: var(--line); }
+[data-theme="dark"] .management-grid img { background: var(--dark-hover); }
