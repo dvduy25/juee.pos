@@ -28,9 +28,10 @@ export function AccessEmblem() {
       <svg className="access-mark-morph" viewBox="0 0 240 240" fill="none" stroke="currentColor"
         strokeWidth="5.4" strokeLinecap="round" strokeLinejoin="round" focusable="false">
         <g className="access-mark-animated">
+          <animate attributeName="stroke-width" dur="2.25s" keyTimes="0;0.16;0.62;1" values="7.2;7.2;3;5.4" fill="freeze"/>
           {emblemPaths.map(({ letter, loop, mark }) => <path key={letter} d={letter}>
-            <animate attributeName="d" dur="2.6s" keyTimes="0;0.23;0.64;1" calcMode="spline"
-              keySplines="0.3 0 0.3 1;0.35 0 0.2 1;0.4 0 0.2 1" values={[letter, letter, loop, mark].join(';')} fill="freeze"/>
+            <animate attributeName="d" dur="2.25s" keyTimes="0;0.16;0.62;1" calcMode="spline"
+              keySplines="0.3 0 0.3 1;0.33 0 0.45 1;0.28 0 0.25 1" values={[letter, letter, loop, mark].join(';')} fill="freeze"/>
           </path>)}
         </g>
         <g className="access-mark-still">

@@ -1,4 +1,5 @@
 const masthead = document.querySelector('.masthead');
+const gallery = document.querySelector('.hero-visual');
 let lastScroll = Math.max(0, window.scrollY);
 let directionStart = lastScroll;
 let direction = 0;
@@ -12,8 +13,12 @@ function updateHeader() {
     direction = movement;
     directionStart = lastScroll;
   }
+  const headerHeight = masthead.offsetHeight;
+  const posterBounds = gallery.getBoundingClientRect();
+  const coversPoster = posterBounds.top < headerHeight && posterBounds.bottom > 0;
   masthead.classList.toggle('masthead-raised', position > 12);
-  if (position <= masthead.offsetHeight || (direction < 0 && directionStart - position >= 8)) {
+  masthead.classList.toggle('masthead-over-poster', coversPoster);
+  if (position <= headerHeight || (direction < 0 && directionStart - position >= 8)) {
     masthead.classList.remove('masthead-away');
   } else if (direction > 0 && position - directionStart >= 14) {
     masthead.classList.add('masthead-away');
@@ -21,12 +26,14 @@ function updateHeader() {
   lastScroll = position;
 }
 
-window.addEventListener('scroll', () => {
+function scheduleHeader() {
   if (!scrollFrame) scrollFrame = requestAnimationFrame(updateHeader);
-}, { passive: true });
+}
+
+window.addEventListener('scroll', scheduleHeader, { passive: true });
+window.addEventListener('resize', scheduleHeader);
 updateHeader();
 
-const gallery = document.querySelector('.hero-visual');
 const posters = Array.from(gallery.querySelectorAll('.hero-poster'));
 const dots = Array.from(gallery.querySelectorAll('.poster-dot'));
 const controls = gallery.querySelector('.poster-controls');
