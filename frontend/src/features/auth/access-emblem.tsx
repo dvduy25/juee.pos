@@ -2,10 +2,10 @@ import brandMark from '../../../../website/src/brand-mark.json';
 
 // The letter strokes use the same cubic commands as the website symbol.
 const letters = [
-  'M70 97C70 100.7 70 104.3 70 108C70 116 70 124 70 132C70 140 66 147 59 147C50 147 45 143 44 138C44 137.3 44 136.7 44 136C44 135.7 44 135.3 44 135',
-  'M86 97C86 101.3 86 105.7 86 110C86 116.7 86 123.3 86 130C86 141 93 147 102 147C111 147 118 141 118 130C118 122.3 118 114.7 118 107C118 103.7 118 100.3 118 97',
-  'M164 97C154.7 97 145.3 97 136 97C136 105 136 113 136 121C144 121 152 121 160 121C152 121 144 121 136 121C136 129.7 136 138.3 136 147C145.3 147 154.7 147 164 147',
-  'M209 97C199.7 97 190.3 97 181 97C181 105 181 113 181 121C189 121 197 121 205 121C197 121 189 121 181 121C181 129.7 181 138.3 181 147C190.3 147 199.7 147 209 147',
+  'M35 97C45 85 65 82 80 86C74 92 71 101 68 113C64 131 58 146 47 152C37 158 25 153 24 144C23 136 30 130 37 132C42 133 44 137 41 141',
+  'M92 89C93 101 83 115 79 129C75 142 79 149 89 150C100 151 110 140 117 128C125 114 128 101 134 91C130 109 120 127 119 138C118 145 123 148 131 143',
+  'M171 95C165 85 152 87 144 95C136 103 137 113 147 116C154 119 162 114 157 111C149 105 136 119 131 130C126 142 134 152 146 151C155 150 165 144 171 136',
+  'M213 95C207 85 194 87 186 95C178 103 179 113 189 116C196 119 204 114 199 111C191 105 178 119 173 130C168 142 176 152 188 151C203 150 214 140 220 133',
 ];
 
 export function AccessMark() {
@@ -19,7 +19,7 @@ export function AccessMark() {
 export function AccessEmblem() {
   return <div className="access-emblem">
     <svg className="access-mark-morph" viewBox={brandMark.viewBox} fill="none" stroke="currentColor"
-      strokeWidth="6.4" strokeLinecap="round" strokeLinejoin="round" focusable="false">
+      strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" focusable="false">
       <g className="access-mark-animated">
         {letters.map((letter, index) => {
           const mark = brandMark.paths[index];

@@ -3,9 +3,10 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { AccessEmblem } from './access-emblem';
 
-const waterSize = 208;
+const waterSize = 328;
 const waterCenter = waterSize / 2;
-const rippleDuration = 950;
+const rippleDuration = 1250;
+const stillRippleDuration = 3000;
 
 type Point = { x: number; y: number };
 type Ripple = Point & { started: number };
@@ -23,36 +24,48 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
     let pointer: Point | undefined;
     let ripples: Ripple[] = [];
     let frame = 0;
+    let lastDraw = -Infinity;
+    let phaseStart = 0;
+
+    const ring = (x: number, y: number, radius: number, width: number, opacity: number) => {
+      const edge = context.createRadialGradient(x, y, radius - width, x, y, radius + width);
+      edge.addColorStop(0, '#30256900');
+      edge.addColorStop(.38, '#30256954');
+      edge.addColorStop(.6, '#f4edffaa');
+      edge.addColorStop(1, '#f4edff00');
+      context.globalAlpha = opacity;
+      context.fillStyle = edge;
+      context.beginPath();
+      context.arc(x, y, radius + width, 0, Math.PI * 2);
+      context.fill();
+    };
 
     const draw = (time: number) => {
-      frame = 0;
-      context.clearRect(0, 0, waterSize, waterSize);
       const center = pointer;
-      if (!center) return;
+      if (!center) { frame = 0; return; }
+      frame = requestAnimationFrame(draw);
+      if (time - lastDraw < 30) return;
+      lastDraw = time;
+      context.clearRect(0, 0, waterSize, waterSize);
 
-      element.style.transform = `translate(${center.x - waterCenter}px, ${center.y - waterCenter}px)`;
+      // These slow rings stay centered on the cursor even after it stops moving.
+      const phase = Math.max(0, time - phaseStart) / stillRippleDuration;
+      for (const offset of [0, .5]) {
+        const progress = (phase + offset) % 1;
+        ring(waterCenter, waterCenter, 18 + 52 * progress, 5, .28 * Math.sin(Math.PI * progress));
+      }
+
       ripples = ripples.filter(ripple => time - ripple.started < rippleDuration &&
-        Math.hypot(ripple.x - center.x, ripple.y - center.y) < 78);
+        Math.hypot(ripple.x - center.x, ripple.y - center.y) < 90);
 
       for (const ripple of ripples) {
         const x = waterCenter + ripple.x - center.x;
         const y = waterCenter + ripple.y - center.y;
         const progress = Math.max(0, (time - ripple.started) / rippleDuration);
-        const radius = 12 + 53 * progress;
         const distance = Math.hypot(ripple.x - center.x, ripple.y - center.y);
-        context.globalAlpha = Math.min(1, progress * 7) * (1 - progress) ** 1.5 * (1 - distance / 78);
-        const edge = context.createRadialGradient(x, y, radius - 5, x, y, radius + 5);
-        edge.addColorStop(0, '#30256900');
-        edge.addColorStop(.4, '#30256947');
-        edge.addColorStop(.6, '#f4edff8a');
-        edge.addColorStop(1, '#f4edff00');
-        context.fillStyle = edge;
-        context.beginPath();
-        context.arc(x, y, radius + 5, 0, Math.PI * 2);
-        context.fill();
+        const opacity = Math.min(1, progress * 8) * (1 - progress) ** 1.3 * (1 - distance / 90);
+        ring(x, y, 26 + 90 * progress, 10, opacity);
       }
-
-      if (ripples.length) frame = requestAnimationFrame(draw);
     };
 
     const move = (event: PointerEvent) => {
@@ -61,13 +74,18 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
       const next = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
       if (pointer && Math.hypot(next.x - pointer.x, next.y - pointer.y) < 2) return;
       pointer = next;
+      element.style.transform = `translate(${next.x - waterCenter}px, ${next.y - waterCenter}px)`;
 
       const now = performance.now();
       const last = ripples.at(-1);
-      if (!last || now - last.started >= 135 || Math.hypot(next.x - last.x, next.y - last.y) > 32) {
+      if (event.type === 'pointermove' && (!last || now - last.started >= 135 || Math.hypot(next.x - last.x, next.y - last.y) > 38)) {
         ripples.push({ ...next, started: now });
       }
-      if (!frame) frame = requestAnimationFrame(draw);
+      if (!frame) {
+        phaseStart = now;
+        lastDraw = -Infinity;
+        frame = requestAnimationFrame(draw);
+      }
     };
 
     const stop = () => {
@@ -78,12 +96,14 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
       context.clearRect(0, 0, waterSize, waterSize);
     };
 
+    host.addEventListener('pointerenter', move, { passive: true });
     host.addEventListener('pointermove', move, { passive: true });
     host.addEventListener('pointerleave', stop);
     document.addEventListener('visibilitychange', stop);
     motion.addEventListener('change', stop);
     return () => {
       stop();
+      host.removeEventListener('pointerenter', move);
       host.removeEventListener('pointermove', move);
       host.removeEventListener('pointerleave', stop);
       document.removeEventListener('visibilitychange', stop);
