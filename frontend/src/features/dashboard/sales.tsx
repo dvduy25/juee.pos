@@ -695,15 +695,21 @@ export function TableDiscounts() {
   const query = useData<Discount[]>('/table-discounts', undefined, open);
   const action = useAction();
   const [kind, setKind] = useState('PERCENT');
-  const [editing, setEditing] = useState<Discount>();
+  const [editor, setEditor] = useState<Discount | 'new'>();
+  const editing = editor === 'new' ? undefined : editor;
   return <details className="card business-details table-discounts" onToggle={event => setOpen(event.currentTarget.open)}><summary>{t("Mã giảm giá của chi nhánh")}</summary>
     <State query={query}/>
     {query.data?.map(item => <div className="list-row" key={item.code}><div><strong>{item.code}</strong>
       <small>{item.kind === 'PERCENT' ? `${item.value}%` : currency.format(item.value)} · {item.enabled ? t("Đang dùng") : t("Đã tắt")}</small></div>
-      <button className="plain" disabled={action.pending} onClick={() => { setEditing(item); setKind(item.kind); }}>{t("Sửa mã")}</button></div>)}
-    <form key={editing?.code ?? 'new'} onSubmit={event => submit(event, (form, element) => {
+      <button className="plain" type="button" aria-haspopup="dialog" disabled={action.pending}
+        onClick={() => { action.clearFeedback(); setEditor(item); setKind(item.kind); }}>{t("Sửa mã")}</button></div>)}
+    <button className="button" type="button" aria-haspopup="dialog" disabled={action.pending}
+      onClick={() => { action.clearFeedback(); setKind('PERCENT'); setEditor('new'); }}>{t("Thêm mã giảm giá")}</button>
+    {editor ? <BusinessDialog title={t(editing ? "Sửa mã" : "Thêm mã giảm giá")} close={() => setEditor(undefined)}
+      pending={action.pending} closeLabel="Hủy">
+    <form onSubmit={event => submit(event, form => {
       void action.send('/table-discounts', { code: value(form, 'code'), kind, value: amount(form, 'discountValue'), enabled: form.has('enabled') },
-        { reset: element, message: 'Đã lưu mã giảm giá.' }).then(result => { if (result) { setEditing(undefined); setKind('PERCENT'); } });
+        { message: 'Đã lưu mã giảm giá.' }).then(result => { if (result) setEditor(undefined); });
     })}>
       <div className="form-grid form-grid-business">
         <label>{t("Mã")}<input name="code" maxLength={30} required readOnly={!!editing} defaultValue={editing?.code}/></label>
@@ -711,9 +717,9 @@ export function TableDiscounts() {
         <label>{kind === 'PERCENT' ? t("Mức giảm (%)") : t("Mức giảm (đ)")}<input name="discountValue" type="number" min={1} max={kind === 'PERCENT' ? 100 : 1e12} required defaultValue={editing?.value}/></label>
       </div>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={editing?.enabled ?? true}/> {t("Cho phép áp dụng")}</label>
-      <div className="actions"><button className="button" disabled={action.pending}>{t("Lưu mã")}</button>
-        {editing && <button type="button" className="plain" onClick={() => { setEditing(undefined); setKind('PERCENT'); }}>{t("Mã mới")}</button>}</div>
+      <button className="button" disabled={action.pending}>{t("Lưu mã")}</button>
     </form>{action.feedback}
+    </BusinessDialog> : action.feedback}
   </details>;
 }
 

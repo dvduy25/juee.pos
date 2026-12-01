@@ -141,12 +141,35 @@ export function Purchases() {
 export function Promotions() {
   const { t } = useLanguage();
   const [page, setPage] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const [notice, setNotice] = useState('');
+  const query = useData<Promotion[]>(`/retail-promotions?page=${page}`);
+  const action = useAction();
+  return <><Panel title={t("Khuyến mãi bán lẻ")} action={<button type="button" className="button" aria-haspopup="dialog" onClick={() => setCreating(true)}>
+    <Plus size={17} aria-hidden="true"/> {t("Tạo khuyến mãi")}</button>}>
+    {notice && <p className="success" role="status">{t(notice)}</p>}
+    <State query={query} empty={query.data?.length === 0}/>
+    {query.data?.map(item => <div className="list-row service-list-row" key={item.id}>
+      <div><strong>{item.name}</strong>
+        <small>{t("Mã giảm giá cho khách")} <code>{item.code}</code></small>
+        <small>{item.kind === 'PERCENT' ? t("Giảm {0}%", item.value) : t("Giảm {0}", currency.format(item.value))} {t("· Đơn từ")} {currency.format(item.minimum)}</small>
+        <small>{item.productIds ? t("Áp dụng cho {0} sản phẩm", item.productIds.length) : t("Áp dụng toàn đơn")}</small>
+        <small>{date(item.startsAt)} → {date(item.endsAt)}</small>
+      </div>
+      <button type="button" className="plain" disabled={action.pending} onClick={() => void action.send(`/retail-promotions/${item.id}`,
+        { enabled: !item.enabled }, { method: 'PATCH' })}>{item.enabled ? t("Tắt") : t("Bật")}</button>
+    </div>)}
+    <Pager page={page} full={query.data?.length === 50} onChange={setPage}/>{action.feedback}
+  </Panel>{creating && <PromotionEditor close={() => setCreating(false)} saved={() => { setCreating(false); setPage(1); setNotice('Đã lưu.'); }}/>}</>;
+}
+
+function PromotionEditor({ close, saved }: { close: () => void; saved: () => void }) {
+  const { t } = useLanguage();
   const [kind, setKind] = useState('PERCENT');
   const [targeted, setTargeted] = useState(false);
   const [search, setSearch] = useState('');
   const [productPage, setProductPage] = useState(1);
   const [selected, setSelected] = useState(new Map<string, string>());
-  const query = useData<Promotion[]>(`/retail-promotions?page=${page}`);
   const products = useData<Pick<Product, 'id' | 'name' | 'variants'>[]>(`/products?productType=RETAIL&page=${productPage}&q=${encodeURIComponent(search)}`, undefined, targeted);
   const action = useAction();
 
@@ -159,35 +182,15 @@ export function Promotions() {
     });
   }
 
-  return <div className="service-split"><Panel title={t("Khuyến mãi bán lẻ")}>
-    <State query={query} empty={query.data?.length === 0}/>
-    {query.data?.map(item => <div className="list-row service-list-row" key={item.id}>
-      <div><strong>{item.name}</strong>
-        <small>{t("Mã giảm giá cho khách")} <code>{item.code}</code></small>
-        <small>{item.kind === 'PERCENT' ? t("Giảm {0}%", item.value) : t("Giảm {0}", currency.format(item.value))} {t("· Đơn từ")} {currency.format(item.minimum)}</small>
-        <small>{item.productIds ? t("Áp dụng cho {0} sản phẩm", item.productIds.length) : t("Áp dụng toàn đơn")}</small>
-        <small>{date(item.startsAt)} → {date(item.endsAt)}</small>
-      </div>
-      <button type="button" className="plain" disabled={action.pending} onClick={() => void action.send(`/retail-promotions/${item.id}`,
-        { enabled: !item.enabled }, { method: 'PATCH' })}>{item.enabled ? t("Tắt") : t("Bật")}</button>
-    </div>)}
-    <Pager page={page} full={query.data?.length === 50} onChange={setPage}/>
-  </Panel><Panel title={t("Tạo khuyến mãi")}>
-    <form onSubmit={event => submit(event, (form, element) => {
+  return <BusinessDialog title={t("Tạo khuyến mãi")} close={close} pending={action.pending} closeLabel="Hủy">
+    <form onSubmit={event => submit(event, form => {
       if (targeted && !selected.size) return;
       const startsAt = new Date(`${value(form, 'from')}+07:00`);
       const endsAt = new Date(`${value(form, 'to')}+07:00`);
       if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime())) return;
       void action.send('/retail-promotions', { name: value(form, 'name'), code: value(form, 'code'), kind,
         value: amount(form, 'value'), minimum: amount(form, 'minimum'), startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), enabled: true,
-        ...(targeted ? { productIds: [...selected.keys()] } : {}) }, { reset: element }).then(result => {
-        if (!result) return;
-        setPage(1);
-        setTargeted(false);
-        setSelected(new Map());
-        setSearch('');
-        setProductPage(1);
-      });
+        ...(targeted ? { productIds: [...selected.keys()] } : {}) }).then(result => { if (result) saved(); });
     })}>
       <label>{t("Tên chương trình")}<input name="name" maxLength={120} required/></label>
       <label>{t("Mã giảm giá cho khách")}<input name="code" maxLength={30} placeholder="KHACHQUEN10" autoCapitalize="characters" autoComplete="off" required/></label>
@@ -220,13 +223,14 @@ export function Promotions() {
       <label>{t("Kết thúc (giờ Việt Nam)")}<input name="to" type="datetime-local" required/></label>
       <button className="button" disabled={action.pending || (targeted && !selected.size)}>{t("Tạo khuyến mãi")}</button>
     </form>{action.feedback}
-  </Panel></div>;
+  </BusinessDialog>;
 }
 
 export function Accounting() {
   const { t } = useLanguage();
   const [period, setPeriod] = useState<ReportPeriod>('month');
   const [on, setOn] = useState('');
+  const [editingTax, setEditingTax] = useState(false);
   const { branch } = useBusiness();
   const retail = usesRetail(branch.mode);
   const membership = usesMemberships(branch.mode);
@@ -279,12 +283,16 @@ export function Accounting() {
     </div><strong>{currency.format(profit.profitBeforeTax)}</strong></div>}
     <p className="muted">{t("Chi phí vận hành tính theo ngày thực chi và được trừ khi tính lợi nhuận. Cột thuế để trống với các phiếu chưa tách thuế.")}</p>
     <p className="muted">{t("Hóa đơn POS tính theo ngày lập và giá trị trước hoàn tiền.")}</p>
-  </Panel>{retail && <Panel title={t("Thuế bán lẻ")}>
-    {report && <form key={report.taxBps} onSubmit={event => submit(event, form => void action.send('/accounting/tax',
-      { taxBps: Math.round(amount(form, 'tax') * 100) }, { method: 'PATCH' }))}>
-      <TaxField initial={report.taxBps} label={t("Thuế cộng sau giảm giá (%)")}/>
-      <button className="button" disabled={action.pending}>{t("Lưu mức thuế")}</button>
-    </form>}{action.feedback}
+  </Panel>{retail && <Panel title={t("Thuế bán lẻ")} action={report && <button type="button" className="plain" aria-haspopup="dialog"
+    disabled={action.pending} onClick={() => { action.clearFeedback(); setEditingTax(true); }}>{t("Sửa")}</button>}>
+    {report && <p>{t("Thuế cộng sau giảm giá (%)")} <strong>{report.taxBps / 100}%</strong></p>}
+    {editingTax && report ? <BusinessDialog title={t("Thuế bán lẻ")} close={() => setEditingTax(false)} pending={action.pending} closeLabel="Hủy">
+      <form onSubmit={event => submit(event, form => void action.send('/accounting/tax',
+        { taxBps: Math.round(amount(form, 'tax') * 100) }, { method: 'PATCH' }).then(result => { if (result) setEditingTax(false); }))}>
+        <TaxField initial={report.taxBps} label={t("Thuế cộng sau giảm giá (%)")}/>
+        <button className="button" disabled={action.pending}>{t("Lưu mức thuế")}</button>
+      </form>{action.feedback}
+    </BusinessDialog> : action.feedback}
   </Panel>}
   </div>;
 }
@@ -297,6 +305,8 @@ export function Cashbook() {
   const [page, setPage] = useState(1);
   const [method, setMethod] = useState('');
   const [selected, setSelected] = useState<JournalEntry>();
+  const [creating, setCreating] = useState(false);
+  const [recorded, setRecorded] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const filters = reportParams(period, on);
@@ -317,15 +327,18 @@ export function Cashbook() {
     }
   }
 
-  return <div className="service-split"><Panel title={t("Sổ quỹ")} action={<div className="actions business-filters">
+  return <><Panel title={t("Sổ quỹ")} action={<div className="actions business-filters">
     <ReportPeriodFields period={period} on={on} setPeriod={value => { setPeriod(value); setPage(1); }} setOn={value => { setOn(value); setPage(1); }}/>
     <label>{t("Quỹ")}<select value={method} onChange={event => { setMethod(event.target.value); setPage(1); }}>
       <option value="">{t("Tất cả")}</option><option value="CASH">{t("Tiền mặt")}</option><option value="TRANSFER">{t("Chuyển khoản")}</option>
     </select></label>
     <button className="plain" type="button" onClick={() => void download()} disabled={!ledger || exporting}>
       <Download size={16} aria-hidden="true"/>{exporting ? t("Đang xuất…") : t("Xuất CSV")}</button>
+    <button type="button" className="button" aria-haspopup="dialog" onClick={() => setCreating(true)}>
+      <Plus size={17} aria-hidden="true"/> {t("Ghi phiếu thu hoặc chi")}</button>
   </div>}>
     <State query={query} empty={ledger?.items.length === 0}/>
+    {recorded && <p className="success" role="status">{t("Đã ghi sổ.")}</p>}
     {exportError && <p className="error" role="alert">{exportError}</p>}
     {ledger && <div className="company-metrics">
       <div><small>{t("Đầu kỳ")}</small><strong>{currency.format(ledger.opening)}</strong></div>
@@ -357,27 +370,29 @@ export function Cashbook() {
       {selected.payrollMembershipId && selected.payrollPaymentId &&
         <PayrollReceipt path={`/payroll/${selected.payrollMembershipId}/payments/${selected.payrollPaymentId}`}/>}
     </BusinessDialog>}
-  </Panel><Panel title={t("Ghi phiếu thu hoặc chi")}>
-    <CashEntryForm saved={occurredAt => {
+  </Panel>
+    {creating && <CashEntryForm close={() => setCreating(false)} saved={occurredAt => {
       if (period !== 'all') setOn(vietnamLocalTime(occurredAt).slice(0, 10));
       setPage(1);
-    }}/>
-  </Panel></div>;
+      setCreating(false);
+      setRecorded(true);
+    }}/>}
+  </>;
 }
 
-function CashEntryForm({ saved }: { saved: (occurredAt: string) => void }) {
+function CashEntryForm({ close, saved }: { close: () => void; saved: (occurredAt: string) => void }) {
   const { t } = useLanguage();
   const action = useAction();
   const [direction, setDirection] = useState('IN');
   const isExpense = direction === 'OUT';
-  return <>
-    <form onSubmit={event => submit(event, (form, element) => {
+  return <BusinessDialog title={t("Ghi phiếu thu hoặc chi")} close={close} pending={action.pending} closeLabel="Hủy">
+    <form onSubmit={event => submit(event, form => {
       const occurredAt = value(form, 'occurredAt');
       void action.send<{ occurredAt?: string; createdAt: string }>('/cashbook', { direction,
         method: value(form, 'paymentMethod'), amount: amount(form, 'amount'), note: value(form, 'note'),
         ...(isExpense ? { expenseKind: value(form, 'expenseKind') } : { category: value(form, 'category') }),
         ...(occurredAt && { occurredAt: vietnamDateTimeInput(occurredAt) }),
-      }, { idempotent: true, reset: element, message: 'Đã ghi sổ.' }).then(result => {
+      }, { idempotent: true }).then(result => {
         if (result) saved(result.occurredAt ?? result.createdAt);
       });
     })}>
@@ -395,5 +410,5 @@ function CashEntryForm({ saved }: { saved: (occurredAt: string) => void }) {
       <label>{t("Nội dung")}<input name="note" maxLength={120} required/></label>
       <button className="button" disabled={action.pending}>{t("Ghi sổ")}</button>
     </form>{action.feedback}
-  </>;
+  </BusinessDialog>;
 }

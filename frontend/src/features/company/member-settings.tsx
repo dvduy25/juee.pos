@@ -76,19 +76,25 @@ function MemberDevices() {
   const { t } = useLanguage();
   const settings = useData<CheckInSettings>('/member-check-in-settings');
   const action = useAction();
+  const [editing, setEditing] = useState(false);
   return <div className="member-management">
-    <Panel title={t("Phương thức check-in của phòng")}>
+    <Panel title={t("Phương thức check-in của phòng")} action={settings.data &&
+      <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditing(true); }}>{t("Sửa")}</button>}>
       <State query={settings}/>
-      {settings.data && <form key={settings.data.methods.join('|')} onSubmit={event => submit(event, form => {
-        void action.send('/member-check-in-settings', { methods: form.getAll('method') }, { method: 'PATCH', message: 'Đã lưu phương thức check-in.' });
-      })}>
-        <fieldset><legend>{t("Phương thức được phép")}</legend>
-          {Object.entries(methods).map(([method, label]) => <label className="check" key={method}>
-            <input type="checkbox" name="method" value={method} defaultChecked={settings.data.methods.includes(method as Method)}/>{t(label)}
-          </label>)}
-        </fieldset>
-        <button className="button" disabled={action.pending}>{t("Lưu cài đặt")}</button>
-      </form>}{action.feedback}
+      {settings.data && <p>{settings.data.methods.map(method => t(methods[method])).join(' · ')}</p>}
+      {editing && settings.data ? <BusinessDialog title={t("Phương thức check-in của phòng")} close={() => setEditing(false)} pending={action.pending} closeLabel="Hủy">
+        <form onSubmit={event => submit(event, form => {
+          void action.send('/member-check-in-settings', { methods: form.getAll('method') }, { method: 'PATCH', message: 'Đã lưu phương thức check-in.' })
+            .then(result => { if (result) setEditing(false); });
+        })}>
+          <fieldset><legend>{t("Phương thức được phép")}</legend>
+            {Object.entries(methods).map(([method, label]) => <label className="check" key={method}>
+              <input type="checkbox" name="method" value={method} defaultChecked={settings.data.methods.includes(method as Method)}/>{t(label)}
+            </label>)}
+          </fieldset>
+          <button className="button" disabled={action.pending}>{t("Lưu cài đặt")}</button>
+        </form>{action.feedback}
+      </BusinessDialog> : action.feedback}
     </Panel>
     {settings.data && <MemberKioskSettings settings={settings.data}/>}
     <MemberDeviceKey/>

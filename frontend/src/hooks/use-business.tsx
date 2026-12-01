@@ -31,11 +31,16 @@ export function useAction() {
   const keys = useRef(new Map<string, string>());
   const active = useRef(false);
 
+  function clearFeedback() {
+    setError('');
+    setNotice('');
+  }
+
   async function send<T = unknown>(path: string, data: unknown, options: {
     method?: string; idempotent?: boolean; message?: string; reset?: HTMLFormElement; absolute?: boolean;
   } = {}): Promise<T | undefined> {
     if (active.current) return;
-    active.current = true; setPending(true); setError(''); setNotice('');
+    active.current = true; setPending(true); clearFeedback();
     const signature = JSON.stringify([path, data]);
     let key = keys.current.get(signature);
     if (options.idempotent && !key) { key = requestKey(); keys.current.set(signature, key); }
@@ -51,6 +56,6 @@ export function useAction() {
     } finally { active.current = false; setPending(false); }
   }
 
-  return { send, pending, feedback: <>{error && <p className="error" role="alert">{t(error)}</p>}{notice && <p className="success" role="status">{t(notice)}</p>}</> };
+  return { send, pending, clearFeedback, feedback: <>{error && <p className="error" role="alert">{t(error)}</p>}{notice && <p className="success" role="status">{t(notice)}</p>}</> };
 }
 

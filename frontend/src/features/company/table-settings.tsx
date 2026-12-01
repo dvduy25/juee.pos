@@ -1,7 +1,9 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
+import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useData } from '@/hooks/use-business';
 import { amount, currency, submit, value } from '@/lib/format';
@@ -13,40 +15,54 @@ export function TableSettings() {
   const { t } = useLanguage();
   const query = useData<TableResponse>('/tables');
   const action = useAction();
-  const [editing, setEditing] = useState<DiningTable>();
+  const [editor, setEditor] = useState<DiningTable | 'table' | 'area'>();
   const [removing, setRemoving] = useState<DiningTable>();
   const areas = query.data?.areas ?? [];
-  return <><div className="columns"><Panel title={t("Bàn và khu vực")}>
+  const editing = typeof editor === 'object' ? editor : undefined;
+  function openEditor(next: DiningTable | 'table' | 'area') {
+    action.clearFeedback();
+    setRemoving(undefined);
+    setEditor(next);
+  }
+  return <><Panel title={t("Bàn và khu vực")} action={query.isSuccess && <div className="actions business-filters">
+    <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending} onClick={() => openEditor('area')}>{t("Thêm khu vực")}</button>
+    <button type="button" className="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => openEditor('table')}>
+      <Plus size={17} aria-hidden="true"/> {t("Thêm bàn")}</button>
+  </div>}>
     <State query={query} empty={query.data?.tables.length === 0}/>
     {query.data?.tables.map(table => <div className="list-row" key={table.id}>
       <div><strong>{table.name}</strong><small>{areas.find(area => area.id === table.areaId)?.name ?? 'Khu vực chung'} · {t(tableState(table).label)}</small></div>
-      <div className="actions"><button className="plain" disabled={action.pending || !!table.sessionId} onClick={() => { setEditing(table); setRemoving(undefined); }}>{t("Sửa")}</button>
-        <button className="plain" disabled={action.pending || !!table.sessionId || table.reserved} onClick={() => setRemoving(table)}>{t("Xóa")}</button></div>
+      <div className="actions"><button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending || !!table.sessionId}
+        onClick={() => openEditor(table)}>{t("Sửa")}</button>
+        <button type="button" className="plain" disabled={action.pending || !!table.sessionId || table.reserved} onClick={() => setRemoving(table)}>{t("Xóa")}</button></div>
     </div>)}
     {removing && <div className="notice"><p>{t("Xóa bàn")} <strong>{removing.name}</strong> {t("và hủy mã QR của bàn này?")}</p>
       <div className="actions"><button className="button" disabled={action.pending} onClick={() => void action.send(`/tables/${removing.id}`, undefined,
-        { method: 'DELETE', message: 'Đã xóa bàn.' }).then(result => { if (result) { if (editing?.id === removing.id) setEditing(undefined); setRemoving(undefined); } })}>{t("Xác nhận xóa")}</button>
+        { method: 'DELETE', message: 'Đã xóa bàn.' }).then(result => { if (result) setRemoving(undefined); })}>{t("Xác nhận xóa")}</button>
         <button className="plain" disabled={action.pending} onClick={() => setRemoving(undefined)}>{t("Quay lại")}</button></div></div>}
-    {action.feedback}
-  </Panel>{query.isSuccess && <Panel title={editing ? t("Sửa bàn") : t("Thêm bàn")}>
-    <form key={editing?.id ?? 'new'} onSubmit={event => submit(event, (form, element) => {
+    {!editor && action.feedback}
+  </Panel>
+  {editor === 'area' ? <BusinessDialog title={t("Thêm khu vực")} close={() => setEditor(undefined)} pending={action.pending} closeLabel="Hủy">
+    <form onSubmit={event => submit(event, form => void action.send('/table-areas', { name: value(form, 'name') },
+      { message: 'Đã thêm khu vực.' }).then(result => { if (result) setEditor(undefined); }))}>
+      <label>{t("Tên khu vực")}<input name="name" required maxLength={120}/></label>
+      <button className="button" disabled={action.pending}>{t("Thêm khu vực")}</button>
+    </form>{action.feedback}
+  </BusinessDialog> : editor && <BusinessDialog title={editing ? t("Sửa bàn") : t("Thêm bàn")}
+    close={() => setEditor(undefined)} pending={action.pending} closeLabel="Hủy">
+    <form onSubmit={event => submit(event, form => {
       const areaId = value(form, 'area');
       void action.send(editing ? `/tables/${editing.id}` : '/tables', { name: value(form, 'name'), areaId: areaId || (editing ? null : undefined) },
-        { method: editing ? 'PATCH' : 'POST', reset: editing ? undefined : element, message: editing ? 'Đã lưu thông tin bàn.' : 'Đã thêm bàn.' })
-        .then(result => { if (result && editing) setEditing(undefined); });
+        { method: editing ? 'PATCH' : 'POST', message: editing ? 'Đã lưu thông tin bàn.' : 'Đã thêm bàn.' })
+        .then(result => { if (result) setEditor(undefined); });
     })}>
       <label>{t("Tên bàn")}<input name="name" required maxLength={120} defaultValue={editing?.name}/></label>
       <label>{t("Khu vực")}<select name="area" defaultValue={editing?.areaId ?? ''}><option value="">{t("Khu vực chung")}</option>
         {areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}</select></label>
-      <div className="actions"><button className="button" disabled={action.pending}>{editing ? t("Lưu bàn") : t("Thêm bàn")}</button>
-        {editing && <button type="button" className="plain" disabled={action.pending} onClick={() => setEditing(undefined)}>{t("Hủy sửa")}</button>}</div>
-    </form>
-    <form onSubmit={event => submit(event, (form, element) => void action.send('/table-areas', { name: value(form, 'name') },
-      { reset: element, message: 'Đã thêm khu vực.' }))}>
-      <label>{t("Tên khu vực")}<input name="name" required maxLength={120}/></label>
-      <button className="plain" disabled={action.pending}>{t("Thêm khu vực")}</button>
-    </form>
-  </Panel>}</div>{query.isSuccess && <TableDiscounts/>}</>;
+      <button className="button" disabled={action.pending}>{editing ? t("Lưu bàn") : t("Thêm bàn")}</button>
+    </form>{action.feedback}
+  </BusinessDialog>}
+  {query.isSuccess && <TableDiscounts/>}</>;
 }
 
 type PackageProduct = Pick<Product, 'id' | 'name' | 'status' | 'productType'>;
@@ -54,27 +70,30 @@ type PackageProduct = Pick<Product, 'id' | 'name' | 'status' | 'productType'>;
 export function BuffetSettings() {
   const { t } = useLanguage();
   const query = useData<{ packages: BuffetPackage[]; products: PackageProduct[]; previousRates?: BuffetRates }>('/buffet-packages');
-  const [editing, setEditing] = useState<BuffetPackage>();
-  const [formVersion, setFormVersion] = useState(0);
+  const [editor, setEditor] = useState<BuffetPackage | 'new'>();
   const action = useAction();
-  return <div className="columns"><Panel title={t("Gói buffet tại chi nhánh")}>
+  const editing = editor === 'new' ? undefined : editor;
+  return <><Panel title={t("Gói buffet tại chi nhánh")} action={query.isSuccess &&
+    <button type="button" className="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditor('new'); }}>
+      <Plus size={17} aria-hidden="true"/> {t("Tạo gói buffet")}</button>}>
     <State query={query} empty={query.data?.packages.length === 0}/>
     {query.data?.packages.map(pack => <div className="list-row" key={pack.id}>
       <div><strong>{pack.name}</strong><small>{currency.format(pack.adultPrice)} {t("người lớn ·")} {currency.format(pack.childPrice)} {t("trẻ em")}</small>
         <small>{pack.productIds.length} {t("món ·")} {pack.enabled ? t("Đang dùng") : t("Ngừng dùng")}</small></div>
-      <button className="plain" type="button" disabled={action.pending} onClick={() => { setEditing(pack); setFormVersion(version => version + 1); }}>{t("Sửa gói")}</button>
+      <button className="plain" type="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditor(pack); }}>{t("Sửa gói")}</button>
     </div>)}
-  </Panel>{query.data && <Panel title={editing ? `Sửa ${editing.name}` : t("Tạo gói buffet")}>
-    <BuffetPackageForm key={formVersion} pack={editing} previousRates={query.data.packages.length ? undefined : query.data.previousRates}
+    {!editor && action.feedback}
+  </Panel>{editor && query.data && <BusinessDialog title={editing ? `Sửa ${editing.name}` : t("Tạo gói buffet")}
+    close={() => setEditor(undefined)} pending={action.pending} closeLabel="Hủy">
+    <BuffetPackageForm pack={editing} previousRates={query.data.packages.length ? undefined : query.data.previousRates}
       known={query.data.products} pending={action.pending} save={input => {
       void action.send(editing ? `/buffet-packages/${editing.id}` : '/buffet-packages', input,
         { method: editing ? 'PATCH' : 'POST', message: 'Đã lưu gói buffet.' }).then(result => {
-        if (result) { setEditing(undefined); setFormVersion(version => version + 1); }
+        if (result) setEditor(undefined);
       });
     }}/>
-    {editing && <button className="plain" type="button" disabled={action.pending} onClick={() => { setEditing(undefined); setFormVersion(version => version + 1); }}>{t("Hủy sửa")}</button>}
     {action.feedback}
-  </Panel>}</div>;
+  </BusinessDialog>}</>;
 }
 
 function BuffetPackageForm({ pack, known, pending, save, previousRates }: {

@@ -75,17 +75,23 @@ export function Categories() {
   const categories = useData<Category[]>('/categories');
   const { role, membership } = useBusiness();
   const action = useAction();
-  const [editing, setEditing] = useState<Category>();
+  const [editor, setEditor] = useState<Category | 'new'>();
   const [deleting, setDeleting] = useState<Category>();
   const canEdit = role === 'OWNER' || membership.canEditSharedCatalog;
-  return <Panel title={t("Danh mục sản phẩm")}><State query={categories} empty={categories.data?.length === 0}/>
+  const editing = editor === 'new' ? undefined : editor;
+  return <Panel title={t("Danh mục sản phẩm")} action={canEdit &&
+    <button type="button" className="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => {
+      action.clearFeedback(); setDeleting(undefined); setEditor('new');
+    }}><Plus size={17} aria-hidden="true"/> {t("Thêm danh mục")}</button>}>
+    <State query={categories} empty={categories.data?.length === 0}/>
     {categories.data?.map(item => <div className="list-row" key={item.id}><strong>{item.name}</strong>
       {canEdit && <div className="actions">
-        <button type="button" className="plain" disabled={action.pending} onClick={() => { setDeleting(undefined); setEditing(item); }}>{t("Sửa")}</button>
-        <button type="button" className="plain" disabled={action.pending} onClick={() => { setEditing(undefined); setDeleting(item); }}>{t("Xóa")}</button>
+        <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending}
+          onClick={() => { action.clearFeedback(); setDeleting(undefined); setEditor(item); }}>{t("Sửa")}</button>
+        <button type="button" className="plain" disabled={action.pending} onClick={() => { setEditor(undefined); setDeleting(item); }}>{t("Xóa")}</button>
       </div>}
     </div>)}
-    {canEdit && (deleting ? <div className="notice">
+    {canEdit && deleting && <div className="notice">
       <p>{t("Xóa danh mục")} <strong>{deleting.name}</strong>{t("? Sản phẩm trong danh mục sẽ chuyển về chưa phân loại.")}</p>
       <div className="actions">
         <button type="button" className="plain" disabled={action.pending} onClick={() => setDeleting(undefined)}>{t("Hủy")}</button>
@@ -93,21 +99,18 @@ export function Categories() {
           if (await action.send(`/categories/${deleting.id}`, undefined, { method: 'DELETE', message: 'Đã xóa danh mục.' })) setDeleting(undefined);
         }}>{t("Xác nhận xóa")}</button>
       </div>
-    </div> : <form key={editing?.id ?? 'new'} onSubmit={event => submit(event, (form, element) => {
-      const name = value(form, 'name');
-      if (editing) {
-        void action.send(`/categories/${editing.id}`, { name }, { method: 'PATCH', message: 'Đã sửa danh mục.' })
-          .then(result => { if (result) setEditing(undefined); });
-      } else {
-        void action.send('/categories', { name }, { reset: element, message: 'Đã thêm danh mục.' });
-      }
-    })}>
-      <label>{editing ? t("Đổi tên danh mục {0}", editing.name) : t("Tên danh mục mới")}<input name="name" defaultValue={editing?.name} required maxLength={120}/></label>
-      <div className="actions">
+    </div>}
+    {canEdit && editor ? <BusinessDialog title={editing ? t("Đổi tên danh mục {0}", editing.name) : t("Thêm danh mục")}
+      close={() => setEditor(undefined)} pending={action.pending} closeLabel="Hủy">
+      <form onSubmit={event => submit(event, form => {
+        void action.send(editing ? `/categories/${editing.id}` : '/categories', { name: value(form, 'name') },
+          { method: editing ? 'PATCH' : 'POST', message: editing ? 'Đã sửa danh mục.' : 'Đã thêm danh mục.' })
+          .then(result => { if (result) setEditor(undefined); });
+      })}>
+        <label>{t("Tên danh mục")}<input name="name" defaultValue={editing?.name} required maxLength={120}/></label>
         <button className="button" disabled={action.pending}>{editing ? t("Lưu tên mới") : t("Thêm danh mục")}</button>
-        {editing && <button type="button" className="plain" disabled={action.pending} onClick={() => setEditing(undefined)}>{t("Hủy")}</button>}
-      </div>
-    </form>)}{action.feedback}
+      </form>{action.feedback}
+    </BusinessDialog> : action.feedback}
   </Panel>;
 }
 
@@ -199,19 +202,23 @@ export function RetailCatalog() {
 function RetailSizes({ product, close }: { product: Product; close: () => void }) {
   const { t } = useLanguage();
   const action = useAction();
-  const [editing, setEditing] = useState<Variant>();
+  const [editor, setEditor] = useState<Variant | 'new'>();
+  const editing = editor === 'new' ? undefined : editor;
   const endpoint = `/retail-products/${product.id}/sizes`;
   return <BusinessDialog title={t("Cài size và giá · {0}", product.name)} close={close} pending={action.pending}>
     <p className="muted">{t("Mỗi size có giá riêng và dùng chung tồn kho của sản phẩm.")}</p>
     {product.variants.map(variant => <div className="list-row" key={variant.id}>
       <div><strong>{variant.attributes?.size || t("Mặc định")}</strong><small>{currency.format(salePrice(variant))}</small></div>
       <button type="button" className="plain" disabled={action.pending}
-        aria-label={t("Sửa size {0}", variant.attributes?.size || t("Mặc định"))} onClick={() => setEditing(variant)}>{t("Sửa")}</button>
+        aria-label={t("Sửa size {0}", variant.attributes?.size || t("Mặc định"))}
+        onClick={() => { action.clearFeedback(); setEditor(variant); }}>{t("Sửa")}</button>
     </div>)}
-    {(editing || product.variants.length < 30) && <form key={editing?.id ?? 'new'} onSubmit={event => submit(event, (form, element) => {
+    {!editor && product.variants.length < 30 && <button className="button" type="button" disabled={action.pending}
+      onClick={() => { action.clearFeedback(); setEditor('new'); }}><Plus size={17} aria-hidden="true"/> {t("Thêm size")}</button>}
+    {editor && <form key={editing?.id ?? 'new'} onSubmit={event => submit(event, form => {
       void action.send(editing ? `${endpoint}/${editing.id}` : endpoint, { size: value(form, 'size'), price: amount(form, 'price') },
-        editing ? { method: 'PATCH', message: 'Đã lưu size.' } : { idempotent: true, reset: element, message: 'Đã thêm size.' })
-        .then(result => { if (result) setEditing(undefined); });
+        editing ? { method: 'PATCH', message: 'Đã lưu size.' } : { idempotent: true, message: 'Đã thêm size.' })
+        .then(result => { if (result) setEditor(undefined); });
     })}>
       <div className="columns">
         <label>{t("Kích cỡ")}<input name="size" placeholder="S, M, L" maxLength={120} defaultValue={editing?.attributes?.size} required/></label>
@@ -220,7 +227,7 @@ function RetailSizes({ product, close }: { product: Product; close: () => void }
       </div>
       <div className="actions">
         <button type="submit" className="button" disabled={action.pending}>{editing ? t("Lưu size") : t("Thêm size")}</button>
-        {editing && <button type="button" className="plain" onClick={() => setEditing(undefined)} disabled={action.pending}>{t("Hủy")}</button>}
+        <button type="button" className="plain" onClick={() => setEditor(undefined)} disabled={action.pending}>{t("Hủy")}</button>
       </div>
     </form>}
     {action.feedback}

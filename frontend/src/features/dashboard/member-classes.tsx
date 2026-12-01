@@ -92,10 +92,11 @@ function ClassRoster({ item, close }: { item: MemberClass; close: () => void }) 
   const action = useAction();
   const [search, setSearch] = useState('');
   const [memberId, setMemberId] = useState('');
+  const [addingMember, setAddingMember] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [notice, setNotice] = useState('');
   const open = !item.canceledAt && Date.parse(item.startsAt) > Date.now();
-  const members = useData<MemberList>(`/members?q=${encodeURIComponent(search)}`, undefined, open && !!search.trim());
+  const members = useData<MemberList>(`/members?q=${encodeURIComponent(search)}`, undefined, open && addingMember && !!search.trim());
   const options = members.data?.members ?? [];
   return <BusinessDialog title={item.name} close={close} pending={action.pending}>
     <p>{item.canceledAt ? t("Lớp đã hủy") : date(item.startsAt)}</p>
@@ -112,12 +113,14 @@ function ClassRoster({ item, close }: { item: MemberClass; close: () => void }) 
         <button type="submit" className="plain" disabled={action.pending}>{t("Lưu phân công")}</button>
       </form>
     </details>}
-    {open && <form onSubmit={event => submit(event, () => {
+    {open && !addingMember && <button type="button" className="plain" disabled={action.pending} onClick={() => setAddingMember(true)}>
+      <Plus size={17} aria-hidden="true"/> {t("Thêm hội viên vào lớp")}</button>}
+    {open && addingMember && <form onSubmit={event => submit(event, () => {
       if (!memberId) return;
       setNotice('');
       void action.send<{ status: Seat['status'] }>(`/member-classes/${item.id}/seats`, { memberId }).then(result => {
         if (result) {
-          setSearch(''); setMemberId('');
+          setSearch(''); setMemberId(''); setAddingMember(false);
           setNotice(result.status === 'BOOKED' ? 'Đã giữ chỗ.' : 'Lớp đã đủ chỗ. Hội viên đã vào danh sách chờ.');
         }
       });
@@ -130,7 +133,11 @@ function ClassRoster({ item, close }: { item: MemberClass; close: () => void }) 
             {member.name} · {member.code}
           </option>)}
         </select></label>}</>}
-      <button type="submit" className="button" disabled={!memberId || action.pending}>{t("Đăng ký lớp")}</button>
+      <div className="actions">
+        <button type="submit" className="button" disabled={!memberId || action.pending}>{t("Đăng ký lớp")}</button>
+        <button type="button" className="plain" disabled={action.pending}
+          onClick={() => { setSearch(''); setMemberId(''); setAddingMember(false); }}>{t("Hủy")}</button>
+      </div>
     </form>}
     {notice && <p className="success" role="status">{notice}</p>}
     {item.seats.length === 0 && <p className="muted">{t("Chưa có hội viên đăng ký.")}</p>}
