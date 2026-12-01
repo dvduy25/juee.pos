@@ -3,9 +3,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { AccessEmblem } from './access-emblem';
 
-export function AccessMark() {
-  return <span className="access-mark" aria-hidden="true"><i/><i/></span>;
-}
+const waterSize = 208;
+const waterCenter = waterSize / 2;
+const rippleDuration = 950;
+
+type Point = { x: number; y: number };
+type Ripple = Point & { started: number };
 
 export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLElement | null>; interactive: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -17,119 +20,79 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
     if (!element || !host || !context) return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let width = 0;
-    let height = 0;
-    let surface = new Float32Array(0);
-    let previous = new Float32Array(0);
-    let pixels: ImageData;
-    let animation = 0;
-    let lastFrame = 0;
-    let lastDrop = 0;
-    let lastPointer: { x: number; y: number } | undefined;
+    let pointer: Point | undefined;
+    let ripples: Ripple[] = [];
+    let frame = 0;
 
-    function resize() {
-      const { clientWidth, clientHeight } = element!;
-      if (!clientWidth || !clientHeight) return;
-      const scale = Math.min(144 / clientWidth, 112 / clientHeight);
-      const columns = Math.max(18, Math.round(clientWidth * scale));
-      const rows = Math.max(18, Math.round(clientHeight * scale));
-      if (columns === width && rows === height) return;
-      element!.width = width = columns;
-      element!.height = height = rows;
-      surface = new Float32Array(width * height);
-      previous = new Float32Array(width * height);
-      pixels = context!.createImageData(width, height);
-    }
+    const draw = (time: number) => {
+      frame = 0;
+      context.clearRect(0, 0, waterSize, waterSize);
+      const center = pointer;
+      if (!center) return;
 
-    function disturb(x: number, y: number, strength: number) {
-      const centerX = Math.round(x);
-      const centerY = Math.round(y);
-      for (let row = Math.max(1, centerY - 2); row <= Math.min(height - 2, centerY + 2); row++) {
-        for (let column = Math.max(1, centerX - 2); column <= Math.min(width - 2, centerX + 2); column++) {
-          const distance = (row - centerY) ** 2 + (column - centerX) ** 2;
-          surface[row * width + column] += Math.max(0, 1 - distance / 6) * strength;
-        }
-      }
-    }
+      element.style.transform = `translate(${center.x - waterCenter}px, ${center.y - waterCenter}px)`;
+      ripples = ripples.filter(ripple => time - ripple.started < rippleDuration &&
+        Math.hypot(ripple.x - center.x, ripple.y - center.y) < 78);
 
-    function draw(time: number) {
-      animation = requestAnimationFrame(draw);
-      if (!width || time - lastFrame < 30) return;
-      lastFrame = time;
-      if (time - lastDrop > 1800) {
-        lastDrop = time;
-        disturb(width * (.62 + Math.sin(time * .0006) * .21), height * (.56 + Math.cos(time * .0008) * .26), .42);
+      for (const ripple of ripples) {
+        const x = waterCenter + ripple.x - center.x;
+        const y = waterCenter + ripple.y - center.y;
+        const progress = Math.max(0, (time - ripple.started) / rippleDuration);
+        const radius = 12 + 53 * progress;
+        const distance = Math.hypot(ripple.x - center.x, ripple.y - center.y);
+        context.globalAlpha = Math.min(1, progress * 7) * (1 - progress) ** 1.5 * (1 - distance / 78);
+        const edge = context.createRadialGradient(x, y, radius - 5, x, y, radius + 5);
+        edge.addColorStop(0, '#30256900');
+        edge.addColorStop(.4, '#30256947');
+        edge.addColorStop(.6, '#f4edff8a');
+        edge.addColorStop(1, '#f4edff00');
+        context.fillStyle = edge;
+        context.beginPath();
+        context.arc(x, y, radius + 5, 0, Math.PI * 2);
+        context.fill();
       }
 
-      const phase = time * .00135;
-      const data = pixels.data;
-      for (let y = 1; y < height - 1; y++) {
-        const drift = Math.sin(y * .19 - phase) * 1.15;
-        for (let x = 1; x < width - 1; x++) {
-          const index = y * width + x;
-          const across = surface[index - 1] + surface[index + 1];
-          const down = surface[index - width] + surface[index + width];
-          previous[index] = ((across + down) * .5 - previous[index]) * .969;
-          const slope = (surface[index - 1] - surface[index + 1]) * .72 + (surface[index - width] - surface[index + width]) * .5;
-          const current = Math.sin(x * .24 + y * .25 + drift + phase) + Math.cos(y * .2 - x * .18 + phase * .7) * .55;
-          const light = slope * 125 + Math.max(0, current - .63) * 31;
-          const pixel = index * 4;
-          data[pixel] = light > 0 ? 219 : 31;
-          data[pixel + 1] = light > 0 ? 242 : 26;
-          data[pixel + 2] = light > 0 ? 255 : 91;
-          data[pixel + 3] = Math.min(125, Math.abs(light));
-        }
+      if (ripples.length) frame = requestAnimationFrame(draw);
+    };
+
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || motion.matches || document.hidden) return;
+      const bounds = host.getBoundingClientRect();
+      const next = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      if (pointer && Math.hypot(next.x - pointer.x, next.y - pointer.y) < 2) return;
+      pointer = next;
+
+      const now = performance.now();
+      const last = ripples.at(-1);
+      if (!last || now - last.started >= 135 || Math.hypot(next.x - last.x, next.y - last.y) > 32) {
+        ripples.push({ ...next, started: now });
       }
-      context!.putImageData(pixels, 0, 0);
-      [surface, previous] = [previous, surface];
-    }
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
 
-    function move(event: PointerEvent) {
-      if (event.pointerType === 'touch' || motion.matches || !width) return;
-      const bounds = element!.getBoundingClientRect();
-      const x = (event.clientX - bounds.left) * width / bounds.width;
-      const y = (event.clientY - bounds.top) * height / bounds.height;
-      if (lastPointer) {
-        const distance = Math.hypot(x - lastPointer.x, y - lastPointer.y);
-        if (distance < 2) return;
-        disturb(x, y, Math.min(1.45, .72 + distance * .05));
-      } else {
-        disturb(x, y, .9);
-      }
-      lastPointer = { x, y };
-    }
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pointer = undefined;
+      ripples = [];
+      context.clearRect(0, 0, waterSize, waterSize);
+    };
 
-    function syncMotion() {
-      cancelAnimationFrame(animation);
-      if (motion.matches) context!.clearRect(0, 0, width, height);
-      else if (!document.hidden) animation = requestAnimationFrame(draw);
-    }
-
-    const leave = () => { lastPointer = undefined; };
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize);
-    observer?.observe(element);
-    window.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', syncMotion);
-    motion.addEventListener('change', syncMotion);
-    if (interactive) {
-      host.addEventListener('pointermove', move, { passive: true });
-      host.addEventListener('pointerleave', leave);
-    }
-    resize();
-    syncMotion();
+    host.addEventListener('pointermove', move, { passive: true });
+    host.addEventListener('pointerleave', stop);
+    document.addEventListener('visibilitychange', stop);
+    motion.addEventListener('change', stop);
     return () => {
-      cancelAnimationFrame(animation);
-      observer?.disconnect();
-      window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', syncMotion);
-      motion.removeEventListener('change', syncMotion);
+      stop();
       host.removeEventListener('pointermove', move);
-      host.removeEventListener('pointerleave', leave);
+      host.removeEventListener('pointerleave', stop);
+      document.removeEventListener('visibilitychange', stop);
+      motion.removeEventListener('change', stop);
     };
   }, [scene, interactive]);
 
   return <div className="access-water" aria-hidden="true">
-    <canvas ref={canvas} className="access-water-canvas"/>
+    {interactive && <canvas ref={canvas} className="access-water-canvas" width={waterSize} height={waterSize}/>}
     <AccessEmblem/>
   </div>;
 }

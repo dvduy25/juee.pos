@@ -26,8 +26,7 @@ h1,h2,h3,h4,p,figure{margin:0}
 .brand{display:inline-flex;align-items:center;gap:7px;font-size:1.34rem;font-weight:860;letter-spacing:-.07em;white-space:nowrap}
 .brand-pos{color:#746d82;font-size:.86rem;letter-spacing:0;font-weight:650;margin-left:1px}
 .brand-mark{margin-right:3px;width:34px;height:34px;display:inline-grid;place-items:center;position:relative;background:#6741d7;border-radius:10px;box-shadow:0 3px 9px #5031a52a}
-.brand-mark i{position:absolute;width:15px;height:9px;transform:rotate(-29deg);border:1.8px solid #fff;border-radius:3px;top:10px}
-.brand-mark i+i{top:16px;left:11px;border-color:#d5c6ff}
+.brand-mark svg{display:block;width:100%;height:100%}
 .button{min-height:48px;padding:10px 19px;display:inline-flex;align-items:center;justify-content:center;gap:9px;border-radius:10px;border:1px solid transparent;cursor:pointer;font-size:.93rem;font-weight:740;line-height:1.32;transition:background .23s,color .23s,border-color .23s,box-shadow .23s,transform .28s var(--ease)}
 .button:hover{transform:translateY(-2px)}
 .button:active{transform:translateY(0) scale(.98)}

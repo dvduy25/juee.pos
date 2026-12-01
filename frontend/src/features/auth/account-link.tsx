@@ -5,8 +5,8 @@ import { LanguageSwitch } from '@/components/language-switch';
 import Link from 'next/link';
 import { FullscreenButton } from '@/components/fullscreen-button';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Layers3 } from 'lucide-react';
 import { api } from '@/services/api-client';
+import { AccessMark } from './access-emblem';
 import { AuthScene } from './auth-scene';
 
 type Mode = 'verify-email' | 'forgot-password' | 'reset-password';
@@ -114,7 +114,7 @@ export function AccountLink({ mode }: { mode: Mode }) {
 
   return <div className="auth"><section className="card auth-card">
     <div className="auth-header" data-fullscreen-header>
-      <a className="brand" href={homeHref}><Layers3/> JUEE POS</a>
+      <a className="brand" href={homeHref}><AccessMark/> JUEE POS</a>
       <div className="access-header-tools" data-fullscreen-actions><LanguageSwitch/><FullscreenButton/></div>
     </div>
     <h1>{t(titles[mode])}</h1>

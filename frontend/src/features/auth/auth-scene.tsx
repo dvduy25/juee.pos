@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { FullscreenButton } from '@/components/fullscreen-button';
 import { useDarkTheme } from '@/hooks/use-dark-theme';
-import { AccessMark, AccessWater } from './access-water';
+import { AccessMark } from './access-emblem';
+import { AccessWater } from './access-water';
 
 let previousFrame: { screen: string; width: number; height: number; viewport: number; leftAt: number } | undefined;
 

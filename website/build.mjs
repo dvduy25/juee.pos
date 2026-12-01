@@ -23,6 +23,10 @@ const socialLinks = socials.filter(({ value }) => value?.trim()).map(({ label, i
 const template = await readFile(new URL('./src/index.html', import.meta.url), 'utf8');
 const copy = JSON.parse(await readFile(new URL('./src/english.json', import.meta.url), 'utf8'));
 const models = JSON.parse(await readFile(new URL('./src/models.json', import.meta.url), 'utf8'));
+const brandMark = JSON.parse(await readFile(new URL('./src/brand-mark.json', import.meta.url), 'utf8'));
+const badgePaths = brandMark.paths.map((path, index) =>
+  `<path d="${path}" stroke="${brandMark.badgeColors[Math.floor(index / 2)]}"/>`).join('');
+const brandBadge = `<svg viewBox="${brandMark.viewBox}" fill="none" stroke-width="${brandMark.badgeStrokeWidth}" stroke-linecap="round" focusable="false">${badgePaths}</svg>`;
 
 function english(text) {
   return Object.hasOwn(copy, text) ? copy[text] : text;
@@ -52,6 +56,7 @@ for (const language of ['vi', 'en']) {
 
   let page = (isEnglish ? englishPage : template)
     .replaceAll('__JUEE_ASSETS__', assetRoot).replaceAll('__JUEE_APP__', app ? app.origin : '')
+    .replaceAll('__JUEE_BRAND_BADGE__', () => brandBadge)
     .replaceAll('__JUEE_LANG__', language).replaceAll('__JUEE_EN_HOME__', englishHome)
     .replaceAll('__JUEE_HOME__', home)
     .replace('__JUEE_LANGUAGE_SWITCH__', () => languageSwitch)
