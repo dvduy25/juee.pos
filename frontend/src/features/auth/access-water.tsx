@@ -53,7 +53,7 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
       const phase = Math.max(0, time - phaseStart) / stillRippleDuration;
       for (const offset of [0, .5]) {
         const progress = (phase + offset) % 1;
-        ring(waterCenter, waterCenter, 24 + 69 * progress, 7, .28 * Math.sin(Math.PI * progress));
+        ring(waterCenter, waterCenter, 34 + 88 * progress, 7, .28 * Math.sin(Math.PI * progress));
       }
 
       ripples = ripples.filter(ripple => time - ripple.started < rippleDuration &&
@@ -65,7 +65,9 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
         const progress = Math.max(0, (time - ripple.started) / rippleDuration);
         const distance = Math.hypot(ripple.x - center.x, ripple.y - center.y);
         const opacity = Math.min(1, progress * 8) * (1 - progress) ** 1.3 * (1 - distance / trailRadius);
-        ring(x, y, 32 + 112 * progress, 13, opacity);
+        const radius = 32 + 112 * progress;
+        ring(x, y, radius, 13, opacity);
+        if (radius > 46) ring(x, y, radius - 24, 8, opacity * .55);
       }
     };
 
@@ -79,7 +81,7 @@ export function AccessWater({ scene, interactive }: { scene: RefObject<HTMLEleme
 
       const now = performance.now();
       const last = ripples.at(-1);
-      if (event.type === 'pointermove' && (!last || now - last.started >= 105 || Math.hypot(next.x - last.x, next.y - last.y) > 44)) {
+      if (event.type === 'pointermove' && (!last || now - last.started >= 78 || Math.hypot(next.x - last.x, next.y - last.y) > 28)) {
         ripples.push({ ...next, started: now });
       }
       if (!frame) {
