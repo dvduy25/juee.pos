@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -59,9 +60,9 @@ function RoomEditor({ room, close }: { room?: Room; close: () => void }) {
       </div>
       <label>{t("Sức chứa")}<input name="capacity" type="number" min={1} max={100} defaultValue={room?.capacity ?? 2} required/></label>
       <div className="columns">
-        <label>{t("Giá giờ đầu (đ)")}<input name="hourlyRate" type="number" min={0} max={1000000000000} defaultValue={room?.hourlyRate ?? undefined}/></label>
-        <label>{t("Giá mỗi giờ tiếp theo (đ)")}<input name="hourlyNextRate" type="number" min={0} max={1000000000000} defaultValue={room?.hourlyNextRate ?? undefined}/></label>
-        <label>{t("Giá một đêm (đ)")}<input name="nightlyRate" type="number" min={0} max={1000000000000} defaultValue={room?.nightlyRate ?? undefined}/></label>
+        <label>{t("Giá giờ đầu (đ)")}<MoneyInput name="hourlyRate" min={0} max={1000000000000} defaultValue={room?.hourlyRate ?? undefined}/></label>
+        <label>{t("Giá mỗi giờ tiếp theo (đ)")}<MoneyInput name="hourlyNextRate" min={0} max={1000000000000} defaultValue={room?.hourlyNextRate ?? undefined}/></label>
+        <label>{t("Giá một đêm (đ)")}<MoneyInput name="nightlyRate" min={0} max={1000000000000} defaultValue={room?.nightlyRate ?? undefined}/></label>
       </div>
       <small>{t("Giá giờ tiếp theo cũng áp dụng khi quá giờ theo đêm hoặc theo gói. Để trống ô này thì dùng giá giờ đầu, hoặc 0 ₫ nếu phòng chưa có giá giờ đầu.")}</small>
       {room && <label>{t("Trạng thái")}<select name="state" defaultValue={room.state} disabled={!!room.occupiedBy}>
@@ -84,7 +85,7 @@ function PackageEditor({ plan, close }: { plan?: HotelPackage; close: () => void
       <label>{t("Tên gói")}<input name="name" defaultValue={plan?.name} placeholder={t("Ví dụ: Gói qua đêm")} maxLength={120} required/></label>
       <div className="columns">
         <label>{t("Thời lượng (giờ)")}<input name="durationHours" type="number" min={1} max={8760} defaultValue={plan?.durationHours} required/></label>
-        <label>{t("Giá trọn gói (đ)")}<input name="price" type="number" min={0} max={1000000000000} defaultValue={plan?.price} required/></label>
+        <label>{t("Giá trọn gói (đ)")}<MoneyInput name="price" min={0} max={1000000000000} defaultValue={plan?.price} required/></label>
       </div>
       <label className="check"><input name="active" type="checkbox" defaultChecked={plan?.active ?? true}/> {t("Áp dụng khi đặt phòng")}</label>
       <button type="submit" className="button" disabled={action.pending}>{t("Lưu gói")}</button>

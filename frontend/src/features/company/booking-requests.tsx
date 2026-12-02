@@ -8,13 +8,14 @@ import { useBusiness } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
 import { api } from '@/services/api-client';
 import { BookingCoverSettings } from './booking-cover-settings';
+import type { DiningTable } from '@/types/business';
 
 const statuses = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', DECLINED: 'Đã từ chối' } as const;
 type Status = keyof typeof statuses;
-type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number; note?: string };
+type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number; note?: string; tableId?: string };
 type BookingQueue = { enabled: boolean; bookingPath?: string; coverVersion?: string; items: Booking[]; hasMore: boolean };
 
-export function BookingRequests() {
+export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningTable[]; onReview?: () => void } = {}) {
   const { branch, role, root, tenantId } = useBusiness();
   const { language, t } = useLanguage();
   const client = useQueryClient();
@@ -22,17 +23,21 @@ export function BookingRequests() {
   const [page, setPage] = useState(1);
   const [origin, setOrigin] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
+  const [tableChoices, setTableChoices] = useState<Record<string, string>>({});
   const linkField = useRef<HTMLInputElement>(null);
   useEffect(() => setOrigin(window.location.origin), []);
   const path = root + '/booking-requests';
   const queryKey = ['booking-requests', tenantId, branch.id];
-  const queue = useQuery({ queryKey: [...queryKey, status, page],
-    queryFn: () => api<BookingQueue>(`${path}?status=${status}&page=${page}`), refetchInterval: status === 'PENDING' ? 15000 : false });
+  const desk = deskTables !== undefined;
+  const deskParam = desk ? '?desk=1' : '';
+  const queue = useQuery({ queryKey: [...queryKey, desk, status, page],
+    queryFn: () => api<BookingQueue>(`${path}?status=${status}&page=${page}${desk ? '&desk=1' : ''}`), refetchInterval: status === 'PENDING' ? 6000 : false });
   const bookingPath = queue.data?.bookingPath ?? `/dat-truoc/${tenantId}/${branch.id}`;
   const link = origin + bookingPath;
   const update = useMutation({
-    mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'> } }) =>
-      api(path + '/' + target, 'PATCH', body),
+    mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'>; tableId?: string } }) =>
+      api(path + '/' + target + deskParam, 'PATCH', body),
+    onSuccess: () => onReview?.(),
     onSettled: () => client.invalidateQueries({ queryKey }),
   });
   const time = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'vi-VN', {
@@ -74,7 +79,7 @@ export function BookingRequests() {
         </div>}
       </>}
     </section>
-    {role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}
+    {!desk && role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}
       onChange={() => client.invalidateQueries({ queryKey })}/>}
     <section className="card booking-queue">
       <h2><CalendarDays size={19} aria-hidden="true"/>{t("Yêu cầu đặt trước")}</h2>
@@ -92,15 +97,21 @@ export function BookingRequests() {
           <strong>{item.guestName}</strong>
           <small>{time.format(new Date(item.startsAt))}{item.endsAt && ` – ${time.format(new Date(item.endsAt))}`}</small>
           <small>{t(branch.mode === 'TICKETS' ? "{0} vé" : "{0} khách", item.partySize)}</small>
+          {item.tableId && <small>{deskTables?.find(table => table.id === item.tableId)?.name}</small>}
           {item.note && <p>{item.note}</p>}
         </div>
         <div className="actions">
           <a className="plain" href={`tel:${item.phone}`}><Phone size={16} aria-hidden="true"/>{item.phone}</a>
           {status === 'PENDING' && <>
+            {deskTables && <select aria-label={t("Chọn bàn cho {0}", item.guestName)} value={tableChoices[item.id] ?? ''}
+              onChange={event => setTableChoices(current => ({ ...current, [item.id]: event.target.value }))}>
+              <option value="">{t("Chưa xếp bàn")}</option>
+              {deskTables.filter(table => !table.sessionId && !table.reserved).map(table => <option key={table.id} value={table.id}>{table.name}</option>)}
+            </select>}
             <button type="button" className="plain" disabled={update.isPending} onClick={() =>
               update.mutate({ target: item.id, body: { status: 'DECLINED' } })}>{t("Từ chối")}</button>
             <button type="button" className="button" disabled={update.isPending} onClick={() =>
-              update.mutate({ target: item.id, body: { status: 'CONFIRMED' } })}>{t("Xác nhận")}</button>
+              update.mutate({ target: item.id, body: { status: 'CONFIRMED', tableId: tableChoices[item.id] || undefined } })}>{t("Xác nhận")}</button>
           </>}
         </div>
       </article>)}

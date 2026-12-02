@@ -7,10 +7,11 @@ import { setTimeout } from 'node:timers/promises';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
-import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage, KitchenTicket,
-  MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession, Tenant, TicketSale,
-  UnavailableProduct, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
+import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IncomingTransfer, IngredientShortage, KitchenTicket,
+  MemberPayment, Membership, Order, OutboxEvent, Payment, PaymentIntent, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession, Tenant, TicketSale,
+  UnavailableProduct, User, UserSession, VnpayMerchant, WarehouseItem, WarehouseMovement } from '../src/models';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
+import { validVnpaySignature, vnpaySignature } from '../src/services/vnpay-protocol';
 
 test('service branches sell warehouse goods from reception and account for them separately', { timeout: 45000 }, async () => {
   const rawUri = process.env.TEST_DATABASE_URL;
@@ -21,6 +22,7 @@ test('service branches sell warehouse goods from reception and account for them 
   const port = process.env.COUNTER_TEST_API_PORT ?? String(Number(process.env.TEST_API_PORT ?? 14000) + 2);
   const origin = 'http://localhost:3000';
   const env = { ...process.env, NODE_ENV: 'test', PORT: port, BIND_HOST: '127.0.0.1', WEB_ORIGIN: origin, PUBLIC_ORDER_ORIGIN: '',
+    VNPAY_API_ORIGIN: 'https://api.example.com', VNPAY_KEY_ENCRYPTION_SECRET: randomBytes(32).toString('hex'),
     MONGODB_URI: uri.href, JWT_SECRET: randomBytes(32).toString('hex'), SMTP_URL: '', MAIL_FROM: '', BOOTSTRAP_ADMIN_EMAIL: '' };
   process.env.MONGODB_URI = uri.href;
   const seeded = spawnSync(process.execPath, ['--import', 'tsx', 'src/jobs/seed.ts'], { env, encoding: 'utf8', timeout: 15000 });
@@ -161,6 +163,81 @@ test('service branches sell warehouse goods from reception and account for them 
       const anotherDish = anotherCatalog.find((item: { id: string }) => item.id === newDish.id);
       assert.equal(anotherDish.deductStock, true);
       assert.equal(anotherDish.recipeStatus, 'MISSING');
+
+      const queue = `${root}/booking-requests`;
+      await expectJson(await request(`${queue}/settings`, 'PATCH', { enabled: true }, owner), 200);
+      const started = new Date(Date.now() + 3600000).toISOString();
+      const booking = await expectJson(await request(`/bookings/${site.id}/${site.branches[0].id}`, 'POST',
+        { guestName: 'Khách đặt bàn', phone: '0912345678', startsAt: started, partySize: 3 }));
+      assert.equal((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).pendingBookings, 1);
+      const requests = await expectJson(await request(`${queue}?desk=1&status=PENDING&page=1`, 'GET', undefined, owner), 200);
+      assert.ok(requests.enabled && requests.bookingPath.startsWith('/dat-truoc/'));
+      assert.equal(requests.items[0].id, booking.id);
+      const free = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn đặt trước' }, owner));
+      await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: tableId }, owner), 409);
+      await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: free.id }, owner), 200);
+      const board = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
+      assert.equal(board.pendingBookings, 0);
+      assert.equal(board.tables.find((table: { id: string }) => table.id === free.id).reservation.guests, 3);
+      const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
+      const automaticToken = new URL(automatic.qr.url).pathname.split('/').pop();
+      const autoMenu = `/guest/menu/${site.id}/${automaticToken}`;
+      const autoJoin = `/guest/sessions/${site.id}/${automaticToken}`;
+      const autoSwitch = `${root}/tables/${automatic.id}/qr-ordering`;
+      assert.equal((await expectJson(await request(autoMenu), 200)).orderState, 'WAITING');
+      await expectJson(await request(autoSwitch, 'PATCH', { enabled: true }, owner), 200);
+      const ready = await expectJson(await request(autoMenu), 200);
+      assert.equal(ready.orderState, 'READY');
+      assert.equal(ready.serviceId, undefined);
+      const [joined, joinedAgain] = await Promise.all([1, 2].map(async () =>
+        expectJson(await request(autoJoin, 'POST', { position: position() }))));
+      assert.equal(joined.serviceId, joinedAgain.serviceId);
+      const qrOrder = { items: [{ variantId: newDish.variants[0].id, quantity: 1 }], position: position() };
+      await expectJson(await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`));
+      await expectJson(await request(autoSwitch, 'PATCH', { enabled: false }, owner), 200);
+      const disabled = await expectJson(await request(autoMenu), 200);
+      assert.equal(disabled.orderState, 'DISABLED');
+      assert.deepEqual(disabled.products, []);
+      assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
+      await expectJson(await request(autoSwitch, 'PATCH', { enabled: true }, owner), 200);
+      assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
+
+      const merchantKey = randomBytes(32).toString('hex');
+      const merchant = { code: 'JUEETEST', secret: merchantKey, environment: 'SANDBOX' };
+      const merchantPath = `${root}/vnpay`;
+      const linked = await expectJson(await request(merchantPath, 'PUT', merchant, owner), 200);
+      assert.equal(linked.ipnUrl, 'https://api.example.com/api/v1/vnpay/ipn');
+      assert.deepEqual((await expectJson(await request(merchantPath, 'GET', undefined, owner), 200)).merchant,
+        { code: merchant.code, environment: merchant.environment });
+      const scope = { tenantId: site.id, branchId: site.branches[0].id };
+      const unpaid = await Bill.create({ ...scope, orderIds: [], totalAmount: 125000, paidAmount: 0, status: 'OPEN' });
+      const paymentPath = `${root}/bills/${unpaid.id}`;
+      const payload = { provider: 'VNPAY', amount: 125000 };
+      const intent = await expectJson(await request(`${paymentPath}/payment-intents`, 'POST', payload, owner));
+      assert.equal((await expectJson(await request(`${paymentPath}/payment-intents`, 'POST', payload, owner))).id, intent.id);
+      assert.equal((await request(`${paymentPath}/payments`, 'POST', { method: 'CASH', amount: payload.amount }, owner)).status, 409);
+      assert.equal((await request(`${paymentPath}/payments`, 'POST', { method: 'TRANSFER', intentId: intent.id, bankReference: 'manual' }, owner)).status, 404);
+      const localCheckout = new URL(new URL(intent.checkoutUrl).pathname, `http://127.0.0.1:${port}`);
+      const redirect = await fetch(localCheckout, { redirect: 'manual' });
+      assert.equal(redirect.status, 302);
+      const providerUrl = new URL(redirect.headers.get('location')!);
+      assert.equal(providerUrl.hostname, 'sandbox.vnpayment.vn');
+      assert.equal(providerUrl.searchParams.get('vnp_BankCode'), 'VNPAYQR');
+      assert.ok(validVnpaySignature(Object.fromEntries(providerUrl.searchParams), merchantKey));
+      const callback = (amount: number, secret: string) => {
+        const fields = { vnp_TmnCode: merchant.code, vnp_Amount: String(amount * 100), vnp_TxnRef: intent.reference,
+          vnp_ResponseCode: '00', vnp_TransactionStatus: '00', vnp_TransactionNo: '202612020001' };
+        return new URLSearchParams({ ...fields, vnp_SecureHash: vnpaySignature(fields, secret) });
+      };
+      const notice = (query: URLSearchParams) => request(`/vnpay/ipn?${query}`).then(response => expectJson(response, 200));
+      assert.equal((await notice(callback(payload.amount, 'wrong-secret'))).RspCode, '97');
+      assert.equal((await notice(callback(payload.amount + 1, merchantKey))).RspCode, '04');
+      assert.equal((await request(`/vnpay/return?${callback(payload.amount, merchantKey)}`)).status, 200);
+      assert.equal(await Payment.countDocuments({ ...scope, billId: unpaid.id }), 0);
+      const results = await Promise.all([1, 2].map(() => notice(callback(payload.amount, merchantKey))));
+      assert.deepEqual(results.map(result => result.RspCode).sort(), ['00', '02']);
+      assert.equal((await expectJson(await request(paymentPath, 'GET', undefined, owner), 200)).status, 'PAID');
+      assert.equal(await Payment.countDocuments({ ...scope, billId: unpaid.id, provider: 'VNPAY' }), 1);
     }
     for (const [index, mode] of ['GYM', 'POOL', 'HOTEL', 'TICKETS'].entries()) {
       const credentials = { email: `counter-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
@@ -441,8 +518,8 @@ test('service branches sell warehouse goods from reception and account for them 
     try {
       const tenantId = { $in: tenantIds.map(id => new mongoose.Types.ObjectId(id)) };
       await Promise.all([AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage,
-        KitchenTicket, MemberPayment, Membership, Order, OutboxEvent, Payment, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession,
-        TicketSale, UnavailableProduct, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
+        IncomingTransfer, KitchenTicket, MemberPayment, Membership, Order, OutboxEvent, Payment, PaymentIntent, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession,
+        TicketSale, UnavailableProduct, VnpayMerchant, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
       await Tenant.deleteMany({ _id: tenantId });
       await UserSession.deleteMany({ userId: { $in: userIds } });
       await User.deleteMany({ _id: { $in: userIds } });

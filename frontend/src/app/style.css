@@ -357,7 +357,18 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .guest-categories button { flex-shrink: 0; border: 1px solid var(--line); border-radius: 20px; }
 .guest-categories [aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
 .guest-item { min-width: 0; display: grid; align-content: start; padding: 0; gap: 0; overflow: hidden; }
-.guest-item > .guest-img { display: block; border-radius: 0; object-fit: cover; }
+.guest-item-preview, .guest-dish-title { appearance: none; border: 0; background: transparent; cursor: pointer; color: inherit; padding: 0; text-align: left; }
+.guest-item-preview { width: 100%; display: block; }
+.guest-item-preview > .guest-img { display: block; border-radius: 0; object-fit: cover; }
+.guest-dish-title { font: inherit; }
+.guest-dish-photo { display: block; width: 100%; max-height: min(48dvh, 430px); object-fit: contain; border-radius: 12px; margin: 10px 0; background: var(--surface-soft, transparent); }
+.table-booking-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e32c3e; }
+.cash-tender { display: grid; gap: 4px; }
+.cash-tender [data-short="true"] strong { color: var(--danger, #c23845); }
+.payment-qr-display { display: grid; justify-items: center; text-align: center; gap: 8px; }
+.payment-qr-display img { width: min(100%, 280px); height: auto; padding: 8px; background: #fff; }
+.payment-qr-display p, .payment-qr-slip p { margin: 0; }
+.payment-qr-slip { display: none; }
 .guest-item > .guest-image-empty { display: grid; place-items: center; background: var(--tint); color: var(--accent); }
 .guest-item-body { display: grid; gap: 7px; padding: 11px; overflow-wrap: anywhere; }
 .guest-item-body h2 { margin: 0; font-size: 16px; }
@@ -1073,6 +1084,8 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
   body:has(> .bill-print) > :not(.bill-print) { display: none !important; }
   .bill-print { display: block; position: static; max-width: 80mm; color: #000; background: #fff; font-size: 12px; }
   .bill-print .list-row { break-inside: avoid; font-size: 12px; padding-block: 6px; }
+  .payment-qr-slip { width: 72mm; text-align: center; }
+  .payment-qr-slip img { display: block; margin: 5px auto; }
   body:has(> .admission-print) > :not(.admission-print) { display: none !important; }
   .admission-print { display: block; position: static; width: 72mm; background: #fff; color: #000; font-size: 12px; }
   .admission-print article { display: grid; justify-items: center; gap: 5px; padding: 8px; border-bottom: 1px dashed #888; break-inside: avoid; }

@@ -378,7 +378,7 @@ function MemberProfile({ member, close, onCreated }: { member?: Member; close: (
           <option value="" disabled>{t("Chọn gói")}</option>
           {activePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {planUnits(plan)} · {planPrice(plan)}</option>)}
         </select></label>}
-        {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField/></>}
+        {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField due={price}/></>}
       </>}
       {member && <label className="check"><input name="active" type="checkbox" defaultChecked={member.active}/> {t("Cho phép check-in")}</label>}
       <button className="button" disabled={action.pending || (!member && !selectedPlan)}>{member ? t("Lưu hồ sơ") :
@@ -447,7 +447,7 @@ function MemberEnrollment({ member }: { member: Member }) {
         {activePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {planUnits(plan)} · {planPrice(plan)}</option>)}
       </select></label>
       <small>{t("Cùng gói sẽ nối hạn hoặc cộng lượt. Đổi gói sẽ thay gói hiện tại.")}</small>
-      {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField/></>}
+      {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField due={price}/></>}
       <button className="button" disabled={action.pending || !selectedPlan}>{price > 0 ?
         t("Xác nhận đã thu và cập nhật gói") : t("Gán / Gia hạn")}</button>
     </form>}{action.feedback}

@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Search, Utensils } from 'lucide-react';
@@ -58,7 +59,7 @@ function VariantFields({ variant, autoSku = false, food }: { variant?: Variant; 
         const price = event.currentTarget.form?.elements.namedItem('price');
         if (price instanceof HTMLInputElement) price.focus();
       }}/></label></>}
-    <label>{t("Giá bán (đ)")}<input name="price" type="number" min="0" step="1" max="1000000000000" required defaultValue={variant?.basePrice}/></label>
+    <label>{t("Giá bán (đ)")}<MoneyInput name="price" min="0" max="1000000000000" required defaultValue={variant?.basePrice}/></label>
     <label>{food ? t("Tên phiên bản (nếu có)") : t("Kích cỡ")}<input name="size" maxLength={120} defaultValue={variant?.attributes?.size}/></label>
     {!food && <label>{t("Màu")}<input name="color" maxLength={120} defaultValue={variant?.attributes?.color}/></label>}
   </div></>;
@@ -222,7 +223,7 @@ function RetailSizes({ product, close }: { product: Product; close: () => void }
     })}>
       <div className="columns">
         <label>{t("Kích cỡ")}<input name="size" placeholder="S, M, L" maxLength={120} defaultValue={editing?.attributes?.size} required/></label>
-        <label>{t("Giá bán trước thuế (đ)")}<input name="price" type="number" min="0" max="1000000000000" step="1"
+        <label>{t("Giá bán trước thuế (đ)")}<MoneyInput name="price" min="0" max="1000000000000"
           defaultValue={editing && (editing.branchPrice ?? editing.basePrice)} required/></label>
       </div>
       <div className="actions">
@@ -268,7 +269,7 @@ function RetailListingForm({ product, close }: { product?: Product; close: () =>
       </>}
       <label>{t("Mô tả")}<textarea name="description" maxLength={2000} defaultValue={product?.description}/></label>
       <label>{product && product.variants.length > 1 ? t("Giá bán trước thuế · {0} (đ)", product.variants[0]?.attributes?.size || t("Mặc định"))
-        : t("Giá bán trước thuế (đ)")}<input name="price" type="number" min="0" max="1000000000000" step="1" required
+        : t("Giá bán trước thuế (đ)")}<MoneyInput name="price" min="0" max="1000000000000" required
           defaultValue={product?.variants[0]?.basePrice}/></label>
       <RetailDiscountField product={product}/>
       <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
@@ -312,7 +313,7 @@ function BranchPrice({ product, item }: { product: Product; item: Variant }) {
   const action = useAction();
   return <form onSubmit={event => submit(event, form => void action.send(`/products/${product.id}/variants/${item.id}/branch-price`,
     { price: value(form, 'branchPrice') ? amount(form, 'branchPrice') : null }, { method: 'PATCH' }))}>
-    <label>{t("Giá riêng tại chi nhánh (đ)")}<input name="branchPrice" type="number" min="0" max="1000000000000" step="1" defaultValue={item.branchPrice}
+    <label>{t("Giá riêng tại chi nhánh (đ)")}<MoneyInput name="branchPrice" min="0" max="1000000000000" defaultValue={item.branchPrice}
       placeholder={t("Dùng giá chung")}/></label>
     <button className="plain" disabled={action.pending}>{t("Lưu giá chi nhánh")}</button>{action.feedback}
   </form>;
@@ -322,6 +323,7 @@ function EditProduct({ product, categories, food }: { product: Product; categori
   const { t } = useLanguage();
   const action = useAction();
   const [imageFieldVersion, setImageFieldVersion] = useState(0);
+  const [optionRows, setOptionRows] = useState([0]);
   return <details className="business-details"><summary>{t("Chỉnh sửa")} {product.name}</summary>
     <form onSubmit={event => submit(event, form => {
       const patch = productInput(form);
@@ -350,16 +352,20 @@ function EditProduct({ product, categories, food }: { product: Product; categori
           { modifierGroups: product.modifierGroups.filter(item => item.id !== group.id).map(groupInput) }, { method: 'PATCH' })}>{t("Bỏ nhóm")}</button>
       </div>)}
       <form onSubmit={event => submit(event, (form, element) => {
-        const options = value(form, 'options').split('\n').filter(Boolean).map(line => {
-          const [name, price] = line.split('|');
-          return { name: name.trim(), additionalPrice: Number(price ?? 0) };
-        });
+        const options = optionRows.map(id => ({ name: value(form, `option-${id}`), additionalPrice: amount(form, `option-price-${id}`) }));
         const group = { name: value(form, 'group'), minSelect: amount(form, 'min'), maxSelect: amount(form, 'max'), options };
-        void action.send(`/products/${product.id}`, { modifierGroups: [...product.modifierGroups.map(groupInput), group] }, { method: 'PATCH', reset: element });
+        void action.send(`/products/${product.id}`, { modifierGroups: [...product.modifierGroups.map(groupInput), group] }, { method: 'PATCH', reset: element })
+          .then(result => { if (result) setOptionRows([0]); });
       })}><label>{t("Tên nhóm")}<input name="group" maxLength={120} required/></label><div className="form-grid">
         <label>{t("Chọn tối thiểu")}<input name="min" type="number" min="0" max="10" defaultValue="0" required/></label>
         <label>{t("Chọn tối đa")}<input name="max" type="number" min="1" max="10" defaultValue="1" required/></label></div>
-        <label>{t("Mỗi dòng một topping theo mẫu Tên | Giá thêm")}<textarea name="options" required rows={3} placeholder={t("Trân châu | 5000")}/></label>
+        {optionRows.map(id => <div className="form-grid" key={id}>
+          <label>{t("Tên topping")}<input name={`option-${id}`} maxLength={120} required/></label>
+          <label>{t("Giá thêm (đ)")}<MoneyInput name={`option-price-${id}`} min={0} max={1e12} defaultValue={0} required/></label>
+          {optionRows.length > 1 && <button className="plain" type="button" onClick={() => setOptionRows(rows => rows.filter(row => row !== id))}>{t("Bỏ dòng")}</button>}
+        </div>)}
+        <button className="plain" type="button" disabled={optionRows.length >= 30}
+          onClick={() => setOptionRows(rows => [...rows, rows[rows.length - 1] + 1])}>{t("Thêm dòng topping")}</button>
         <button className="button" disabled={action.pending}>{t("Thêm nhóm topping")}</button></form></details>}
     {action.feedback}
   </details>;

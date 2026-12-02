@@ -7,7 +7,7 @@ import { scopedRoute } from '../routes/branch';
 import { found } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { collect, idempotent, makeBill, orderKitchen, placeOrder, restoreOrderIngredients, restoreOrderStock, sendToKitchen, stockReturnPlan, transferQr } from '../services/sales';
+import { collect, idempotent, makeBill, orderKitchen, placeOrder, requireNoVnpayPayment, restoreOrderIngredients, restoreOrderStock, sendToKitchen, stockReturnPlan, transferQr } from '../services/sales';
 import { amount, discountCode, editRetailOrderInput, lines, orderRevision, pageSchema } from '../validators/sales';
 import { AuditLog, Bill, DiningTable, IncomingTransfer, KitchenTicket, Order, Payment, PaymentIntent, Refund, TableSession, User, serviceCounterModes } from '../models';
 import { retailPricing } from '../services/retail';
@@ -16,6 +16,8 @@ import { csvDate, csvFile } from '../services/csv';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { refundBeforeTax } from '../services/revenue';
 import { paymentHistory, paymentSources } from '../services/payment-history';
+import { createVnpayIntent, vnpayCheckoutUrl } from '../services/vnpay';
+import { qrImage } from '../utils/qr';
 import type { ClientSession } from 'mongoose';
 import type { Scope } from '../middleware/business-access';
 
@@ -129,7 +131,7 @@ export class SalesController {
 
   @Post('checkout')
   async checkout(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
-    const input = read(posOrderInput.extend({ registerId: objectId.optional(), method: z.literal('CASH') }).strict(), body);
+    const input = read(posOrderInput.extend({ registerId: objectId.optional(), method: z.enum(['CASH', 'UNPAID']) }).strict(), body);
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'payments.collect');
     return idempotent(scope, 'POS_CHECKOUT', key, { actorId, input }, async session => {
       const { membership, branch } = await access(req, route.tenantId, route.branchId, 'payments.collect', session);
@@ -140,7 +142,9 @@ export class SalesController {
         promotionCode: input.promotionCode, promotionId: input.promotionId, expectedTotal: input.expectedTotal, productType, localRetail: serviceCounterModes.includes(branch.mode), source: 'POS', actorId }, session);
       const bill = await makeBill(scope, [order.id], session);
       await logChange(scope, actorId, 'CHECKOUT', order._id, session);
-      const paid = bill.totalAmount ? await collect(scope, bill.id, actorId, { method: 'CASH', amount: bill.totalAmount, registerId: input.registerId, requireOwnShift: membership.role === 'CASHIER' }, session) : { bill: bill.toObject() };
+      const paid = input.method === 'CASH' && bill.totalAmount ?
+        await collect(scope, bill.id, actorId, { method: 'CASH', amount: bill.totalAmount, registerId: input.registerId, requireOwnShift: membership.role === 'CASHIER' }, session) :
+        { bill: bill.toObject() };
       const completed = found(await Order.findOne({ ...scope, _id: order._id }).session(session).lean());
       return { order: completed, ...paid };
     });
@@ -356,17 +360,19 @@ export class SalesController {
   @Get('bills/:id')
   async bill(@Req() req: Request, @Param() route: Route, @Query('view') view?: string) {
     const cashbook = view === 'cashbook';
-    const { scope } = await access(req, route.tenantId, route.branchId, cashbook ? 'finance.manage' : 'bills.read');
+    const { scope, branch } = await access(req, route.tenantId, route.branchId, cashbook ? 'finance.manage' : 'bills.read');
     const bill = found(await Bill.findOne({ ...scope, _id: paramsId(route.id) }).lean());
     const [orders, payments, transferIntents] = await Promise.all([
       Order.find({ ...scope, _id: { $in: bill.orderIds } }).select('items totalAmount discountAmount tableSessionId takeaway').lean(),
       Payment.find({ ...scope, billId: bill._id }).sort('paidAt').lean(),
       cashbook ? [] : PaymentIntent.find({ ...scope, billId: bill._id, status: 'PENDING', expiresAt: { $gt: new Date() } })
-        .select('reference amount expiresAt').sort('-createdAt').limit(20).lean(),
+        .select('reference amount expiresAt vnpayMerchantId').sort('-createdAt').limit(20).lean(),
     ]);
     const tableSessionId = bill.tableSessionId ?? orders.find(order => order.tableSessionId)?.tableSessionId;
     const service = tableSessionId && await TableSession.findOne({ ...scope, _id: tableSessionId }).select('status takeaway').lean();
-    return { ...bill, orders, payments, transferIntents, tableSessionId, tableSessionClosed: !!service && service.status === 'CLOSED',
+    return { ...bill, orders, payments, transferIntents: transferIntents.map(({ vnpayMerchantId, ...intent }) =>
+      ({ ...intent, provider: vnpayMerchantId ? 'VNPAY' : 'VIETQR' })), vnpayAvailable: !!branch.vnpayMerchantId,
+      tableSessionId, tableSessionClosed: !!service && service.status === 'CLOSED',
       takeaway: service ? !!service.takeaway : orders.some(order => order.takeaway) };
   }
 
@@ -390,6 +396,7 @@ export class SalesController {
       const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'refunds.approve', session);
       const bill = found(await Bill.findOne({ ...scope, _id: id }).session(session));
       if (bill.status !== 'OPEN' || bill.paidAmount !== 0) throw new ConflictException('Chỉ hủy được hóa đơn chưa thu tiền.');
+      await requireNoVnpayPayment(scope, bill._id, session);
       const retailOrder = !bill.tableSessionId && bill.orderIds.length === 1
         ? await Order.findOne({ ...scope, _id: bill.orderIds[0], billId: bill._id }).session(session) : null;
       if (retailOrder && isRetailOrder(retailOrder) && retailOrderOpen(retailOrder)) {
@@ -423,8 +430,17 @@ export class SalesController {
   @Post('bills/:id/payment-intents')
   async transferIntent(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
     const billId = paramsId(route.id);
-    const input = read(z.object({ amount, tableSessionId: objectId.optional() }).strict(), body);
+    const input = read(z.object({ amount, tableSessionId: objectId.optional(), provider: z.enum(['VIETQR', 'VNPAY']).optional() }).strict(), body);
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'payments.collect');
+    if (input.provider === 'VNPAY') {
+      const intent = await idempotent(scope, 'VNPAY_INTENT', key, { actorId, billId, input }, async session => {
+        await access(req, route.tenantId, route.branchId, 'payments.collect', session);
+        await requirePaymentTable(scope, billId, input.tableSessionId, session);
+        return createVnpayIntent(scope, billId, input.amount, session);
+      });
+      const checkoutUrl = vnpayCheckoutUrl(intent.reference);
+      return { ...intent, provider: 'VNPAY', checkoutUrl, qrUrl: qrImage(checkoutUrl) };
+    }
     return idempotent(scope, 'TRANSFER_INTENT', key, { actorId, billId, input }, async session => {
       const { branch } = await access(req, route.tenantId, route.branchId, 'payments.collect', session);
       await requirePaymentTable(scope, billId, input.tableSessionId, session);
@@ -446,7 +462,7 @@ export class SalesController {
       if (input.method === 'CASH') return collect(scope, id, actorId, { method: input.method, amount: input.amount,
         registerId: input.registerId, requireOwnShift: membership.role === 'CASHIER' }, session);
       const intent = found(await PaymentIntent.findOneAndUpdate({
-        ...scope, _id: input.intentId, billId: id, status: 'PENDING', expiresAt: { $gt: new Date() },
+        ...scope, _id: input.intentId, billId: id, vnpayMerchantId: null, status: 'PENDING', expiresAt: { $gt: new Date() },
       }, { $set: { status: 'PAID' } }, { session }).lean(), 'Mã thanh toán đã dùng hoặc hết hạn.');
       return collect(scope, id, actorId, { method: 'TRANSFER', amount: intent.amount, reference: input.bankReference }, session);
     });

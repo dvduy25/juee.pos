@@ -34,9 +34,11 @@ const permissions = {
   'orders.cancellations': ['OWNER', 'MANAGER'],
   'bills.read': ['OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT'],
   'bookings.manage': ['OWNER', 'MANAGER'],
+  'bookings.serve': ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'],
   'bookings.configure': ['OWNER'],
   'transfers.review': ['OWNER', 'MANAGER', 'ACCOUNTANT'],
   'payments.collect': ['OWNER', 'MANAGER', 'CASHIER'],
+  'payments.configure': ['OWNER'],
   'refunds.approve': ['OWNER', 'MANAGER'],
   'tables.serve': ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'],
   'tables.manage': ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'],
@@ -66,6 +68,7 @@ const permissions = {
 
 type Permission = keyof typeof permissions;
 const staffPermissions = new Set<Permission>([
+  'bookings.serve',
   'catalog.read', 'orders.read', 'orders.create', 'orders.accept', 'bills.read', 'payments.collect', 'tables.serve', 'registers.read', 'kitchen.serve', 'members.read',
   'hotel.operate', 'tickets.operate', 'members.create', 'staff.clock', 'member-classes.read', 'member-classes.attendance',
 ]);

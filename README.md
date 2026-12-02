@@ -175,6 +175,7 @@ Màn hình bếp dùng SSE có xác thực và đọc sự kiện đã commit t�
 `method` nhận `CARD`, `FINGERPRINT`, hoặc `FACE`. Với máy vào và ra riêng, gửi rõ `IN` hoặc `OUT`. Với máy dùng chung, gửi `AUTO` để chuyển giữa vào và ra, có lọc quét lặp trong 60 giây. Khi máy mất mạng, gửi lại các lượt theo đúng thứ tự thời gian. Hệ thống nhận lượt quét trong vòng 7 ngày trở lại đối với mã đã liên kết. Sau khi cập nhật phần mềm, chạy `npm run db:indexes` để tạo chỉ mục cho máy và mã chấm công.
 - Chi nhánh gym và bể bơi có mục **Nhân viên và quản lý → Huấn luyện viên** để theo dõi chuyên môn, chứng chỉ và nơi làm việc. Chủ hoặc quản lý dùng **Lịch lớp** để phân công huấn luyện viên và điểm danh lớp.
 - Khi tạo doanh nghiệp hoặc thêm chi nhánh, dùng **Ghim vị trí hiện tại** hoặc nhập tọa độ, rồi đặt bán kính gọi món từ 20 đến 2.000 m. Với chi nhánh cũ, vào **Chi nhánh → Chỉnh sửa** để lưu vị trí trước khi dùng gọi món QR.
+- Trong **Bàn → Khách đặt bàn**, sao chép link công khai để gửi khách. Chấm đỏ báo có yêu cầu chờ xử lý. Khi xác nhận, nhân viên có thể chọn bàn trống để giữ chỗ. Mở một bàn và bật **Khách tự gọi món qua QR** để khách ở trong bán kính được tạo lượt phục vụ qua QR. Khách bấm vào món để xem ảnh lớn và các tùy chọn.
 - Quản lý dùng chung trang **Quản lý doanh nghiệp** với chủ doanh nghiệp. Vào **Nhân viên và quản lý → Hồ sơ nhân viên → Phân quyền cửa hàng** trên tài khoản quản lý để chọn các cửa hàng và chi nhánh được vào. Chủ doanh nghiệp có thể cấp cùng một email ở doanh nghiệp khác bằng **Dùng tài khoản có sẵn**. Quản lý chọn nơi làm việc từ thanh trên cùng, xem doanh thu và thao tác theo phạm vi được giao. Khi được giao đủ tất cả chi nhánh hiện có, quản lý có thể sửa món, sản phẩm và danh mục dùng chung. Quyền tạo chi nhánh, sửa tài khoản nhận tiền, ghim vị trí và quản lý gói dịch vụ thuộc chủ doanh nghiệp. Đường dẫn quản lý chi nhánh cũ chuyển về trang chung.
 - Chỉ chủ doanh nghiệp được thêm tài khoản quản lý và đặt lại mật khẩu cho tài khoản quản lý do doanh nghiệp cấp, chỉ dùng tại doanh nghiệp đó. Khi đặt lại, các phiên của tài khoản quản lý đó bị đăng xuất. **Bảo mật tài khoản** hiển thị tên và email đang đăng nhập, đổi mật khẩu và thu hồi phiên của chính tài khoản đó. Phiên đang bật chế độ Nhân viên chỉ thao tác tại quầy.
 - **Kho hàng** ở chi nhánh bán lẻ hiển thị số tồn và giá nhập bình quân của từng mặt hàng. Kết quả kiểm kê hiển thị hụt, dư hoặc khớp tồn. **Báo cáo → Xuất kho và kiểm kê** tính chênh lệch theo giá lưu lúc kiểm kê. Nếu thiếu giá đó, báo cáo dùng giá nhập bình quân hiện tại để ước tính và ghi rõ phần chưa có giá. Trong **Lịch sử**, dùng **Sửa số đếm** cho lần kiểm kê gần nhất. Hệ thống ghi điều chỉnh tồn và giữ các lượt nhập, xuất sau kiểm kê.
@@ -247,6 +248,14 @@ Bài tích hợp tự chuẩn bị index và gói mặc định, yêu cầu tên
 Cấu hình webhook JSON **Có tiền vào** trong tài khoản SePay với phương thức **API Key**. Đặt cùng khóa API ngẫu nhiên, tối thiểu 32 ký tự, vào `SEPAY_WEBHOOK_API_KEY`. URL nhận sự kiện là `https://<tên-miền>/api/v1/webhooks/sepay`. Khi mã trong nội dung, tài khoản nhận và số tiền đều khớp với QR đang hiệu lực, JUEE ghi nhận thu tiền. Giao dịch đã nhận được xử lý một lần theo mã giao dịch SePay. Các giao dịch nhận diện được chi nhánh nhưng cần đối chiếu thêm xuất hiện ở mục **Thanh toán**. Dùng tài khoản và số tiền kiểm thử của bạn trước khi bật đối soát thực tế.
 
 [Tài liệu webhook SePay](https://docs.sepay.vn/tich-hop-webhooks.html)
+
+### Nhận thanh toán VNPAY tại quầy
+
+Chủ doanh nghiệp mở **Cửa hàng và chi nhánh → VNPAY** ở chi nhánh cần nhận tiền. Dùng mã Merchant và khóa bí mật do VNPAY cấp. Gửi hai địa chỉ **IPN** và **URL khách quay lại** hiển thị trong cửa sổ cho VNPAY khi đăng ký tích hợp.
+
+Trên máy chủ API, đặt `VNPAY_API_ORIGIN` thành địa chỉ HTTPS công khai của API. Có thể để trống trên Render khi `RENDER_EXTERNAL_URL` trỏ đúng vào API. Đặt địa chỉ cổng thanh toán thật do VNPAY cấp vào `VNPAY_PAYMENT_URL` và tạo `VNPAY_KEY_ENCRYPTION_SECRET` ngẫu nhiên, tối thiểu 32 ký tự. Giữ bí mật mã hóa ổn định khi triển khai lại để máy chủ giải mã được khóa đã lưu. Môi trường thử nghiệm chỉ dùng ngoài máy chủ production.
+
+Từ hóa đơn đang mở, chọn **Tạo QR VNPAY**, rồi **Hiện QR trên màn hình** hoặc **In phiếu QR riêng**. Mã mở trang thanh toán VNPAY qua camera. JUEE chỉ ghi nhận sau khi xác minh thông báo IPN. Giao dịch thành công tới sau khi hóa đơn đã đổi được đưa vào mục đối soát. [Tài liệu cổng thanh toán VNPAY](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html)
 
 ### Đối soát thuê bao cũ
 

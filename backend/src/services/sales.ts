@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Types, type ClientSession } from 'mongoose';
 import type { z } from 'zod';
 import { logChange, recordEvent, type Scope } from '../middleware/business-access';
@@ -289,7 +289,8 @@ export async function makeBill(scope: Scope, orderIds: string[], session: Client
 export async function transferQr(scope: Scope, billId: string, amount: number,
   account: { bank?: string | null; account?: string | null; holder?: string | null } | null | undefined, session: ClientSession, reuse = false) {
   if (!account?.bank || !account.account) throw new ConflictException('Chi nhánh chưa cấu hình tài khoản nhận chuyển khoản.');
-  const bill = found(await Bill.findOne({ ...scope, _id: billId }).session(session).lean());
+  const bill = await lockPaymentBill(scope, billId, session);
+  await requireNoVnpayPayment(scope, bill._id, session);
   if (bill.status !== 'OPEN' || amount < 1 || amount > bill.totalAmount - bill.paidAmount) throw new ConflictException('Số tiền không còn khả dụng.');
   const filter = { ...scope, billId, amount, bank: account.bank, account: account.account, status: 'PENDING' as const };
   const current = reuse ? await PaymentIntent.findOne({ ...filter, expiresAt: { $gt: new Date() } }).sort('-expiresAt').session(session) : null;
@@ -297,6 +298,20 @@ export async function transferQr(scope: Scope, billId: string, amount: number,
     expiresAt: new Date(Date.now() + 15 * 60000) }, { session });
   const params = new URLSearchParams({ amount: String(amount), addInfo: intent.reference });
   return { ...intent.toObject(), bankAccount: account, qrUrl: `https://img.vietqr.io/image/${account.bank}-${account.account}-qr_only.png?${params}` };
+}
+
+export async function lockPaymentBill(scope: Scope, billId: string, session: ClientSession) {
+  return found(await Bill.findOneAndUpdate({ ...scope, _id: billId }, { $set: { paymentWriteToken: randomUUID() } },
+    { session, timestamps: false }).lean());
+}
+
+export function pendingVnpay(scope: Scope, billId: Types.ObjectId, session?: ClientSession) {
+  return PaymentIntent.findOne({ ...scope, billId, status: 'PENDING', expiresAt: { $gt: new Date() },
+    vnpayMerchantId: { $type: 'objectId' } }).session(session ?? null).lean();
+}
+
+export async function requireNoVnpayPayment(scope: Scope, billId: Types.ObjectId, session: ClientSession) {
+  if (await pendingVnpay(scope, billId, session)) throw new ConflictException('Hóa đơn đang chờ VNPAY. Hãy kiểm tra kết quả hoặc chờ mã hết hạn.');
 }
 
 export async function orderKitchen(scope: Scope, orderIds: Types.ObjectId[], session?: ClientSession) {
@@ -334,6 +349,7 @@ export async function collect(scope: Scope, billId: string, actorId: string | un
 }, session: ClientSession) {
   const bill = found(await Bill.findOne({ ...scope, _id: billId }).session(session));
   if (bill.status !== 'OPEN' || entry.amount > bill.totalAmount - bill.paidAmount) throw new ConflictException('Số tiền vượt phần còn phải thu hoặc hóa đơn đã đóng.');
+  if (entry.provider !== 'VNPAY') await requireNoVnpayPayment(scope, bill._id, session);
   const { registerId, requireOwnShift, ...paymentFields } = entry;
   const register = registerId ? found(await Register.findOne({ ...scope, _id: registerId }).session(session).lean()) : null;
   const shift = register?.shiftId ? await Shift.findOne({ ...scope, _id: register.shiftId, registerId, status: 'OPEN' }).session(session).lean() : null;

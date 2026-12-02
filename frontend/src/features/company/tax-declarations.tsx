@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useState, type FormEvent } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
@@ -71,7 +72,7 @@ function TaxForm({ entry, close }: { entry?: Declaration; close: () => void }) {
         <label>{t("Mã số thuế")}<input name="taxId" maxLength={14} defaultValue={entry?.taxId} required/></label>
         <label>{t("Từ ngày")}<input type="date" name="startsOn" defaultValue={entry?.startsOn} required/></label>
         <label>{t("Đến ngày")}<input type="date" name="endsOn" defaultValue={entry?.endsOn} required/></label>
-        {amounts.map(([key, label]) => <label key={key}>{t(label)} {t("(đ)")}<input type="number" name={key} min={0} max={1000000000000} step={1} defaultValue={entry?.[key]} required/></label>)}
+        {amounts.map(([key, label]) => <label key={key}>{t(label)} {t("(đ)")}<MoneyInput name={key} min={0} max={1000000000000} defaultValue={entry?.[key]} required/></label>)}
       </div>
       <label>{t("Ghi chú")}<textarea name="note" maxLength={1500} defaultValue={entry?.note}/></label>
       <button className="button" disabled={action.pending}>{t("Lưu bản nháp")}</button>

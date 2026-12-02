@@ -20,6 +20,7 @@ import { tableMenuHref, tableState, takeawayMenuHref, usesServiceCounter, usesTa
 import { TableOrders, TableService, TakeawayOrders } from './sales';
 import { RetailDiscountCode, useRetailDiscount } from './retail-promotions';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
+import { CashTender } from './cash-tender';
 
 type Cart = { product: string; productId: string; variant: Variant; quantity: number; buffetExtra?: boolean; modifierPrice: number; modifierIds: string[]; options: string; key: string };
 export function Pos() {
@@ -75,6 +76,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
   const [receipt, setReceipt] = useState<{ order: { id: string; items: { id: string; name: string; quantity: number; unitPrice: number }[];
     totalAmount: number; discountAmount: number; taxAmount: number; promotionName?: string }; bill: { id: string; status: string } }>();
   const [printError, setPrintError] = useState(false);
+  const [tendered, setTendered] = useState<string>();
   const action = useAction();
   const serviceChange = useAction();
   const categories = useData<Category[]>('/categories');
@@ -229,18 +231,24 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
       }
     });
   }
-  async function checkout(cash: boolean) {
+  async function checkout(method: 'cash' | 'qr' | 'pending') {
     if (!canCheckout || scanning.current) return;
+    if (method === 'cash' && !cashEnough) return;
     const payload = { items: cart.map(item => ({ variantId: item.variant.id, quantity: item.quantity, modifierIds: item.modifierIds })), productType,
       tableId: atTable ? tableId : undefined, tableSessionId: currentSession, serviceMode: takeaway ? 'TAKEAWAY' : undefined,
       customerId: customer || undefined, promotionCode: food ? undefined : promotion?.code, expectedTotal: atTable ? undefined : total };
-    const result = cash
-      ? await action.send<NonNullable<typeof receipt>>('/checkout', { ...payload, method: 'CASH' }, { idempotent: true, message: 'Đã thu tiền mặt.' })
+    const result = method !== 'pending'
+      ? await action.send<NonNullable<typeof receipt>>('/checkout', { ...payload, method: method === 'cash' ? 'CASH' : 'UNPAID' },
+        { idempotent: true, message: method === 'cash' ? 'Đã thu tiền mặt.' : 'Đã lập hóa đơn chờ thanh toán.' })
       : await action.send<{ id: string; tableSessionId?: string }>('/orders', payload, { idempotent: true, message: takeaway ? 'Đã gửi món mang về.' :
         atTable ? `Đã thêm món vào ${table?.name} và chuyển bếp.` : 'Đã tạo đơn chờ thanh toán. Mở Đơn hàng để lập hóa đơn.' });
     if (result) {
-      setCart([]); discount.clear(); setCustomer('');
+      setCart([]); discount.clear(); setCustomer(''); setTendered(undefined);
       if ('bill' in result) {
+        if (result.bill.status === 'OPEN') {
+          router.push(`/dashboard/payments?bill=${result.bill.id}`);
+          return;
+        }
         setPrintError(false);
         flushSync(() => setReceipt(result));
         if (result.bill.status === 'PAID') {
@@ -250,6 +258,8 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
       if (takeaway && !currentSession && 'id' in result && result.tableSessionId) router.replace(takeawayMenuHref(result.tableSessionId));
     } else if (!food) void pricing.refetch();
   }
+  const cash = tendered ?? String(total);
+  const cashEnough = Number.isSafeInteger(Number(cash)) && Number(cash) >= total;
   const quantity = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartLink = <a className="plain pos-cart-link" href={atTable || viewedSession ? '#table-order-pane' : '#pos-current-cart'}
     onClick={takeaway ? () => setShowTakeawayOrders(false) : undefined}>
@@ -376,15 +386,17 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
     </>}
     {(!buffet || subtotal > 0) && <div className="list-row pos-total"><strong>{buffet ? t("Tạm tính phụ thu") : atTable ? t("Tạm tính món đang chọn") : t("Tổng tiền")}</strong><strong>{currency.format(total)}</strong></div>}
     {food ? <div className="actions business-filters">
-      <button className="button" disabled={!canCheckout} onClick={() => void checkout(false)}>{takeaway ? t("Gửi đơn mang về") : t("Gửi món vào bàn")}</button>
+      <button className="button" disabled={!canCheckout} onClick={() => void checkout('pending')}>{takeaway ? t("Gửi đơn mang về") : t("Gửi món vào bàn")}</button>
       {atTable && !table && <Link className="plain" href="/dashboard/tables">{t("Về sơ đồ bàn")}</Link>}
     </div> : <form onSubmit={event => submit(event, () => {
-      const button = (event.nativeEvent as SubmitEvent).submitter;
-      void checkout(button?.getAttribute('value') !== 'pending');
+      const method = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+      void checkout(method === 'qr' || method === 'pending' ? method : 'cash');
     })}>
+      {!!cart.length && <CashTender due={total} value={cash} onChange={setTendered}/>}
       <AutoPrintSwitch/>
-      <div className="actions business-filters"><button className="button" disabled={!canCheckout}
+      <div className="actions business-filters"><button className="button" disabled={!canCheckout || !cashEnough}
         value="cash">{t("Thu tiền mặt")}</button>
+        <button className="plain" disabled={!canCheckout || !total} value="qr">{t("Thanh toán QR")}</button>
         <button className="plain" disabled={!canCheckout} value="pending">{t("Tạo đơn chờ thanh toán")}</button></div>
     </form>}
     {action.feedback}{productType !== 'FOOD' && <Link className="plain" href="/dashboard/orders">{serviceCounter ? t("Mở đơn bán hàng") : t("Mở đơn hàng")}</Link>}

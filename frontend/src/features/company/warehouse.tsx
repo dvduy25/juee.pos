@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Plus } from 'lucide-react';
@@ -329,7 +330,7 @@ function ItemForm({ item, save, close, dialog = false }: { item?: Item; save?: (
         <div className="columns"><label>{t("Kích cỡ")}<input name="size" defaultValue={item?.size} maxLength={120}/></label>
           <label>{t("Màu")}<input name="color" defaultValue={item?.color} maxLength={120}/></label></div></>}
       {(retail || ingredient) && !item?.onHand && <label>{t("Hạn sử dụng")}<input name="expiresOn" type="date" max="9999-12-31" defaultValue={item?.expiresOn ?? ''}/></label>}
-      <label>{t("Giá nhập bình quân (đ/đơn vị)")}<input name="unitCost" type="number" min="0" max="1000000000000" step="1" defaultValue={item?.unitCost}/></label>
+      <label>{t("Giá nhập bình quân (đ/đơn vị)")}<MoneyInput name="unitCost" min="0" max="1000000000000" defaultValue={item?.unitCost}/></label>
       <label>{t("Ngưỡng cảnh báo")}<input name="minimum" type="number" min="0" max="999999999.999" step="0.001" defaultValue={(item?.minimum ?? 0) / 1000} required/></label>
       <div className="actions business-filters"><button className="button" disabled={action.pending}>{t("Lưu mặt hàng")}</button>
         {item && <button className="plain" type="button" onClick={close}>{t("Đóng")}</button>}</div>

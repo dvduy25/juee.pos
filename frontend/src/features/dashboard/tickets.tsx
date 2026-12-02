@@ -84,7 +84,7 @@ export function TicketSales() {
         </fieldset>}
         <div className="columns"><label>{t("Tên người mua")}<input name="buyerName" maxLength={120}/></label>
           <label>{t("Số điện thoại")}<input name="buyerPhone" type="tel" maxLength={16} pattern={'[+]?[0-9]{7,15}'}/></label></div>
-        <ServicePaymentField/>
+        <ServicePaymentField due={selected && validQuantity ? selected.currentPrice * guestCount : undefined}/>
         {selected && validQuantity && <div className="list-row pos-total"><span>{t("Tiền cần thu")}<small>{guestCount} {t("khách ×")} {currency.format(selected.currentPrice)}</small></span>
           <strong>{currency.format(selected.currentPrice * guestCount)}</strong></div>}
         <button type="submit" className="button" disabled={!selected || !validQuantity || action.pending}><Ticket size={17}/> {t("Xác nhận đã thu và phát hành")}</button>

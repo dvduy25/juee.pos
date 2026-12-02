@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -116,8 +117,8 @@ function BuffetPackageForm({ pack, known, pending, save, previousRates }: {
     childPrice: amount(form, 'childPrice'), productIds: [...selected.keys()], enabled: form.has('enabled') }))}>
     <label>{t("Tên gói")}<input name="name" defaultValue={pack?.name} maxLength={120} required/></label>
     <div className="form-grid form-grid-business">
-      <label>{t("Người lớn (đ/khách)")}<input type="number" name="adultPrice" min={1} max={1000000000000} defaultValue={pack?.adultPrice ?? previousRates?.adultPrice} required/></label>
-      <label>{t("Trẻ em (đ/khách)")}<input type="number" name="childPrice" min={0} max={1000000000000} defaultValue={pack?.childPrice ?? previousRates?.childPrice ?? 0} required/></label>
+      <label>{t("Người lớn (đ/khách)")}<MoneyInput name="adultPrice" min={1} max={1000000000000} defaultValue={pack?.adultPrice ?? previousRates?.adultPrice} required/></label>
+      <label>{t("Trẻ em (đ/khách)")}<MoneyInput name="childPrice" min={0} max={1000000000000} defaultValue={pack?.childPrice ?? previousRates?.childPrice ?? 0} required/></label>
     </div>
     <label className="check"><input name="enabled" type="checkbox" defaultChecked={pack?.enabled ?? true}/> {t("Cho phép chọn khi mở bàn")}</label>
     <fieldset><legend>{t("Món trong gói ·")} {selected.size} {t("đã chọn")}</legend>

@@ -16,7 +16,7 @@ import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import type { Buffet, BuffetSection } from '@/types/business';
 
 type Menu = { tenant: string; branch: string; mode?: string; table: string; categories: Category[]; products: Product[]; buffet?: boolean; buffetName?: string;
-  section: BuffetSection; orderState: 'UNCONFIGURED' | 'WAITING' | 'PAYMENT' | 'READY'; serviceId?: string };
+  section: BuffetSection; orderState: 'DISABLED' | 'UNCONFIGURED' | 'WAITING' | 'PAYMENT' | 'READY'; serviceId?: string };
 type CartLine = { variantId: string; name: string; options: string; unitPrice: number; quantity: number; modifierIds: string[]; note: string; included: boolean };
 type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: string;
   items: { id: string; name: string; quantity: number; buffetIncluded?: boolean; cancelReason?: string }[]; kitchen: Omit<Preparation, 'id'>[] };
@@ -68,6 +68,7 @@ function DishDetails({ product, add, close, disabled, included }: { product: Pro
   }
   return <dialog ref={dialog} className="guest-dish-dialog card" aria-labelledby="guest-dish-name" onCancel={event => { event.preventDefault(); close(); }}>
     <div className="guest-section-head"><h2 id="guest-dish-name">{product.name}</h2><button className="icon" type="button" onClick={close} aria-label={t("Đóng tùy chọn món")}><X size={21}/></button></div>
+    {product.images?.[0] && <img className="guest-dish-photo" src={product.images[0]} alt={product.name}/>}
     {product.description && <p className="muted">{product.description}</p>}
     <form onSubmit={submit}>
       {product.variants.length > 1 && <label>{t("Phiên bản")}<select value={variantId} onChange={event => { setVariantId(event.target.value); setQuantity(1); }}>
@@ -285,13 +286,14 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
         </div>
       </div>
       {menu?.orderState === 'UNCONFIGURED' && <p className="guest-location-note"><MapPin size={16} aria-hidden="true"/> {t("Chi nhánh chưa bật gọi món qua vị trí. Vui lòng gọi nhân viên.")}</p>}
+      {menu?.orderState === 'DISABLED' && <p className="guest-location-note">{t("Bàn đã tắt thực đơn QR. Vui lòng gọi nhân viên.")}</p>}
       {menu?.orderState === 'WAITING' && <p className="guest-location-note">{t("Bàn chưa mở lượt. Bạn có thể xem thực đơn và gọi nhân viên mở bàn.")}</p>}
       {billFinalized && <p className="guest-location-note">{t("Lượt này đã chốt hóa đơn. Mở Món đã gọi để xem và thanh toán.")}</p>}
       {!feedbackInCart && feedback}
     </header>
     {menuError && <div className="error" role="alert">{menuError} <button type="button" className="plain" onClick={() => setReload(count => count + 1)}>{t("Thử lại")}</button></div>}
     {!menu && menuPending && <div className="skeleton" role="status" aria-label={t("Đang tải thực đơn")}/>}
-    {menu && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
+    {menu && menu.orderState !== 'DISABLED' && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
       {buffet && <div className="guest-categories" role="group" aria-label={t("Thực đơn buffet")}>
         <button className="plain" type="button" aria-pressed={section === 'included'} onClick={() => { setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món trong gói")}</button>
         <button className="plain" type="button" aria-pressed={section === 'extra'} onClick={() => { setSection('extra'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món gọi thêm có tính phí")}</button>
@@ -308,7 +310,9 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           const availableVariants = product.variants.filter(item => !item.paused);
           const pricedVariants = availableVariants.length ? availableVariants : product.variants;
           return <article className="card guest-item" key={product.id}>
-          <DishImage product={product}/><div className="guest-item-body"><h2>{product.name}</h2>
+          <button className="guest-item-preview" type="button" aria-label={t("Xem chi tiết {0}", product.name)}
+            onClick={() => setSelectedId(product.id)}><DishImage product={product}/></button>
+          <div className="guest-item-body"><h2><button className="guest-dish-title" type="button" onClick={() => setSelectedId(product.id)}>{product.name}</button></h2>
             {product.description && <p className="muted">{product.description}</p>}
             <div className="guest-item-price"><strong>{included ? t("Trong gói buffet") : pricedVariants.length ? currency.format(Math.min(...pricedVariants.map(item => salePrice(item)))) : t("Chưa có giá")}</strong>
               {product.variants.length > 0 && !availableVariants.length ? <span className="badge warning">{t("Hết món")}</span> :
@@ -372,7 +376,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           {payment?.error && <p className="error" role="alert">{payment.error}</p>}
         </div>}
     </dialog>}
-    {!!portions && <a className="button guest-cart-bar" href="#guest-cart"><ShoppingBag size={19}/> <span>{t("Giỏ hàng ·")} {portions} {t("phần")}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}</a>}
+    {!!portions && menu?.orderState !== 'DISABLED' && <a className="button guest-cart-bar" href="#guest-cart"><ShoppingBag size={19}/> <span>{t("Giỏ hàng ·")} {portions} {t("phần")}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}</a>}
     {selected && <DishDetails key={selected.id} product={selected} close={() => setSelectedId(undefined)} disabled={busy || !canOrder || cart.length >= 50} included={included}
       add={line => setCart(items => items.length < 50 ? [...items, line] : items)}/>}
   </div></main>;

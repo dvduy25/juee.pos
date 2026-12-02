@@ -13,14 +13,14 @@ export const usesTables = (mode: Branch['mode']) => mode === 'RESTAURANT' || mod
 export const usesMemberships = (mode: Branch['mode']) => mode === 'GYM' || mode === 'POOL';
 export const usesServiceCounter = (mode: Branch['mode']) => usesMemberships(mode) || mode === 'HOTEL' || mode === 'TICKETS';
 export const usesRetail = (mode: Branch['mode']) => mode === 'RETAIL' || mode === 'HYBRID' || usesServiceCounter(mode);
-export type DiningTable = { id: string; name: string; areaId?: string; sessionId?: string; reserved?: boolean;
+export type DiningTable = { id: string; name: string; areaId?: string; sessionId?: string; reserved?: boolean; qrOrdering?: boolean;
   reservation?: { guestName: string; phone?: string; guests: number; arrivesAt: string; note?: string } };
 export type BuffetRates = { adultPrice: number; childPrice: number };
 export type Buffet = BuffetRates & { adults: number; children: number; packageName?: string };
 export type BuffetPackage = BuffetRates & { id: string; name: string; productIds: string[]; enabled: boolean };
 export type BuffetSection = 'included' | 'extra';
 export type DiningSession = { id: string; tableIds: string[]; guestCount?: number; createdAt?: string; paymentRequestedAt?: string; checkoutBillId?: string; buffet?: Buffet; buffetProductIds?: string[] };
-export type TableResponse = { tables: DiningTable[]; areas: { id: string; name: string }[];
+export type TableResponse = { tables: DiningTable[]; areas: { id: string; name: string }[]; pendingBookings?: number;
   sessions: DiningSession[]; buffetPackages?: Pick<BuffetPackage, 'id' | 'name' | 'adultPrice' | 'childPrice'>[] };
 export type KitchenSummary = { totalQuantity: number; dishes: { name: string; quantity: number }[] };
 

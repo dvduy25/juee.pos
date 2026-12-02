@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
@@ -179,8 +180,8 @@ function RateEditor({ path, rate, startingDay, close, saved }: { path: string; r
         <small>{t("Tính đủ đơn giá khi làm đủ thời lượng một ca. Làm ít hơn tính theo tỷ lệ thời gian thực tế. Phần vượt tính tăng ca.")}</small>
       </fieldset>}
       <div className="columns">
-        <label>{t("Lương thường (đ/")}{rateUnit(unit)})<input type="number" name="rate" min={1} max={1000000000000} defaultValue={rate?.rate} required/></label>
-        <label>{t("Tăng ca (đ/giờ)")}<input type="number" name="overtimeRate" min={1} max={1000000000000} defaultValue={rate?.overtimeRate} required/></label>
+        <label>{t("Lương thường (đ/")}{rateUnit(unit)})<MoneyInput name="rate" min={1} max={1000000000000} defaultValue={rate?.rate} required/></label>
+        <label>{t("Tăng ca (đ/giờ)")}<MoneyInput name="overtimeRate" min={1} max={1000000000000} defaultValue={rate?.overtimeRate} required/></label>
       </div>
       {unit === 'HOUR' && <p className="muted">{t("Tăng ca tính sau giờ kết thúc đã xếp cho từng ngày.")}</p>}
       <button type="submit" className="button" disabled={action.pending}>{t("Lưu đơn giá")}</button>

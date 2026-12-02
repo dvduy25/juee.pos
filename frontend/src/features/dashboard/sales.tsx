@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNo
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { createPortal, flushSync } from 'react-dom';
-import { Armchair, ArrowUpRight, Check, CheckCheck, ChefHat, ChevronDown, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
+import { Armchair, ArrowUpRight, CalendarDays, Check, CheckCheck, ChefHat, ChevronDown, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
 import { eventStream } from '@/services/api-client';
 import Link from 'next/link';
 import { amount, currency, date, printReceipt, submit, value } from '@/lib/format';
@@ -19,6 +19,10 @@ import { elapsedTime, isWaitingForService, itemTiming, useOrderClock, type Prepa
 import { RetailOrderEditor, type RetailOrderForEdit } from './retail-order-editor';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 import { sectionTitle } from './navigation';
+import { BookingRequests } from '../company/booking-requests';
+import { MoneyInput } from '@/components/money-input';
+import { CashTender } from './cash-tender';
+import { PaymentQr, type TransferIntent } from './payment-qr';
 
 const orderStatus: Record<string, string> = { PLACED: 'Chờ xác nhận', ACCEPTED: 'Đã nhận', COMPLETED: 'Đã thanh toán', CANCELED: 'Đã hủy' };
 const billStatus: Record<string, string> = { OPEN: 'Chờ thu tiền', PAID: 'Đã thanh toán', VOID: 'Đã hủy', REFUNDED: 'Đã hoàn tiền' };
@@ -31,9 +35,8 @@ type Bill = { id: string; orderIds: string[]; totalAmount: number; paidAmount: n
   discountAmount?: number; promotionName?: string; taxAmount?: number; buffet?: Buffet };
 type TableCart = { orders: Order[]; bills: Bill[]; due: number; subtotal: number; revision: string; pending: number; unservedQuantity: number;
   status: 'OPEN' | 'CLOSED'; takeaway?: boolean; guestCount?: number; checkoutBillId?: string; buffet?: Buffet };
-type Payment = { id: string; method: string; amount: number; refundedAmount: number; paidAt: string; reference?: string };
-type Intent = { id: string; qrUrl: string; reference: string; amount: number; expiresAt: string; bankAccount: { holder: string; account: string } };
-type ActiveTransfer = Pick<Intent, 'id' | 'reference' | 'amount' | 'expiresAt'>;
+type Payment = { id: string; method: string; amount: number; refundedAmount: number; paidAt: string; reference?: string; provider?: string };
+type ActiveTransfer = Pick<TransferIntent, 'id' | 'reference' | 'amount' | 'expiresAt' | 'provider'>;
 type TableQr = { url: string; image: string };
 const shortId = (id: string) => id.slice(-8).toUpperCase();
 
@@ -213,18 +216,25 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
   id: string; tableSessionId?: string; guestCount?: number; visible?: boolean; management?: boolean; cashbook?: boolean;
 }) {
   const { t } = useLanguage();
-  const details = useData<Bill & { orders: Pick<Order, 'id' | 'items' | 'takeaway'>[]; payments: Payment[]; transferIntents?: ActiveTransfer[] }>(
+  const details = useData<Bill & { orders: Pick<Order, 'id' | 'items' | 'takeaway'>[]; payments: Payment[];
+    transferIntents?: ActiveTransfer[]; vnpayAvailable?: boolean }>(
     `/bills/${id}${cashbook ? '?view=cashbook' : ''}`, 6000, visible);
   const { role, root } = useBusiness();
-  const [openedIntent, setIntent] = useState<Intent>();
+  const [openedIntent, setIntent] = useState<TransferIntent>();
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState(false);
   const openBill = useRef<string>(undefined);
-  const paymentAmount = useRef<HTMLInputElement>(null);
+  const [partialAmount, setPartialAmount] = useState('');
+  const [tendered, setTendered] = useState<string>();
   const action = useAction();
   const bill = details.data;
   const intent = openedIntent && bill?.transferIntents?.some(item => item.id === openedIntent.id) ? openedIntent : undefined;
   const due = bill ? bill.totalAmount - bill.paidAmount : 0;
+  const vnpayPending = bill?.transferIntents?.find(item => item.provider === 'VNPAY');
+  const target = vnpayPending?.amount ?? (partialAmount ? Number(partialAmount) : due);
+  const validTarget = Number.isSafeInteger(target) && target > 0 && target <= due;
+  const cash = tendered ?? String(target);
+  const cashEnough = Number.isSafeInteger(Number(cash)) && Number(cash) >= target;
   const paymentSession = tableSessionId ?? bill?.tableSessionId;
   const collect = !cashbook && !management && ['OWNER', 'MANAGER', 'CASHIER'].includes(role) &&
     (!bill?.tableSessionId || bill.tableSessionId === tableSessionId || bill.tableSessionClosed);
@@ -277,41 +287,51 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
       {!cashbook && !management && !tableSessionId && bill.tableSessionId && !bill.tableSessionClosed && bill.status === 'OPEN' && role !== 'ACCOUNTANT' &&
         <Link className="button no-print" href={takeaway ? takeawayMenuHref(bill.tableSessionId) : `/dashboard/tables?session=${bill.tableSessionId}`}>
           {takeaway ? t("Mở đơn mang về để thu tiền") : t("Mở bàn để thu tiền")}</Link>}
-      {bill.status === 'OPEN' && collect && <form className="no-print bill-collect" onSubmit={event => submit(event, (form, element) => {
+      {bill.status === 'OPEN' && collect && <form className="no-print bill-collect" onSubmit={event => submit(event, () => {
         const method = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
-        const paid = amount(form, 'amount');
-        if (method === 'transfer') {
-          void action.send<Intent>(`/bills/${id}/payment-intents`, { amount: paid, tableSessionId: paymentSession }, { idempotent: true, message: 'Đã tạo QR chờ xác nhận.' }).then(result => { if (result) setIntent(result); });
-        } else {
-          void action.send(`/bills/${id}/payments`, { method: 'CASH', amount: paid, tableSessionId: paymentSession }, { idempotent: true, reset: element }).then(result => { if (result) setIntent(undefined); });
+        if (!validTarget) return;
+        if (method === 'transfer' || method === 'vnpay') {
+          void action.send<TransferIntent>(`/bills/${id}/payment-intents`, { amount: target, tableSessionId: paymentSession,
+            provider: method === 'vnpay' ? 'VNPAY' : 'VIETQR' }, { idempotent: true, message: 'Đã tạo QR chờ xác nhận.' })
+            .then(result => { if (result) setIntent(result); });
+        } else if (!vnpayPending && cashEnough) {
+          void action.send(`/bills/${id}/payments`, { method: 'CASH', amount: target, tableSessionId: paymentSession }, { idempotent: true })
+            .then(result => { if (result) { setIntent(undefined); setTendered(undefined); setPartialAmount(''); } });
         }
       })}>
-        <label>{t("Số tiền thu (đ)")}<input ref={paymentAmount} key={due} name="amount" type="number" min="1" max={due} defaultValue={due} required/></label>
+        {vnpayPending ? <p className="muted">{t("Đang chờ VNPAY xác nhận")} · {currency.format(vnpayPending.amount)}</p> :
+          <CashTender due={validTarget ? target : due} value={cash} onChange={setTendered}/>}
         <AutoPrintSwitch/>
-        <div className="actions business-filters"><button className="button" disabled={action.pending} value="cash">{t("Xác nhận tiền mặt")}</button>
-          <button className="plain" disabled={action.pending} value="transfer">{t("Tạo QR chuyển khoản")}</button></div>
+        <div className="actions business-filters">
+          {!vnpayPending && <>
+            <button className="button" disabled={action.pending || !validTarget || !cashEnough} value="cash">{t("Xác nhận tiền mặt")}</button>
+            <button className="plain" disabled={action.pending || !validTarget} value="transfer">{t("Tạo QR chuyển khoản")}</button>
+          </>}
+          {(bill.vnpayAvailable || vnpayPending) && <button className="plain"
+            disabled={action.pending || !validTarget || target < 5000} value="vnpay">{t(vnpayPending ? "Mở lại QR VNPAY" : "Tạo QR VNPAY")}</button>}
+        </div>
       </form>}
-      {bill.status === 'OPEN' && collect && paymentSession && due > 1 && <details className="business-details no-print"><summary>{t("Chia đều số tiền còn lại")}</summary>
-        <form onSubmit={event => submit(event, form => {
+      {bill.status === 'OPEN' && collect && !vnpayPending && due > 1 && <details className="business-details no-print"><summary>{t("Thanh toán một phần")}</summary>
+        <label>{t("Số tiền muốn thu (đ)")}<MoneyInput min={1} max={due} value={partialAmount} placeholder={String(due)}
+          onAmountChange={next => { setPartialAmount(next); setTendered(undefined); }}/></label>
+        {paymentSession && <form onSubmit={event => submit(event, form => {
           const shares = amount(form, 'shares');
-          if (!paymentAmount.current || !Number.isInteger(shares) || shares < 2 || shares > Math.min(due, 100)) return;
-          paymentAmount.current.value = String(Math.ceil(due / shares));
-          paymentAmount.current.focus();
+          if (!Number.isInteger(shares) || shares < 2 || shares > Math.min(due, 100)) return;
+          setPartialAmount(String(Math.ceil(due / shares)));
+          setTendered(undefined);
         })}>
           <label>{t("Số phần")}<input name="shares" type="number" min={2} max={Math.min(100, due)} defaultValue={Math.min(100, due, Math.max(2, guestCount ?? 2))} required/></label>
           <button className="plain" disabled={action.pending}>{t("Điền số tiền một phần")}</button>
-        </form></details>}
+        </form>}</details>}
       {intent && bill.status === 'OPEN' && <div className="qr-block no-print">
-        <img src={intent.qrUrl} alt={t("Mã VietQR chuyển khoản")} referrerPolicy="no-referrer" width={192} height={192}/>
-        <p><strong>{currency.format(intent.amount)}</strong> · {intent.bankAccount.holder} · {intent.bankAccount.account}</p>
-        <p>{t("Nội dung")} <strong>{intent.reference}</strong> {t("· Hết hạn")} {date(intent.expiresAt)}</p>
-        <form onSubmit={event => submit(event, form => {
+        <PaymentQr key={intent.id} intent={intent} billId={id}/>
+        {intent.provider !== 'VNPAY' && <form onSubmit={event => submit(event, form => {
           void action.send(`/bills/${id}/payments`, { method: 'TRANSFER', tableSessionId: paymentSession, intentId: intent.id, bankReference: value(form, 'reference') },
             { idempotent: true, message: 'Đã xác nhận chuyển khoản.' }).then(result => { if (result) setIntent(undefined); });
         })}><label>{t("Mã giao dịch trong sao kê")}<input name="reference" maxLength={120} required/></label>
-          <button className="button" disabled={action.pending}>{t("Xác nhận sau khi đã nhận tiền")}</button></form>
+          <button className="button" disabled={action.pending}>{t("Xác nhận sau khi đã nhận tiền")}</button></form>}
       </div>}
-      {bill.status === 'OPEN' && collect && bill.transferIntents?.filter(item => item.id !== intent?.id && item.amount <= due).map(item =>
+      {bill.status === 'OPEN' && collect && bill.transferIntents?.filter(item => item.provider !== 'VNPAY' && item.id !== intent?.id && item.amount <= due).map(item =>
         <details className="business-details no-print" key={item.id}><summary>{t("QR chờ đối soát ·")} {item.reference} · {currency.format(item.amount)}</summary>
           <form onSubmit={event => submit(event, (form, element) => void action.send(`/bills/${id}/payments`, {
             method: 'TRANSFER', tableSessionId: paymentSession, intentId: item.id, bankReference: value(form, 'reference'),
@@ -324,7 +344,7 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
         <form onSubmit={event => submit(event, form => void action.send(`/bills/${id}/void`, { reason: value(form, 'reason') }))}>
           <label>{t("Lý do")}<input name="reason" required maxLength={120}/></label><button className="plain" disabled={action.pending}>{t("Xác nhận hủy hóa đơn")}</button></form></details>}
       {bill.payments.map(payment => <div key={payment.id}>
-        <div className="list-row"><div><strong>{payment.method === 'CASH' ? t("Tiền mặt") : t("Chuyển khoản")} · {currency.format(payment.amount)}</strong>
+        <div className="list-row"><div><strong>{payment.provider === 'VNPAY' ? 'VNPAY' : payment.method === 'CASH' ? t("Tiền mặt") : t("Chuyển khoản")} · {currency.format(payment.amount)}</strong>
           <small>{date(payment.paidAt)} {payment.reference}</small></div>
           {!!payment.refundedAmount && <span>{t("Hoàn")} {currency.format(payment.refundedAmount)}</span>}</div>
         {approve && ['PAID', 'OPEN'].includes(bill.status) && payment.refundedAmount < payment.amount && <details className="business-details no-print"><summary>{t("Ghi nhận hoàn tiền")}</summary>
@@ -339,7 +359,7 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
               amount: refundAmount, reason: value(form, 'reason'), ...(returnLines.length ? { returnLines } : {}),
             }, { idempotent: true, reset: element, message: 'Đã ghi nhận hoàn tiền.' });
           })}>
-            <label>{t("Số tiền (đ)")}<input name="amount" type="number" min="1" max={payment.amount - payment.refundedAmount} required/></label>
+            <label>{t("Số tiền (đ)")}<MoneyInput name="amount" min="1" max={payment.amount - payment.refundedAmount} required/></label>
             <label>{t("Lý do")}<input name="reason" required maxLength={120}/></label>
             {returnableItems.length > 0 && <fieldset className="business-details">
               <legend>{t("Số lượng hàng nhận lại")}</legend>
@@ -362,7 +382,7 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
         <div className="list-row"><span>{t("Đã thu ròng")}</span><strong>{currency.format(bill.paidAmount)}</strong></div>
         {bill.status === 'OPEN' && <div className="list-row"><span>{t("Còn phải thu")}</span><strong>{currency.format(due)}</strong></div>}
         {bill.payments.map(payment => <div key={payment.id} className="list-row">
-          <span>{payment.method === 'CASH' ? t("Tiền mặt") : t("Chuyển khoản")}<small>{date(payment.paidAt)} {payment.reference}</small></span>
+          <span>{payment.provider === 'VNPAY' ? 'VNPAY' : payment.method === 'CASH' ? t("Tiền mặt") : t("Chuyển khoản")}<small>{date(payment.paidAt)} {payment.reference}</small></span>
           <strong>{currency.format(payment.amount)}</strong>
         </div>)}
       </div>, document.body)}
@@ -438,6 +458,7 @@ function TableDirectory() {
   const query = useData<TableResponse>('/tables', 6000);
   const [area, setArea] = useState('');
   const [filter, setFilter] = useState('');
+  const [bookingOpen, setBookingOpen] = useState(false);
   const selectedTable = query.data?.tables.find(table => highlightedTable ? table.id === highlightedTable : requestedSession && table.sessionId === requestedSession);
   const selectedHref = selectedTable && tableMenuHref(selectedTable);
   const sessions = new Map(query.data?.sessions.map(item => [item.id, item]));
@@ -460,7 +481,15 @@ function TableDirectory() {
       <select aria-label={t("Khu vực")} value={area} onChange={event => setArea(event.target.value)}><option value="">{t("Mọi khu vực")}</option>
         {query.data.areas.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
     </div>}
-    <Link className="plain takeaway-table-link" href={takeawayMenuHref()}><ShoppingBag size={17} aria-hidden="true"/> {t("Tạo đơn mang về")}</Link>
+    <div className="actions">
+      <Link className="plain takeaway-table-link" href={takeawayMenuHref()}><ShoppingBag size={17} aria-hidden="true"/> {t("Tạo đơn mang về")}</Link>
+      <button className="plain table-booking-toggle" type="button" aria-expanded={bookingOpen} onClick={() => setBookingOpen(open => !open)}
+        aria-label={query.data?.pendingBookings ? t("Khách đặt bàn · {0} yêu cầu đang chờ", query.data.pendingBookings) : undefined}>
+        <CalendarDays size={17} aria-hidden="true"/> {t("Khách đặt bàn")}
+        {!!query.data?.pendingBookings && <span className="table-booking-dot" aria-hidden="true"/>}
+      </button>
+    </div>
+    {bookingOpen && query.data && <BookingRequests deskTables={query.data.tables} onReview={() => void query.refetch()}/>}
     {!!query.data?.tables.length && !visible?.length && <p className="muted">{t("Không có bàn phù hợp.")}</p>}
     <div className="table-floor">{visible?.map(({ table, session, state, duration }) => <Link className="table-card" key={table.id}
       href={tableMenuHref(table)} data-state={state.key}>
@@ -610,6 +639,9 @@ export function TableService({ table, service, tables, currentSession, unsentIte
       {qr.error && <small role="status">{t("Chưa tải được QR")}</small>}
     </div>
     <div className="actions table-service-actions">
+      <label className="check"><input type="checkbox" role="switch" checked={table.qrOrdering ?? !!session} disabled={action.pending}
+        onChange={event => void action.send(`/tables/${table.id}/qr-ordering`, { enabled: event.target.checked }, { method: 'PATCH' })}/>
+        {t("Khách tự gọi món qua QR")}</label>
       {qr.data && <a className="plain" href={qr.data.image} download={`juee-qr-${table.id}.svg`}>{t("Tải QR")}</a>}
       {(session || !staffMode || qr.data || qr.error) &&
         <button type="button" className="plain" onClick={() => setDetails(true)}>{t("Thông tin bàn")}</button>}
@@ -714,7 +746,9 @@ export function TableDiscounts() {
       <div className="form-grid form-grid-business">
         <label>{t("Mã")}<input name="code" maxLength={30} required readOnly={!!editing} defaultValue={editing?.code}/></label>
         <label>{t("Loại giảm")}<select value={kind} onChange={event => setKind(event.target.value)}><option value="PERCENT">{t("Theo phần trăm")}</option><option value="FIXED">{t("Số tiền cố định")}</option></select></label>
-        <label>{kind === 'PERCENT' ? t("Mức giảm (%)") : t("Mức giảm (đ)")}<input name="discountValue" type="number" min={1} max={kind === 'PERCENT' ? 100 : 1e12} required defaultValue={editing?.value}/></label>
+        <label>{kind === 'PERCENT' ? t("Mức giảm (%)") : t("Mức giảm (đ)")}{kind === 'PERCENT' ?
+          <input key={kind} name="discountValue" type="number" min={1} max={100} required defaultValue={editing?.value}/> :
+          <MoneyInput key={kind} name="discountValue" min={1} max={1e12} required defaultValue={editing?.value}/>}</label>
       </div>
       <label className="check"><input type="checkbox" name="enabled" defaultChecked={editing?.enabled ?? true}/> {t("Cho phép áp dụng")}</label>
       <button className="button" disabled={action.pending}>{t("Lưu mã")}</button>

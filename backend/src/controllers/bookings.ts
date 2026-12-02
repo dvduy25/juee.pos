@@ -6,8 +6,8 @@ import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
-import { access, type Scope } from '../middleware/business-access';
-import { BookingRequest, Branch, Subscription, Tenant, bookingRequestStates } from '../models';
+import { access, assertRestaurantMode, logChange, recordEvent, type Scope } from '../middleware/business-access';
+import { BookingRequest, Branch, DiningTable, Subscription, Tenant, bookingRequestStates } from '../models';
 import { bookingCoverPath, readBookingCover, serveBookingCover } from '../services/booking-cover';
 import { productImageLimits } from '../services/product-image';
 import { idempotent } from '../services/sales';
@@ -32,6 +32,7 @@ const bookingInput = z.object({
 const queueQuery = z.object({
   status: z.enum(bookingRequestStates).default('PENDING'),
   page: z.coerce.number().int().min(1).max(1000).default(1),
+  desk: z.literal('1').optional(),
 }).strict();
 
 async function bookingScope(rawStore: string, rawBranch: string): Promise<Scope> {
@@ -105,11 +106,12 @@ export class PublicBookingsController {
 export class BookingRequestsController {
   @Get()
   async list(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Query() query: unknown) {
-    const { scope, tenant, branch } = await access(req, tenantId, branchId, 'bookings.manage');
-    const { status, page } = read(queueQuery, query);
+    const { status, page, desk } = read(queueQuery, query);
+    const { scope, tenant, branch } = await access(req, tenantId, branchId, desk ? 'bookings.serve' : 'bookings.manage');
+    if (desk) assertRestaurantMode(branch.mode);
     const items = await BookingRequest.find({ ...scope, status })
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1)
-      .select('guestName phone startsAt endsAt partySize note createdAt').lean();
+      .select('guestName phone startsAt endsAt partySize note createdAt tableId').lean();
     const bookingPath = `/dat-truoc/${tenant.bookingSlug ?? scope.tenantId}/${branch.bookingSlug ?? scope.branchId}`;
     return { enabled: !!branch.onlineBookingEnabled, bookingPath, coverVersion: branch.bookingCoverVersion,
       items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
@@ -162,13 +164,25 @@ export class BookingRequestsController {
   async review(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string,
     @Param('id') id: string, @Body() body: unknown) {
     verifyOrigin(req);
-    const { status } = read(z.object({ status: z.enum(['CONFIRMED', 'DECLINED']) }).strict(), body);
+    const { status, tableId } = read(z.object({ status: z.enum(['CONFIRMED', 'DECLINED']), tableId: objectId.optional() })
+      .strict().refine(value => !value.tableId || value.status === 'CONFIRMED'), body);
+    const desk = req.query.desk === '1';
     return transaction(async session => {
-      const { scope, actorId } = await access(req, tenantId, branchId, 'bookings.manage', session);
+      const { scope, branch, actorId } = await access(req, tenantId, branchId, desk ? 'bookings.serve' : 'bookings.manage', session);
+      if (desk || tableId) assertRestaurantMode(branch.mode);
       const booking = await BookingRequest.findOneAndUpdate({ ...scope, _id: read(objectId, id), status: 'PENDING' },
-        { $set: { status, reviewedBy: actorId } }, { session, returnDocument: 'after' }).select('status').lean();
+        { $set: { status, reviewedBy: actorId, ...(tableId ? { tableId } : {}) } },
+        { session, returnDocument: 'after' }).select('status guestName phone partySize startsAt note tableId').lean();
       if (!booking) throw new ConflictException('Yêu cầu này đã được xử lý hoặc không còn khả dụng.');
-      return booking;
+      if (tableId) {
+        const table = await DiningTable.findOneAndUpdate({ ...scope, _id: tableId, sessionId: null, reserved: { $ne: true } },
+          { $set: { reserved: true, reservation: { guestName: booking.guestName, phone: booking.phone, guests: booking.partySize,
+            arrivesAt: booking.startsAt, note: booking.note?.slice(0, 240) } } }, { session }).select('_id').lean();
+        if (!table) throw new ConflictException('Bàn này không còn trống. Hãy chọn bàn khác.');
+        await logChange(scope, actorId, 'TABLE_RESERVATION', table._id, session, { bookingId: id });
+        await recordEvent(scope, 'table.updated', table._id, session);
+      }
+      return { id: String(booking._id), status, tableId };
     });
   }
 }

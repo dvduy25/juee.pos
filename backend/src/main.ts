@@ -20,6 +20,7 @@ import { CatalogController, ProductImagesController } from './controllers/catalo
 import { SalesController } from './controllers/sales';
 import { GuestController, RestaurantController } from './controllers/restaurant';
 import { PaymentWebhookController } from './controllers/payment-webhook';
+import { VnpayController, VnpaySettingsController } from './controllers/vnpay';
 import { RealtimeController } from './sockets/realtime';
 import { OperationsController } from './controllers/operations';
 import { MemberKioskController, MembersController } from './controllers/members';
@@ -78,7 +79,7 @@ class PublicPlansController {
   published() { return publishedPlans(); }
 }
 
-@Module({ controllers: [HealthController, AuthController, AdminAuthController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController] })
+@Module({ controllers: [HealthController, AuthController, AdminAuthController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
 class AppModule {}
 
 async function main() {

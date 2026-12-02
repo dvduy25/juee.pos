@@ -8,6 +8,7 @@ import { api } from '@/services/api-client';
 import { usesTables, type Branch, type Membership } from '@/types/business';
 import { branchNames } from './navigation';
 import { BranchLocationFields, readBranchLocation } from './branch-location';
+import { VnpaySettings } from './vnpay-settings';
 
 export function BranchSettings({ member, branches, onCreate, embedded = false }: {
   member: Membership; branches: Branch[]; onCreate?: () => void; embedded?: boolean;
@@ -41,6 +42,7 @@ function BranchManagement({ tenantId, membership, branches }: { tenantId: string
   const [action, setAction] = useState<{ type: 'rename' | 'create' } | { type: 'edit'; branch: Branch }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [vnpay, setVnpay] = useState<Branch>();
   const owner = membership.role === 'OWNER';
   const canEdit = owner || membership.role === 'MANAGER';
   const root = `/tenants/${tenantId}`;
@@ -80,6 +82,7 @@ function BranchManagement({ tenantId, membership, branches }: { tenantId: string
       <div><strong>{branch.name}</strong>{usesTables(branch.mode) && <small>{branch.location ?
         t("Phạm vi gọi món QR {0} m", branch.location.radiusMeters) : t("Chưa ghim vị trí gọi món QR")}</small>}</div>
       <div className="actions"><span className="badge">{t(branchNames[branch.mode])}</span>
+        {owner && <button type="button" className="plain" onClick={() => setVnpay(branch)}>VNPAY</button>}
         {canEdit && <button className="plain" disabled={pending} onClick={() => { setError(''); setAction({ type: 'edit', branch }); }}>{t("Chỉnh sửa")}</button>}</div>
     </div>)}
     {owner && <div className="actions">
@@ -102,5 +105,6 @@ function BranchManagement({ tenantId, membership, branches }: { tenantId: string
       <div className="actions"><button className="button" disabled={pending}>{pending ? t("Đang lưu…") : t("Lưu")}</button>
         <button type="button" className="plain" disabled={pending} onClick={() => setAction(undefined)}>{t("Hủy")}</button></div>
     </form>}
+    {owner && vnpay && <VnpaySettings key={vnpay.id} path={`${root}/branches/${vnpay.id}/vnpay`} branch={vnpay.name} close={() => setVnpay(undefined)}/>}
   </>;
 }

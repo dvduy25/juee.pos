@@ -10,7 +10,7 @@ import { scopedRoute } from '../routes/branch';
 import { found, mongoId } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { Bill, BuffetPackage, Category, DiningArea, DiningTable, GuestSession, KitchenTicket, Order, Product, TableSession, Tenant, Branch, OutboxEvent } from '../models';
+import { Bill, BookingRequest, BuffetPackage, Category, DiningArea, DiningTable, GuestSession, KitchenTicket, Order, Product, TableSession, Tenant, Branch, OutboxEvent } from '../models';
 import { finishPaidTable, idempotent, makeBill, orderKitchen, placeOrder, releaseTables, transferQr } from '../services/sales';
 import { amount, discountCode, lineSchema, pageSchema } from '../validators/sales';
 import { guestLocation, requireGuestLocation } from '../validators/order-location';
@@ -73,6 +73,9 @@ async function authorizedGuest(rawAuthorization: string | undefined, session?: C
   const branch = found(await Branch.findOne({ tenantId: scope.tenantId, _id: scope.branchId }).session(session ?? null).lean());
   await requireBusinessAvailable(scope.tenantId, session, !!session);
   assertRestaurantMode(branch.mode);
+  if (guest.tableId && !await DiningTable.exists({ ...scope, _id: guest.tableId, qrOrdering: { $ne: false } }).session(session ?? null)) {
+    throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
+  }
   return { guest, tableSession, scope, branch };
 }
 
@@ -82,12 +85,13 @@ export class RestaurantController {
   async tables(@Req() req: Request, @Param() route: Route) {
     const { scope, branch } = await access(req, route.tenantId, route.branchId, 'tables.serve');
     assertRestaurantMode(branch.mode);
-    const [tables, areas, sessions, buffetPackages] = await Promise.all([
+    const [tables, areas, sessions, buffetPackages, pendingBookings] = await Promise.all([
       DiningTable.find(scope).sort('name').lean(), DiningArea.find(scope).sort('name').lean(),
       TableSession.find({ ...scope, status: 'OPEN', takeaway: { $ne: true } }).select('tableIds paymentRequestedAt checkoutBillId guestCount buffet buffetProductIds createdAt').lean(),
       BuffetPackage.find({ ...scope, enabled: true }).select('name adultPrice childPrice').sort('name _id').lean(),
+      BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),
     ]);
-    return { tables, areas, sessions, buffetPackages };
+    return { tables, areas, sessions, buffetPackages, pendingBookings };
   }
 
   @Get('takeaway-sessions')
@@ -258,6 +262,22 @@ export class RestaurantController {
       await logChange(scope, actorId, 'TABLE_UPDATE', table._id, session);
       await recordEvent(scope, 'table.updated', table._id, session);
       return table.toObject();
+    });
+  }
+
+  @Patch('tables/:id/qr-ordering')
+  async setQrOrdering(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    const { enabled } = read(z.object({ enabled: z.boolean() }).strict(), body);
+    return transaction(async session => {
+      const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'tables.serve', session);
+      assertRestaurantMode(branch.mode);
+      const table = found(await DiningTable.findOneAndUpdate({ ...scope, _id: identifier(route.id) }, { $set: { qrOrdering: enabled } },
+        { session, returnDocument: 'after' }).lean());
+      if (!enabled && table.sessionId) await GuestSession.deleteMany({ ...scope, tableSessionId: table.sessionId,
+        $or: [{ tableId: table._id }, { tableId: null }] }, { session });
+      await logChange(scope, actorId, 'TABLE_QR_ORDERING', table._id, session, { enabled });
+      await recordEvent(scope, 'table.updated', table._id, session);
+      return { enabled };
     });
   }
 
@@ -561,6 +581,8 @@ export class GuestController {
     const { table, tenant, branch, scope } = await tableContext(route.tenantId, route.token);
     const { page, categoryId, q, section } = read(z.object({ page: pageSchema, categoryId: objectId.optional(), q: z.string().trim().max(100).optional(),
       section: z.enum(['included', 'extra']).default('included') }), query);
+    const header = { tenant: tenant.name, branch: branch.name, mode: branch.mode, table: table.name, section };
+    if (table.qrOrdering === false) return { ...header, categories: [], products: [], orderState: 'DISABLED' };
     const service = table.sessionId ? await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', tableIds: table._id })
       .select('buffet buffetProductIds checkoutBillId').lean() : undefined;
     const [products, categories] = await Promise.all([
@@ -573,25 +595,44 @@ export class GuestController {
       sku: undefined, barcode: undefined, attributes: { size: variant.attributes?.size },
       basePrice: included ? 0 : variant.basePrice, branchPrice: included ? undefined : variant.branchPrice,
     })) }));
-    return { tenant: tenant.name, branch: branch.name, mode: branch.mode, table: table.name, categories, products: menu,
-      buffet: !!service?.buffet, buffetName: service?.buffet?.packageName, section,
-      orderState: !branch.location ? 'UNCONFIGURED' : !service ? 'WAITING' : service.checkoutBillId ? 'PAYMENT' : 'READY',
+    return { ...header, categories, products: menu,
+      buffet: !!service?.buffet, buffetName: service?.buffet?.packageName,
+      orderState: !branch.location ? 'UNCONFIGURED' : service?.checkoutBillId ? 'PAYMENT' :
+        service || (table.qrOrdering === true && !table.reserved) ? 'READY' : 'WAITING',
       serviceId: service?._id.toString() };
   }
 
   @Post('sessions/:tenantId/:token')
   async join(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
     const { position } = read(z.object({ position: guestLocation }).strict(), body);
-    const { table, scope, branch } = await tableContext(route.tenantId, route.token);
+    const { table: original, scope, branch } = await tableContext(route.tenantId, route.token);
     requireGuestLocation(branch.location, position);
-    if (!table.sessionId) throw new UnauthorizedException('Bàn chưa mở lượt phục vụ.');
-    const service = await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', checkoutBillId: null, tableIds: table._id,
-      takeaway: { $ne: true } }).lean();
-    if (!service) throw new UnauthorizedException('Bàn chưa có lượt gọi món hoặc đã chốt hóa đơn.');
-    const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 2 * 3600000);
-    await GuestSession.create({ ...scope, tableSessionId: service._id, tokenHash: hash(token), expiresAt });
-    return { token, expiresAt, serviceId: service._id.toString() };
+    return transaction(async session => {
+      await requireBusinessAvailable(scope.tenantId, session, true);
+      if (!(await Tenant.updateOne({ _id: scope.tenantId, locked: { $ne: true } }, { $set: { branchWriteToken: randomUUID() } }, { session })).matchedCount) {
+        throw new ForbiddenException();
+      }
+      const currentBranch = found(await Branch.findOne({ tenantId: scope.tenantId, _id: scope.branchId }).session(session).lean());
+      assertRestaurantMode(currentBranch.mode);
+      requireGuestLocation(currentBranch.location, position);
+      const table = found(await DiningTable.findOne({ ...scope, _id: original._id }).session(session));
+      if (table.qrOrdering === false) throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
+      if (!table.sessionId) {
+        if (!table.qrOrdering || table.reserved) throw new UnauthorizedException('Bàn chưa mở lượt phục vụ.');
+        const service = await TableSession.insertOne({ ...scope, tableIds: [table._id], status: 'OPEN', guestCount: 1 }, { session });
+        table.sessionId = service._id;
+        await table.save({ session });
+        await logChange(scope, undefined, 'TABLE_OPEN_QR', service._id, session);
+        await recordEvent(scope, 'table.updated', table._id, session);
+      }
+      const service = await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', checkoutBillId: null, tableIds: table._id,
+        takeaway: { $ne: true } }).session(session).lean();
+      if (!service) throw new UnauthorizedException('Bàn chưa có lượt gọi món hoặc đã chốt hóa đơn.');
+      const token = randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + 2 * 3600000);
+      await GuestSession.insertOne({ ...scope, tableId: table._id, tableSessionId: service._id, tokenHash: hash(token), expiresAt }, { session });
+      return { token, expiresAt, serviceId: service._id.toString() };
+    });
   }
 
   @Post('orders')

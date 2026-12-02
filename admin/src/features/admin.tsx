@@ -276,6 +276,25 @@ function Directory({ section, initial }: { section: string; initial: AdminFilter
   </>;
 }
 
+function VndInput({ name, initial = '', required, positive }: { name: string; initial?: string; required?: boolean; positive?: boolean }) {
+  const group = (value: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return <input name={name} type="text" inputMode="numeric" defaultValue={group(initial)} required={required}
+    pattern={positive ? '[1-9][0-9]{0,2}(?:[.][0-9]{3}){0,4}' : '[0-9]{1,3}(?:[.][0-9]{3}){0,4}'}
+    onInput={event => {
+      const field = event.currentTarget;
+      if (!/^[0-9.\s]*$/.test(field.value)) return;
+      const before = field.value.slice(0, field.selectionStart ?? field.value.length).replace(/\D/g, '').length;
+      const formatted = group(field.value.replace(/\D/g, ''));
+      let position = 0;
+      let digits = before;
+      while (position < formatted.length && digits > 0) {
+        if (formatted[position++] !== '.') digits--;
+      }
+      field.value = formatted;
+      field.setSelectionRange(position, position);
+    }}/>;
+}
+
 function ActionDialog({ action, plans, close, done }: { action: AdminAction; plans: Row[]; close: () => void; done: () => void }) {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -291,9 +310,10 @@ function ActionDialog({ action, plans, close, done }: { action: AdminAction; pla
     if (submitting.current) return;
     const form = new FormData(event.currentTarget);
     const text = (key: string) => String(form.get(key) ?? '');
+    const money = (key: string) => text(key).replaceAll('.', '');
     const body: Record<string, unknown> = { ...action.data, reason: text('reason') };
     if (action.fields === 'invoice' || action.fields === 'activate') body.reference = text('reference');
-    if (action.fields === 'invoice') body.amountVnd = text('amountVnd');
+    if (action.fields === 'invoice') body.amountVnd = money('amountVnd');
     if (action.fields === 'notification') {
       body.title = text('title'); body.body = text('body'); body.kind = text('kind');
       body.target = target === 'all' ? { type: target } : { type: target, id: text('targetId') };
@@ -307,7 +327,7 @@ function ActionDialog({ action, plans, close, done }: { action: AdminAction; pla
     if (action.fields === 'plan') {
       if (!row) body.code = text('code');
       body.name = text('name'); body.description = text('description'); body.published = form.has('published');
-      body.revision = { monthlyVnd: text('monthlyVnd'), yearlyVnd: text('yearlyVnd') || undefined, maxBranches: Number(text('maxBranches')),
+      body.revision = { monthlyVnd: money('monthlyVnd'), yearlyVnd: money('yearlyVnd') || undefined, maxBranches: Number(text('maxBranches')),
         maxStaff: Number(text('maxStaff')), maxQrTables: Number(text('maxQrTables')),
         features: text('features').split(',').map(part => part.trim()).filter(Boolean) };
     }
@@ -324,8 +344,8 @@ function ActionDialog({ action, plans, close, done }: { action: AdminAction; pla
         {!row && <label>Mã gói<input name="code" pattern="[A-Z][A-Z0-9_]{1,29}" required/></label>}
         <label>Tên<input name="name" defaultValue={row?.name} required maxLength={120}/></label>
         <label>Mô tả<textarea name="description" defaultValue={row?.description} maxLength={1000}/></label>
-        <label>Giá tháng (VNĐ)<input name="monthlyVnd" pattern="[0-9]{1,15}" defaultValue={revision?.monthlyVnd ?? '0'} required/></label>
-        <label>Giá năm (VNĐ)<input name="yearlyVnd" pattern="[0-9]{1,15}" defaultValue={revision?.yearlyVnd}/></label>
+        <label>Giá tháng (VNĐ)<VndInput name="monthlyVnd" initial={revision?.monthlyVnd ?? '0'} required/></label>
+        <label>Giá năm (VNĐ)<VndInput name="yearlyVnd" initial={revision?.yearlyVnd}/></label>
         <div className="form-grid">
           <label>Chi nhánh<input type="number" name="maxBranches" min={1} defaultValue={revision?.maxBranches ?? 1} required/></label>
           <label>Nhân sự<input type="number" name="maxStaff" min={0} defaultValue={revision?.maxStaff ?? 2} required/></label>
@@ -336,7 +356,7 @@ function ActionDialog({ action, plans, close, done }: { action: AdminAction; pla
       </>}
       {action.fields === 'invoice' && <>
         <label>Mã giao dịch đối soát<input name="reference" required maxLength={120}/></label>
-        <label>Số tiền thực nhận (VNĐ)<input name="amountVnd" pattern="[1-9][0-9]{0,14}" required/></label>
+        <label>Số tiền thực nhận (VNĐ)<VndInput name="amountVnd" required positive/></label>
       </>}
       {action.fields === 'activate' && row?.requestedPlanVersion && <>
         <p>Gói {row.requestedPlanVersion.plan?.name} · {vnd.format(BigInt(row.requestedPlanVersion.monthlyVnd))} cho 30 ngày.</p>

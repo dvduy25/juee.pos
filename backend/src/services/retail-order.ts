@@ -6,7 +6,7 @@ import { Bill, Order, Payment, PaymentIntent } from '../models';
 import { found } from '../utils/db';
 import type { editRetailOrderInput } from '../validators/sales';
 import { requireDiscountCode, retailAmounts, retailPricing } from './retail';
-import { issueOrderStock, prepareOrderItems, restoreOrderStock } from './sales';
+import { issueOrderStock, prepareOrderItems, requireNoVnpayPayment, restoreOrderStock } from './sales';
 import { sliceStockLots } from './stock-lots';
 import { warehouseRetailCancelReturn, warehouseRetailEditReturn } from './warehouse';
 
@@ -40,6 +40,7 @@ export async function unpaidRetailBill(scope: Scope, order: OrderDocument, sessi
   if (!editableRetailBill(bill, order._id) || await Payment.exists({ ...scope, billId: bill._id }).session(session)) {
     throw new ConflictException('Chỉ sửa hoặc hủy hóa đơn bán lẻ chưa thu tiền. Khoản đã thu được xử lý trong Hóa đơn và hoàn tiền.');
   }
+  await requireNoVnpayPayment(scope, bill._id, session);
   return bill;
 }
 

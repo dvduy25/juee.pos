@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useState } from 'react';
 import { Download, Plus, X } from 'lucide-react';
@@ -49,8 +50,8 @@ function PurchaseLine({ trackExpiry, ingredient, remove }: { trackExpiry: boolea
     <WarehousePicker ingredient={ingredient} onSelect={item => { setItemId(item.id); setCost(item.unitCost === undefined ? '' : String(item.unitCost)); }}/>
     <div className="form-grid form-grid-business">
       <label>{t("Số lượng")}<input name="quantity" type="number" min="0.001" max="999999999.999" step="0.001" defaultValue="1" required/></label>
-      <label>{t("Giá nhập trước thuế (đ/đơn vị)")}<input name="unitCost" type="number" min="0" max="1000000000000"
-        step="1" required value={cost} onChange={event => setCost(event.target.value)}/></label>
+      <label>{t("Giá nhập trước thuế (đ/đơn vị)")}<MoneyInput name="unitCost" min="0" max="1000000000000"
+        required value={cost} onAmountChange={setCost}/></label>
       <TaxField/>
       {trackExpiry && <label>{t("Hạn sử dụng")}<input key={itemId} name="expiresOn" type="date" max="9999-12-31"/></label>}
     </div>
@@ -196,8 +197,9 @@ function PromotionEditor({ close, saved }: { close: () => void; saved: () => voi
       <label>{t("Mã giảm giá cho khách")}<input name="code" maxLength={30} placeholder="KHACHQUEN10" autoCapitalize="characters" autoComplete="off" required/></label>
       <div className="columns"><label>{t("Loại giảm")}<select value={kind} onChange={event => setKind(event.target.value)}>
         <option value="PERCENT">{t("Phần trăm")}</option><option value="FIXED">{t("Tiền cố định")}</option>
-      </select></label><label>{t("Mức giảm (")}{kind === 'PERCENT' ? '%' : 'đ'})<input key={kind} name="value" type="number"
-        min={1} max={kind === 'PERCENT' ? 100 : 1000000000000} step={1} required/></label></div>
+      </select></label><label>{t("Mức giảm (")}{kind === 'PERCENT' ? '%' : 'đ'}){kind === 'PERCENT' ?
+        <input key={kind} name="value" type="number" min={1} max={100} step={1} required/> :
+        <MoneyInput key={kind} name="value" min={1} max={1000000000000} required/>}</label></div>
       <label>{t("Phạm vi áp dụng")}<select value={targeted ? 'PRODUCTS' : 'ORDER'} onChange={event => setTargeted(event.target.value === 'PRODUCTS')}>
         <option value="ORDER">{t("Toàn đơn")}</option><option value="PRODUCTS">{t("Sản phẩm được chọn")}</option>
       </select></label>
@@ -218,7 +220,7 @@ function PromotionEditor({ close, saved }: { close: () => void; saved: () => voi
         })}</div>
         {(productPage > 1 || products.data?.length === 50) && <Pager page={productPage} full={products.data?.length === 50} onChange={setProductPage}/>}
       </fieldset>}
-      <label>{t("Đơn tối thiểu (đ)")}<input name="minimum" type="number" min={0} max={1000000000000} step={1} defaultValue={0} required/></label>
+      <label>{t("Đơn tối thiểu (đ)")}<MoneyInput name="minimum" min={0} max={1000000000000} defaultValue={0} required/></label>
       <label>{t("Bắt đầu (giờ Việt Nam)")}<input name="from" type="datetime-local" required/></label>
       <label>{t("Kết thúc (giờ Việt Nam)")}<input name="to" type="datetime-local" required/></label>
       <button className="button" disabled={action.pending || (targeted && !selected.size)}>{t("Tạo khuyến mãi")}</button>
@@ -399,7 +401,7 @@ function CashEntryForm({ close, saved }: { close: () => void; saved: (occurredAt
       <label>{t("Loại phiếu")}<select value={direction} onChange={event => setDirection(event.target.value)}>
         <option value="IN">Thu</option><option value="OUT">Chi</option></select></label>
       <ServicePaymentField neutral/>
-      <label>{t("Số tiền (đ)")}<input name="amount" type="number" min={1} max={1000000000000} step={1} required/></label>
+      <label>{t("Số tiền (đ)")}<MoneyInput name="amount" min={1} max={1000000000000} required/></label>
       {isExpense ? <label>{t("Nhóm chi phí")}<select name="expenseKind" defaultValue="OTHER" required>
         <option value="" disabled>{t("Chọn nhóm chi phí")}</option>
         {Object.entries(expenseLabels).map(([kind, label]) => <option value={kind} key={kind}>{t(label)}</option>)}

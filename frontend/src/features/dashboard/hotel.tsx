@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
 import { ArrowRight, BedDouble, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock3, DoorOpen, LogIn, Plus, Printer, Search, Sparkles, UsersRound } from 'lucide-react';
@@ -278,7 +279,7 @@ function BookingTransition({ booking, type, close, saved }: {
         else if (departure) void quote.refetch();
       });
     })}>
-      {departure ? <><State query={quote}/>{current && <HotelCharges booking={current}/>}<ServicePaymentField/></> :
+      {departure ? <><State query={quote}/>{current && <HotelCharges booking={current}/>}<ServicePaymentField due={current?.amount}/></> :
         <label>{t("Lý do")}<input name="reason" maxLength={120} required/></label>}
       <button type="submit" className="button" disabled={action.pending || (departure && (current?.status !== 'CHECKED_IN' || quote.isError))}>{departure ? t("Xác nhận đã thu và trả phòng") : label}</button>
     </form>{action.feedback}
@@ -346,7 +347,7 @@ export function HotelFolio({ id, close }: { id: string; close: () => void }) {
     })}>
       <label>{t("Dịch vụ hoặc phụ phí")}<input name="name" maxLength={120} required/></label>
       <div className="columns"><label>{t("Số lượng")}<input type="number" name="quantity" min={1} max={1000} defaultValue={1} required/></label>
-        <label>{t("Đơn giá (đ)")}<input type="number" name="unitPrice" min={1} max={1000000000000} required/></label></div>
+        <label>{t("Đơn giá (đ)")}<MoneyInput name="unitPrice" min={1} max={1000000000000} required/></label></div>
       <button type="submit" className="button" disabled={action.pending}>{t("Thêm phụ phí")}</button>
     </form>}
     {action.feedback}
