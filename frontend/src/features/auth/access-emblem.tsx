@@ -31,13 +31,22 @@ function moveRectangle(x: number, y: number) {
 
 const upperRectangle = moveRectangle(-4, -34);
 const lowerRectangle = moveRectangle(4, 34);
-const cycle = 8.4;
+const wordStart = .14;
+const wordWritten = wordStart + 2.5;
+const wordRetract = wordWritten + .54;
+const wordCleared = wordRetract + 1.2;
+const rectangleStart = wordCleared + .13;
+const splitStart = 1.07;
+const merged = 4.06;
+const rectangleCleared = 5.09;
+const cycle = Number((rectangleStart + rectangleCleared + .15).toFixed(2));
 const duration = `${cycle}s`;
 const keyTimes = (...seconds: number[]) => seconds.map(time => (time / cycle).toFixed(5)).join(';');
+const rectangleTimes = (...seconds: number[]) => keyTimes(0, ...seconds.map(time => rectangleStart + time), cycle);
 const linear = '0 0 1 1';
 const ease = '0.4 0 0.6 1';
 const drawSplines = [linear, ease, linear, ease, linear].join(';');
-const splitTimes = keyTimes(0, 4.23, 4.98, 5.65, 6.3, 6.8, 7.22, cycle);
+const splitTimes = rectangleTimes(splitStart, 1.82, 2.49, 3.14, 3.64, merged);
 const splitSplines = [linear, ease, ease, linear, ease, ease, linear].join(';');
 
 export function AccessMark() {
@@ -55,19 +64,19 @@ export function AccessEmblem() {
       <g className="access-mark-animated">
         <path className="access-mark-word" d={wordmark} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} opacity={0}>
           <animate attributeName="opacity" dur={duration} repeatCount="indefinite" calcMode="discrete"
-            keyTimes={keyTimes(0, .14, 3.03, cycle)} values="0;1;0;0"/>
+            keyTimes={keyTimes(0, wordStart, wordCleared, cycle)} values="0;1;0;0"/>
           <animate attributeName="stroke-dashoffset" dur={duration} repeatCount="indefinite" calcMode="spline"
-            keyTimes={keyTimes(0, .14, 1.82, 2.36, 3.03, cycle)} keySplines={drawSplines} values="1;1;0;0;1;1"/>
+            keyTimes={keyTimes(0, wordStart, wordWritten, wordRetract, wordCleared, cycle)} keySplines={drawSplines} values="1;1;0;0;1;1"/>
         </path>
         <path className="access-mark-rectangle" d={rectangle} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} opacity={0}>
           <animate attributeName="opacity" dur={duration} repeatCount="indefinite" calcMode="discrete"
-            keyTimes={keyTimes(0, 3.16, 4.23, 7.22, 8.25, cycle)} values="0;1;0;1;0;0"/>
+            keyTimes={rectangleTimes(0, splitStart, merged, rectangleCleared)} values="0;1;0;1;0;0"/>
           <animate attributeName="stroke-dashoffset" dur={duration} repeatCount="indefinite" calcMode="spline"
-            keyTimes={keyTimes(0, 3.16, 3.99, 7.45, 8.25, cycle)} keySplines={drawSplines} values="1;1;0;0;1;1"/>
+            keyTimes={rectangleTimes(0, .83, 4.29, rectangleCleared)} keySplines={drawSplines} values="1;1;0;0;1;1"/>
         </path>
         <g className="access-mark-split" opacity={0}>
           <animate attributeName="opacity" dur={duration} repeatCount="indefinite" calcMode="discrete"
-            keyTimes={keyTimes(0, 4.23, 7.22, cycle)} values="0;1;0;0"/>
+            keyTimes={rectangleTimes(splitStart, merged)} values="0;1;0;0"/>
           {[[upperRectangle, upperLogo], [lowerRectangle, lowerLogo]].map(([separated, logo]) => <path key={logo} d={rectangle}>
             <animate attributeName="d" dur={duration} repeatCount="indefinite" calcMode="spline"
               keyTimes={splitTimes} keySplines={splitSplines}
