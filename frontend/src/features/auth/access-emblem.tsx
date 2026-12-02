@@ -8,18 +8,20 @@ const letters = [
   'M213 95C207 85 194 87 186 95C178 103 179 113 189 116C196 119 204 114 199 111C191 105 178 119 173 130C168 142 176 152 188 151C203 150 214 140 220 133',
 ];
 
-const letterCenters = [51, 104, 149, 194];
-const baseline = 121;
-const lead = { x: 194, y: baseline };
 const flightCurves = [
-  [[194, 121], [203, 121], [211, 109], [205, 94]],
-  [[205, 94], [196, 72], [174, 59], [153, 65]],
-  [[153, 65], [132, 71], [124, 101], [99, 88]],
-  [[99, 88], [79, 78], [73, 47], [50, 54]],
+  [[25, 137], [49, 148], [64, 132], [87, 132]],
+  [[87, 132], [108, 132], [128, 156], [154, 138]],
+  [[154, 138], [182, 119], [202, 108], [200, 84]],
+  [[200, 84], [198, 58], [176, 52], [150, 61]],
+  [[150, 61], [124, 70], [117, 103], [96, 95]],
+  [[96, 95], [74, 87], [81, 46], [54, 49]],
+  [[54, 49], [34, 51], [32, 75], [47, 80]],
+  [[47, 80], [68, 87], [86, 63], [104, 68]],
 ] as const;
 
-// Measure the shared curve so each letter keeps its distance behind the next one.
-const flightRoute = [{ ...lead, distance: 0 }];
+// Follow a measured curve so the head and tail travel along the same route.
+const [routeStart] = flightCurves[0];
+const flightRoute: { x: number; y: number; distance: number }[] = [{ x: routeStart[0], y: routeStart[1], distance: 0 }];
 for (const [start, first, second, end] of flightCurves) {
   for (let sample = 1; sample <= 16; sample++) {
     const t = sample / 16;
@@ -35,47 +37,51 @@ for (const [start, first, second, end] of flightCurves) {
 const flightLength = flightRoute[flightRoute.length - 1].distance;
 
 function flightPosition(distance: number) {
-  if (distance <= 0) return { x: lead.x + distance, y: lead.y, tilt: 0 };
-
-  const nextIndex = flightRoute.findIndex(point => point.distance >= distance);
+  const target = Math.min(distance, flightLength);
+  const nextIndex = flightRoute.findIndex((point, index) => index > 0 && point.distance >= target);
   const next = flightRoute[nextIndex];
   const previous = flightRoute[nextIndex - 1];
   const span = next.distance - previous.distance;
-  const part = (distance - previous.distance) / span;
+  const part = (target - previous.distance) / span;
   const dx = next.x - previous.x;
   const dy = next.y - previous.y;
-  return { x: previous.x + dx * part, y: previous.y + dy * part, tilt: .35 * dy / span };
+  return { x: previous.x + dx * part, y: previous.y + dy * part, tx: dx / span, ty: dy / span };
 }
 
-function fly(letter: string, center: number, progress: number) {
-  const traveled = flightLength * progress ** 2 * (3 - 2 * progress);
-  const position = flightPosition(traveled + (center - lead.x));
-  const scale = 1 - .28 * Math.min(1, progress * 4);
-  const cosine = scale * Math.cos(position.tilt);
-  const sine = scale * Math.sin(position.tilt);
-  return letter.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_, x: string, y: string) => {
-    const dx = Number(x) - center;
-    const dy = Number(y) - baseline;
-    return `${(position.x + dx * cosine - dy * sine).toFixed(2)} ${(position.y + dx * sine + dy * cosine).toFixed(2)}`;
-  });
+function cordPath(progress: number) {
+  const length = 148 + 16 * Math.sin(Math.PI * progress);
+  const start = (flightLength - length) * progress ** 2 * (3 - 2 * progress);
+  const segmentLength = length / (letters.length * 6);
+  const handle = segmentLength / 3;
+  const point = ({ x, y, tx, ty }: ReturnType<typeof flightPosition>, offset = 0) =>
+    `${(x + tx * offset).toFixed(2)} ${(y + ty * offset).toFixed(2)}`;
+
+  // Shared endpoints make the four letter strokes a continuous cord during flight.
+  let path = '';
+  let from = flightPosition(start);
+  for (let segment = 0; segment < letters.length * 6; segment++) {
+    if (segment % 6 === 0) path += `M${point(from)}`;
+    const to = flightPosition(start + (segment + 1) * segmentLength);
+    path += `C${point(from, handle)} ${point(to, -handle)} ${point(to)}`;
+    from = to;
+  }
+  return path;
 }
 
 const duration = 4.4;
-const flightFrames = Array.from({ length: 19 }, (_, index) => index / 18);
-const forwardTimes = [0, ...flightFrames.map(progress => .32 + 1.28 * progress), 1.96];
+const flightFrames = Array.from({ length: 17 }, (_, index) => index / 16);
+const forwardTimes = [0, .30, ...flightFrames.map(progress => .57 + 1.08 * progress), 1.96];
 const keyTimes = [...forwardTimes, ...forwardTimes.map(time => duration - time).reverse()]
   .map(time => (time / duration).toFixed(4)).join(';');
 const linear = '0 0 1 1';
-const forwardSplines = [...flightFrames.map(() => linear), '0.4 0 0.6 1'];
+const morph = '0.4 0 0.6 1';
+const forwardSplines = [linear, morph, ...flightFrames.slice(1).map(() => linear), morph];
 const keySplines = [...forwardSplines, linear, ...forwardSplines.slice().reverse()].join(';');
 
-// The lead letter ends on the left, so the strokes settle into nearby halves of the brand mark.
-const assemblyOrder = [3, 1, 2, 0];
-const motionPaths = letters.map((letter, index) => {
-  const forward = [letter, ...flightFrames.map(progress => fly(letter, letterCenters[index], progress)),
-    brandMark.paths[assemblyOrder[index]]];
-  return [...forward, ...forward.slice().reverse()].join(';');
-});
+const wordmark = letters.join('');
+const assembled = [3, 1, 2, 0].map(index => brandMark.paths[index]).join('');
+const forwardPaths = [wordmark, wordmark, ...flightFrames.map(cordPath), assembled];
+const motionPath = [...forwardPaths, ...forwardPaths.slice().reverse()].join(';');
 
 export function AccessMark() {
   return <span className="access-mark" aria-hidden="true">
@@ -90,10 +96,10 @@ export function AccessEmblem() {
     <svg className="access-mark-morph" viewBox={brandMark.viewBox} fill="none" stroke="currentColor"
       strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" focusable="false">
       <g className="access-mark-animated">
-        {letters.map((letter, index) => <path key={letter} d={letter}>
+        <path d={wordmark}>
           <animate attributeName="d" dur={`${duration}s`} repeatCount="indefinite" keyTimes={keyTimes} calcMode="spline"
-            keySplines={keySplines} values={motionPaths[index]}/>
-        </path>)}
+            keySplines={keySplines} values={motionPath}/>
+        </path>
       </g>
       <g className="access-mark-still">
         {brandMark.paths.map(mark => <path key={mark} d={mark}/>)}
