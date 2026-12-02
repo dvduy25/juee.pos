@@ -9,39 +9,91 @@ const letters = [
 ];
 
 const wordmark = letters.join('') + 'M80 86C84 84 89 85 92 89';
-const assembled = brandMark.paths.join('') + 'M107.7 80.1C107.7 80.1 107.7 80.1 107.7 80.1';
-const smooth = (progress: number) => progress * progress * (3 - 2 * progress);
+const stillSegment = (point: string) => `M${point}C${point} ${point} ${point}`;
+const flightCurves = [
+  [[15, 139], [42, 139], [51, 118], [78, 124]],
+  [[78, 124], [104, 130], [112, 149], [145, 142]],
+  [[145, 142], [172, 136], [201, 134], [216, 114]],
+  [[216, 114], [231, 94], [221, 72], [199, 63]],
+  [[199, 63], [178, 54], [163, 51], [143, 66]],
+  [[143, 66], [121, 83], [105, 100], [85, 80]],
+  [[85, 80], [63, 59], [69, 30], [42, 38]],
+  [[42, 38], [15, 46], [21, 76], [48, 95]],
+  [[48, 95], [74, 114], [105, 96], [127, 129]],
+  [[127, 129], [145, 156], [160, 115], [135, 100]],
+] as const;
 
-function risingWordmark(progress: number) {
-  if (progress === 0) return wordmark;
+// Measure the route so the whole cord glides along it at a steady spacing.
+const [[routeStart]] = flightCurves;
+const flightRoute: { x: number; y: number; distance: number }[] = [{ x: routeStart[0], y: routeStart[1], distance: 0 }];
+for (const [start, first, second, end] of flightCurves) {
+  for (let sample = 1; sample <= 16; sample++) {
+    const t = sample / 16;
+    const u = 1 - t;
+    const cubic = (axis: 0 | 1) => u ** 3 * start[axis] + 3 * u ** 2 * t * first[axis] +
+      3 * u * t ** 2 * second[axis] + t ** 3 * end[axis];
+    const x = cubic(0);
+    const y = cubic(1);
+    const previous = flightRoute[flightRoute.length - 1];
+    flightRoute.push({ x, y, distance: previous.distance + Math.hypot(x - previous.x, y - previous.y) });
+  }
+}
+const flightLength = flightRoute[flightRoute.length - 1].distance;
 
-  const swell = Math.sin(Math.PI * progress);
-  const squeeze = smooth(progress);
-  // All the letters share this bend, so joined strokes stay together as the right edge lifts first.
-  return wordmark.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_, rawX: string, rawY: string) => {
-    const x = Number(rawX);
-    const y = Number(rawY);
-    const along = Math.min(1, Math.max(0, (x - 24) / 196));
-    const delay = .34 * (1 - along);
-    const rise = smooth(Math.max(0, (progress - delay) / (1 - delay)));
-    const wave = 16 * swell * Math.sin(2 * Math.PI * (.9 * along + .92 * progress));
-    const liftedX = 120 + (x - 120) * (1 - .17 * squeeze) + 15 * swell;
-    const liftedY = 121 + (y - 121) * (1 - .1 * squeeze) - (49 + 12 * along) * rise + wave;
-    return `${liftedX.toFixed(2)} ${liftedY.toFixed(2)}`;
-  });
+function flightPosition(distance: number) {
+  const target = Math.min(distance, flightLength);
+  const nextIndex = flightRoute.findIndex((point, index) => index > 0 && point.distance >= target);
+  const next = flightRoute[nextIndex];
+  const previous = flightRoute[nextIndex - 1];
+  const span = next.distance - previous.distance;
+  const part = (target - previous.distance) / span;
+  const dx = next.x - previous.x;
+  const dy = next.y - previous.y;
+  return { x: previous.x + dx * part, y: previous.y + dy * part, tx: dx / span, ty: dy / span };
 }
 
-const duration = 5;
+function cordPath(progress: number) {
+  const glide = progress ** 2 * (3 - 2 * progress);
+  const length = 208 + 30 * Math.sin(Math.PI * progress) - 12 * glide;
+  const start = (flightLength - length) * glide;
+  const segmentLength = length / (letters.length * 6);
+  const handle = segmentLength / 3;
+  const point = ({ x, y, tx, ty }: ReturnType<typeof flightPosition>, offset = 0) =>
+    `${(x + tx * offset).toFixed(2)} ${(y + ty * offset).toFixed(2)}`;
+
+  let path = '';
+  let from = flightPosition(start);
+  for (let segment = 0; segment < letters.length * 6; segment++) {
+    if (segment % 6 === 0) path += `M${point(from)}`;
+    const to = flightPosition(start + (segment + 1) * segmentLength);
+    path += `C${point(from, handle)} ${point(to, -handle)} ${point(to)}`;
+    from = to;
+  }
+  return path + stillSegment(point(flightPosition(start + length / 2)));
+}
+
+const logoPaths = [0, 1, 3, 2].map(index => brandMark.paths[index]);
+const upperJoin = logoPaths[0].slice(1, logoPaths[0].indexOf('C'));
+const lowerJoin = logoPaths[2].slice(1, logoPaths[2].indexOf('C'));
+const [upperX, upperY] = upperJoin.split(' ').map(Number);
+const [lowerX, lowerY] = lowerJoin.split(' ').map(Number);
+// Bring both loops together while the cord winds, then settle into the original brand outline.
+const wound = logoPaths.slice(0, 2).join('') + logoPaths.slice(2).map(path =>
+  path.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_, x: string, y: string) =>
+    `${(Number(x) + upperX - lowerX).toFixed(2)} ${(Number(y) + upperY - lowerY).toFixed(2)}`)).join('') + stillSegment(upperJoin);
+const assembled = logoPaths.join('') + stillSegment(upperJoin);
+
+const duration = 5.6;
 const flightFrames = Array.from({ length: 19 }, (_, index) => index / 18);
-const forwardTimes = [0, ...flightFrames.map(progress => .45 + 1.42 * progress), 2.25];
+const forwardTimes = [0, .43, ...flightFrames.map(progress => .84 + 1.29 * progress), 2.45, 2.6];
 const keyTimes = [...forwardTimes, ...forwardTimes.map(time => duration - time).reverse()]
   .map(time => (time / duration).toFixed(4)).join(';');
 const linear = '0 0 1 1';
 const morph = '0.4 0 0.6 1';
-const forwardSplines = [...flightFrames.map(() => linear), morph];
+const forwardSplines = [linear, morph, ...flightFrames.slice(1).map(() => linear), morph, morph];
 const keySplines = [...forwardSplines, linear, ...forwardSplines.slice().reverse()].join(';');
 
-const forwardPaths = [wordmark, ...flightFrames.map(risingWordmark), assembled];
+const forwardPaths = [wordmark, wordmark, ...flightFrames.map(cordPath), wound, assembled];
 const motionPath = [...forwardPaths, ...forwardPaths.slice().reverse()].join(';');
 
 export function AccessMark() {
