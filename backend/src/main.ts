@@ -171,6 +171,8 @@ async function main() {
   }
   app.use('/api/v1/guest/sessions', apiRateLimit({ windowMs: 900_000, limit: 20,
     postOnly: true, message: 'Bạn đã thử mở phiên gọi món quá nhiều lần.' }));
+  app.use('/api/v1/guest/name-check', apiRateLimit({ windowMs: 900_000, limit: 12, postOnly: true, skipSuccessfulRequests: true,
+    message: 'Bạn đã thử xác nhận tên gọi món quá nhiều lần.' }));
   app.use('/api/v1/guest/orders', apiRateLimit({ windowMs: 60_000, limit: 90, message: 'Bạn đã gửi quá nhiều yêu cầu gọi món.' }));
   app.use('/api/v1/bookings', apiRateLimit({ windowMs: 900_000, limit: 30, postOnly: true,
     message: 'Bạn đã gửi quá nhiều yêu cầu đặt trước.' }));

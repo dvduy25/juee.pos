@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
+import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
 import type { Branch, WorkspaceMode } from '@/types/business';
 import { usesMemberships, usesServiceCounter, usesTables } from '@/types/business';
 
@@ -14,6 +14,7 @@ export const roleNames: Record<string, string> = {
 export const navigation = {
   overview: { label: 'Tổng quan', icon: LayoutDashboard, roles: [] },
   pos: { label: 'Quầy bán hàng', icon: ShoppingCart, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
+  takeaway: { label: 'Mang về', icon: ShoppingBag, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   orders: { label: 'Đơn hàng', icon: ClipboardList, roles: ['OWNER', 'MANAGER', 'CASHIER', 'WAITER', 'ACCOUNTANT'] },
   products: { label: 'Sản phẩm', icon: Package, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   categories: { label: 'Danh mục', icon: Tags, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
@@ -42,7 +43,7 @@ export const counterSections: Section[] = ['pos', 'orders', 'payments'];
 const serviceCounter: Group = { label: 'Bán hàng hóa', sections: ['pos', 'orders'] };
 const common: Group = { label: 'Quản lý', sections: ['company'] };
 const foodMenus: Group[] = [
-  { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'kitchen', 'payments'] }, common,
+  { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] }, common,
 ];
 const facilityMenus: Group[] = [
   { label: 'Tiếp đón', sections: ['overview', 'members', 'member-classes', 'member-visits', 'payments'] }, serviceCounter, common,

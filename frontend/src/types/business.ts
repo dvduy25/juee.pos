@@ -38,8 +38,8 @@ export function tableMenuHref(table: DiningTable) {
 }
 
 export function takeawayMenuHref(session?: string, showOrders = false) {
-  const search = new URLSearchParams({ takeaway: '1' });
+  const search = new URLSearchParams();
   if (session) search.set('session', session);
   if (showOrders) search.set('orders', '1');
-  return `/dashboard/pos?${search}`;
+  return search.size ? `/dashboard/takeaway?${search}` : '/dashboard/takeaway';
 }

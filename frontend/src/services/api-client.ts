@@ -22,7 +22,7 @@ export async function restore() {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly retryAfterSeconds?: number) { super(message); }
+  constructor(readonly status: number, message: string, readonly retryAfterSeconds?: number, readonly code?: string) { super(message); }
 }
 
 async function responseError(response: Response, inventoryAi = false) {
@@ -42,7 +42,7 @@ async function responseError(response: Response, inventoryAi = false) {
   const forbidden = response.status === 403 && (!message || message === 'Forbidden');
   return new ApiError(response.status, forbidden ? 'Bạn không có quyền thực hiện thao tác này.' :
     response.status === 503 && message ? message : response.status >= 500 ? 'Không kết nối được dịch vụ. Vui lòng thử lại.' :
-    message || 'Yêu cầu chưa thành công.');
+    message || 'Yêu cầu chưa thành công.', undefined, typeof result?.code === 'string' ? result.code : undefined);
 }
 
 async function requestApi(path: string, method: string, data?: unknown, extraHeaders?: Record<string, string>) {

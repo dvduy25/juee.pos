@@ -944,8 +944,8 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(managerSession.status, 200);
     owner = (await managerSession.json()).accessToken;
     const joinPath = `/guest/sessions/${ownerTenant}/${qrToken}`;
-    assert.equal((await request(joinPath, 'POST', { position: { ...position(), latitude: 22 } })).status, 403);
-    const joined = await request(joinPath, 'POST', { position: position() });
+    assert.equal((await request(joinPath, 'POST', { name: 'Khách thử', position: { ...position(), latitude: 22 } })).status, 403);
+    const joined = await request(joinPath, 'POST', { name: 'Khách thử', position: position() });
     assert.equal(joined.status, 201);
     const guest = { Authorization: `Guest ${(await joined.json()).token}`, 'Idempotency-Key': randomUUID() };
     const servedOrders = await (await request('/guest/orders', 'GET', undefined, undefined, guest)).json();
@@ -1022,7 +1022,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const checkoutReplay = await request(`${tableRoot}/checkout`, 'POST', { revision, discountCode: 'giam10' }, owner, checkoutKey);
     assert.equal(checkoutReplay.status, 201);
     assert.equal((await checkoutReplay.json()).id, billId);
-    assert.equal((await request(joinPath, 'POST', { position: position() })).status, 401);
+    assert.equal((await request(joinPath, 'POST', { name: 'Khách thử', position: position() })).status, 401);
     assert.equal((await request('/guest/orders', 'POST', { items: foodOrder.items, position: position() }, undefined, { ...guest, 'Idempotency-Key': randomUUID() })).status, 409);
     assert.equal((await (await request('/guest/orders', 'GET', undefined, undefined, guest)).json()).length, 3);
     const paymentPath = `${branchRoot}/bills/${billId}/payments`;
@@ -1055,7 +1055,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const reopened = await request(`${branchRoot}/table-sessions`, 'POST', { tableId }, owner);
     assert.equal(reopened.status, 201);
     const nextSession = await reopened.json();
-    const otherGuest = await request(joinPath, 'POST', { position: position() });
+    const otherGuest = await request(joinPath, 'POST', { name: 'Khách lượt mới', position: position() });
     assert.equal(otherGuest.status, 201);
     const guestInNewSession = { Authorization: `Guest ${(await otherGuest.json()).token}` };
     assert.equal((await (await request('/guest/orders', 'GET', undefined, undefined, guestInNewSession)).json()).length, 0);
@@ -1080,7 +1080,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(initialBuffet.subtotal, 300000);
     assert.equal((await request(`${buffetRoot}/guests`, 'PATCH', { buffet: { adults: 1, children: 1 } }, owner)).status, 200);
     assert.equal((await request(`${buffetRoot}/checkout`, 'POST', { revision: initialBuffet.revision }, owner, { 'Idempotency-Key': randomUUID() })).status, 409);
-    const buffetJoin = await request(joinPath, 'POST', { position: position() });
+    const buffetJoin = await request(joinPath, 'POST', { name: 'Khách buffet', position: position() });
     assert.equal(buffetJoin.status, 201);
     const buffetGuest = { Authorization: `Guest ${(await buffetJoin.json()).token}`, 'Idempotency-Key': randomUUID() };
     const buffetMenuPath = `/guest/menu/${ownerTenant}/${qrToken}`;

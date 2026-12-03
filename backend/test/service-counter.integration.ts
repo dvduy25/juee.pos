@@ -82,7 +82,7 @@ test('service branches sell warehouse goods from reception and account for them 
       const tableToken = new URL(qr.url).pathname.split('/').pop();
       const { id: tableSessionId } = await expectJson(await request(`${root}/table-sessions`, 'POST', { tableId }, owner));
       const position = () => ({ latitude: location.latitude, longitude: location.longitude, accuracy: 8, measuredAt: Date.now() });
-      const { token } = await expectJson(await request(`/guest/sessions/${site.id}/${tableToken}`, 'POST', { position: position() }));
+      const { token } = await expectJson(await request(`/guest/sessions/${site.id}/${tableToken}`, 'POST', { name: 'Khách thử', position: position() }));
       const guest = `Guest ${token}`;
       const menuPath = `/guest/menu/${site.id}/${tableToken}`;
       const [menuDish] = (await expectJson(await request(menuPath), 200)).products;
@@ -186,6 +186,7 @@ test('service branches sell warehouse goods from reception and account for them 
       const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
       const automaticToken = new URL(automatic.qr.url).pathname.split('/').pop();
       const autoMenu = `/guest/menu/${site.id}/${automaticToken}`;
+      const autoName = `/guest/name-check/${site.id}/${automaticToken}`;
       const autoJoin = `/guest/sessions/${site.id}/${automaticToken}`;
       const autoSwitch = `${root}/tables/qr-ordering`;
       const legacyOff = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn QR đã tắt' }, owner));
@@ -205,24 +206,35 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal((await expectJson(await request(menuFor(outside)), 200)).orderState, 'WAITING');
       assert.deepEqual((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).qrOrdering,
         { enabled: true, legacy: false });
-      const [joined, joinedAgain] = await Promise.all([1, 2].map(async () =>
-        expectJson(await request(autoJoin, 'POST', { position: position() }))));
+      await expectJson(await request(autoName, 'POST', { name: '   ' }), 400);
+      await expectJson(await request(autoJoin, 'POST', { position: position() }), 400);
+      assert.deepEqual(await expectJson(await request(autoName, 'POST', { name: 'Khách An' })), {});
+      assert.equal((await expectJson(await request(autoMenu), 200)).serviceId, undefined);
+      const [joined, joinedAgain] = await Promise.all(['Khách An', 'Khách Bình'].map(async name =>
+        expectJson(await request(autoJoin, 'POST', { name, position: position() }))));
       assert.equal(joined.serviceId, joinedAgain.serviceId);
       const qrOrder = { items: [{ variantId: newDish.variants[0].id, quantity: 1 }], position: position() };
       await expectJson(await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`));
+      const mismatch = await expectJson(await request(autoName, 'POST', { name: 'Khách Bình' }), 409);
+      assert.equal(mismatch.code, 'TABLE_GUEST_NAME_MISMATCH');
+      assert.ok(!JSON.stringify(mismatch).includes('Khách An'));
+      await expectJson(await request(autoJoin, 'POST', { name: 'Khách Bình', position: position() }), 409);
+      await expectJson(await request('/guest/orders', 'POST', qrOrder, `Guest ${joinedAgain.token}`), 401);
+      await expectJson(await request('/guest/orders', 'GET', undefined, `Guest ${joinedAgain.token}`), 401);
+      assert.deepEqual(await expectJson(await request(autoName, 'POST', { name: '  KHÁCH  AN  ' })), { serviceId: joined.serviceId });
       await expectJson(await request(autoSwitch, 'PATCH', { enabled: false }, owner), 200);
       const disabled = await expectJson(await request(autoMenu), 200);
       assert.equal(disabled.orderState, 'DISABLED');
       assert.deepEqual(disabled.products, []);
       assert.equal((await expectJson(await request(menuFor(legacyOff)), 200)).orderState, 'DISABLED');
-      assert.equal((await request(autoJoin, 'POST', { position: position() })).status, 401);
+      assert.equal((await request(autoJoin, 'POST', { name: 'Khách An', position: position() })).status, 401);
       assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
       const newTable = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn thêm sau khi tắt QR' }, owner));
       assert.equal((await expectJson(await request(menuFor(newTable)), 200)).orderState, 'DISABLED');
       await expectJson(await request(autoSwitch, 'PATCH', { enabled: true }, owner), 200);
       assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
       assert.equal((await expectJson(await request(menuFor(newTable)), 200)).orderState, 'READY');
-      const rejoined = await expectJson(await request(autoJoin, 'POST', { position: position() }));
+      const rejoined = await expectJson(await request(autoJoin, 'POST', { name: 'khách an', position: position() }));
       assert.equal(rejoined.serviceId, joined.serviceId);
       await expectJson(await request('/guest/orders', 'POST', qrOrder, `Guest ${rejoined.token}`));
 

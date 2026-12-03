@@ -2,10 +2,11 @@
 
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, ClipboardList, Coffee, LocateFixed, MapPin, Minus, Plus, Search, ShoppingBag, Utensils, X } from 'lucide-react';
+import { Check, ClipboardList, Coffee, LocateFixed, MapPin, Minus, Plus, Search, ShoppingBag, UserRound, Utensils, X } from 'lucide-react';
 import { api, ApiError, requestKey } from '@/services/api-client';
 import { currency, date } from '@/lib/format';
 import { Pager } from '@/components/business-ui';
+import { BusinessDialog } from '@/components/business-dialog';
 import { LanguageSwitch } from '@/components/language-switch';
 import { FullscreenButton } from '@/components/fullscreen-button';
 import { BuffetCharge } from '@/components/buffet-charge';
@@ -20,12 +21,21 @@ type Menu = { tenant: string; branch: string; mode?: string; table: string; cate
 type CartLine = { variantId: string; name: string; options: string; unitPrice: number; quantity: number; modifierIds: string[]; note: string; included: boolean };
 type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: string;
   items: { id: string; name: string; quantity: number; buffetIncluded?: boolean; cancelReason?: string }[]; kitchen: Omit<Preparation, 'id'>[] };
-type Session = { token: string; expiresAt: string; serviceId: string };
+type Session = { token: string; expiresAt: string; serviceId: string; name?: string };
+type GuestName = { name: string; serviceId?: string };
+type Position = Awaited<ReturnType<typeof currentPosition>>;
 type TablePayment = { requested: boolean; due: number; status?: string; billId?: string; qrAvailable: boolean; buffet?: Buffet };
 type PaymentQr = { paid: true } | { paid: false; billId: string; qrUrl: string; amount: number; reference: string;
   bankAccount: { bank: string; account: string; holder: string }; expiresAt: string };
 const statusLabels: Record<string, string> = { PLACED: 'Chờ xác nhận', ACCEPTED: 'Đã nhận', COMPLETED: 'Đã thanh toán', CANCELED: 'Đã hủy',
   NEW: 'Chờ ra món', COOKING: 'Chờ ra món', READY: 'Chờ ra món', SERVED: 'Đã phục vụ' };
+const orderStateMessages: Partial<Record<Menu['orderState'], string>> = {
+  DISABLED: 'Bàn đã tắt thực đơn QR. Vui lòng gọi nhân viên.',
+  UNCONFIGURED: 'Chi nhánh chưa ghim vị trí gọi món QR. Vui lòng gọi nhân viên.',
+  RESERVED: 'Bàn đang được giữ chỗ. Vui lòng báo nhân viên.',
+  WAITING: 'Bàn chưa mở lượt. Vui lòng báo nhân viên để gửi món.',
+};
+const needsDifferentName = (cause: unknown) => cause instanceof ApiError && cause.code === 'TABLE_GUEST_NAME_MISMATCH';
 
 function DishImage({ product }: { product: Product }) {
   return product.images?.[0] ? <img className="guest-img" src={product.images[0]} alt="" loading="lazy"/> :
@@ -110,7 +120,11 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const { language, t } = useLanguage();
   const [menu, setMenu] = useState<Menu>();
   const [session, setSession] = useState<Session>();
+  const [guest, setGuest] = useState<GuestName>();
+  const [nameInput, setNameInput] = useState('');
+  const [nameError, setNameError] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
   const [orders, setOrders] = useState<SavedOrder[]>([]);
   const [categoryId, setCategoryId] = useState('');
   const [search, setSearch] = useState('');
@@ -130,10 +144,12 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const ordersDialog = useRef<HTMLDialogElement>(null);
   const now = useOrderClock(ordersOpen);
   const retry = useRef<{ signature: string; key: string } | undefined>(undefined);
+  const confirmedPosition = useRef<Position>(undefined);
   const active = useRef(false);
   const total = cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const portions = cart.reduce((sum, item) => sum + item.quantity, 0);
   const sessionKey = `juee-guest-${tenantId}-${tableToken}`;
+  const nameAccepted = !!guest && (!guest.serviceId || guest.serviceId === menu?.serviceId);
   useEffect(() => {
     if (!ordersOpen) return;
     const dialog = ordersDialog.current;
@@ -141,9 +157,18 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     return () => dialog?.close();
   }, [ordersOpen]);
   useEffect(() => {
+    if (nameAccepted && menu?.orderState !== 'DISABLED') return;
+    setCartOpen(false);
+    setSelectedId(undefined);
+  }, [nameAccepted, menu?.orderState]);
+  useEffect(() => {
+    confirmedPosition.current = undefined;
     try {
       const saved = JSON.parse(sessionStorage.getItem(sessionKey) ?? 'null') as Session | null;
-      if (saved?.token && new Date(saved.expiresAt) > new Date()) setSession(saved);
+      if (saved?.token && new Date(saved.expiresAt) > new Date()) {
+        setSession(saved);
+        if (saved.name) setGuest({ name: saved.name, serviceId: saved.serviceId });
+      }
     } catch { /* Continue with a new session if the browser cannot restore it. */ }
   }, [sessionKey]);
   useEffect(() => {
@@ -184,10 +209,12 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
         ]);
         if (current && !active.current) { setOrders(result); setTablePayment(status); }
       } catch (cause) {
-        if (current && cause instanceof ApiError && cause.status === 401) {
+        if (current && !active.current && cause instanceof ApiError && cause.status === 401) {
           setSession(undefined); setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
+          confirmedPosition.current = undefined;
           setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); setReload(count => count + 1);
-          setError(cause.message);
+          if (needsDifferentName(cause)) { setGuest(undefined); setNameError(cause.message); }
+          else setError(cause.message);
           try { sessionStorage.removeItem(sessionKey); } catch {}
         }
       }
@@ -197,13 +224,36 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     return () => { current = false; window.clearInterval(refresh); };
   }, [session, sessionKey]);
 
-  async function connect(position: Awaited<ReturnType<typeof currentPosition>>) {
-    const next = await api<Session>(`/guest/sessions/${tenantId}/${tableToken}`, 'POST', { position });
+  async function enterName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (active.current) return;
+    const name = nameInput.trim().replace(/\s+/gu, ' ');
+    if (!name) { setNameError('Hãy nhập tên để gọi món tại bàn.'); return; }
+    active.current = true; setBusy(true); setNameError('');
+    try {
+      const result = await api<{ serviceId?: string }>(`/guest/name-check/${tenantId}/${tableToken}`, 'POST', { name });
+      setGuest({ name, serviceId: result.serviceId });
+      setError(''); setNotice('');
+      if (menu?.serviceId !== result.serviceId) setReload(count => count + 1);
+    } catch (cause) { setNameError(cause instanceof Error ? cause.message : 'Chưa xác nhận được tên. Vui lòng thử lại.'); }
+    finally { active.current = false; setBusy(false); }
+  }
+
+  function editName(message = '') {
+    setNameInput(guest?.name ?? '');
+    setGuest(undefined);
+    setNameError(message);
+  }
+
+  async function connect(position: Position, name: string) {
+    const next = { ...await api<Session>(`/guest/sessions/${tenantId}/${tableToken}`, 'POST', { position, name }), name };
+    confirmedPosition.current = position;
     if (session?.serviceId !== next.serviceId) {
       setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
       retry.current = undefined;
     }
     setSession(next);
+    setGuest({ name, serviceId: next.serviceId });
     setMenu(current => current?.orderState === 'READY' && !current.serviceId ? { ...current, serviceId: next.serviceId } : current);
     try { sessionStorage.setItem(sessionKey, JSON.stringify(next)); } catch {}
     setReload(count => count + 1);
@@ -211,39 +261,48 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   }
 
   async function join() {
-    if (active.current || menu?.orderState !== 'READY') return;
+    if (active.current || !guest || !nameAccepted || menu?.orderState !== 'READY') return;
     setFeedbackInCart(false);
     active.current = true; setBusy(true); setError(''); setNotice('');
     try {
-      await connect(await currentPosition());
+      await connect(await currentPosition(), guest.name);
       setNotice('Đã xác nhận vị trí. Bạn có thể gửi món.');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể xác nhận vị trí.'); }
+    } catch (cause) {
+      if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
+      else setError(cause instanceof Error ? cause.message : 'Không thể xác nhận vị trí.');
+    }
     finally { active.current = false; setBusy(false); }
   }
 
   async function send() {
-    if (active.current || !cart.length || menu?.orderState !== 'READY' || billFinalized) return;
+    if (active.current || !guest || !nameAccepted || !cart.length || menu?.orderState !== 'READY' || billFinalized) return;
     setFeedbackInCart(true);
     active.current = true; setBusy(true); setError(''); setNotice('');
     const items = cart.map(({ variantId, quantity, modifierIds, note }) => ({ variantId, quantity, modifierIds, note }));
     try {
-      const position = await currentPosition();
-      const verified = session && session.serviceId === menu.serviceId ? session : await connect(position);
-      const signature = JSON.stringify([verified.token, items]);
+      const existing = verified && session && Date.parse(session.expiresAt) > Date.now() ? session : undefined;
+      const confirmed = confirmedPosition.current;
+      const age = confirmed ? Date.now() - confirmed.measuredAt : Infinity;
+      const position = existing && confirmed && age >= 0 && age < 45_000 ? confirmed : await currentPosition();
+      const connected = existing ?? await connect(position, guest.name);
+      const signature = JSON.stringify([connected.token, items]);
       if (retry.current?.signature !== signature) retry.current = { signature, key: requestKey() };
-      const headers = { Authorization: `Guest ${verified.token}`, 'Idempotency-Key': retry.current.key };
+      const headers = { Authorization: `Guest ${connected.token}`, 'Idempotency-Key': retry.current.key };
       await api('/guest/orders', 'POST', { items, position }, headers);
+      confirmedPosition.current = position;
       const [current, status] = await Promise.all([
         api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers).catch(() => undefined),
         api<TablePayment>('/guest/table-payment', 'GET', undefined, headers).catch(() => undefined),
       ]);
       if (current) setOrders(current);
       if (status) setTablePayment(status);
-      retry.current = undefined; setCart([]); setNotice('Đã gửi món đến cửa hàng.');
+      retry.current = undefined; setCart([]); setNotice('Đã gửi món. Nhân viên sẽ xác nhận đơn.');
       setReload(count => count + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không thể gửi món.');
-      if (cause instanceof ApiError && cause.status === 409) setReload(count => count + 1);
+      confirmedPosition.current = undefined;
+      if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
+      else setError(cause instanceof Error ? cause.message : 'Không thể gửi món.');
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 409)) setReload(count => count + 1);
     }
     finally { active.current = false; setBusy(false); }
   }
@@ -262,14 +321,51 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     } finally { active.current = false; setBusy(false); }
   }
 
-  const verified = !!menu?.serviceId && menu.serviceId === session?.serviceId;
+  const verified = !!menu?.serviceId && menu.serviceId === session?.serviceId && nameAccepted && guest?.name === session?.name;
   const billFinalized = menu?.orderState === 'PAYMENT' || (verified && !!tablePayment?.status);
-  const canOrder = menu?.orderState === 'READY' && !billFinalized;
+  const canOrder = nameAccepted && menu?.orderState === 'READY' && !billFinalized;
+  const canChoose = nameAccepted && !!menu && menu.orderState !== 'DISABLED' && !billFinalized;
+  const orderMessage = billFinalized ? "Lượt này đã chốt hóa đơn. Mở Món đã gọi để xem và thanh toán." : menu && orderStateMessages[menu.orderState];
   const buffet = verified && tablePayment ? !!tablePayment.buffet : !!menu?.buffet;
   const included = !!menu?.buffet && menu.section === 'included';
   const selected = menu?.products.find(product => product.id === selectedId);
   const qr = payment?.qr;
   const feedback = <>{error && <p className="error" role="alert">{t(error)}</p>}{notice && <p className="success" role="status">{t(notice)}</p>}</>;
+  const cartFeedbackHere = feedbackInCart && (cartOpen || !!cart.length || !notice) && menu?.orderState !== 'DISABLED';
+
+  const cartContents = <>
+    {!cart.length && <p className="muted">{t("Bạn chưa chọn món.")}</p>}
+    <div className="guest-cart-list">{cart.map((item, index) => <div className="guest-cart-row" key={index}>
+      <div><strong>{item.name}</strong>{item.options && <small>{item.options}</small>}{item.note && <small>{item.note}</small>}</div>
+      <strong>{item.included && !item.unitPrice ? t("Trong gói buffet") : currency.format(item.quantity * item.unitPrice)}</strong>
+      <Quantity quantity={item.quantity} max={1000} disabled={busy} change={quantity => setCart(lines => lines.map((line, position) => position === index ? { ...line, quantity } : line))}/>
+      <button className="plain" type="button" disabled={busy} onClick={() => setCart(lines => lines.filter((_, position) => index !== position))}>{t("Bỏ")}</button>
+    </div>)}</div>
+    {cart.length > 0 && (!buffet || total > 0) && <div className="list-row guest-total">{buffet ? t("Tạm tính phụ thu") : t("Tổng tiền")} <strong>{currency.format(total)}</strong></div>}
+    <button className="button guest-send" type="button" disabled={busy || !canOrder || !cart.length} onClick={() => void send()}>
+      {busy ? t("Đang xử lý…") : t("Gửi món vào bàn")}</button>
+    {cart.length > 0 && orderMessage && !billFinalized && <p className="guest-location-note" role="status">{t(orderMessage)}</p>}
+    {canOrder && !verified && <small className="muted">{t("Thiết bị sẽ hỏi quyền vị trí để gửi món.")}</small>}
+    {cartFeedbackHere && feedback}
+    {cartOpen && !cart.length && notice && session && <button className="plain" type="button"
+      onClick={() => { setCartOpen(false); setOrdersOpen(true); }}>{t("Món đã gọi")}</button>}
+  </>;
+
+  function chooseDish(product: Product) {
+    const variant = product.variants[0];
+    if (product.variants.length !== 1 || variant.paused || product.modifierGroups?.length) {
+      setSelectedId(product.id);
+      return;
+    }
+    const unitPrice = salePrice(variant, included);
+    setCart(lines => {
+      const index = lines.findIndex(item => item.variantId === variant.id && item.included === included &&
+        item.unitPrice === unitPrice && !item.modifierIds.length && !item.note);
+      if (index !== -1) return lines.map((item, position) => position === index ? { ...item, quantity: Math.min(1000, item.quantity + 1) } : item);
+      return lines.length < 50 ? [...lines, { variantId: variant.id, name: product.name, options: '', unitPrice,
+        quantity: 1, modifierIds: [], included, note: '' }] : lines;
+    });
+  }
 
   return <main className="landing guest-order-page" data-theme={menu?.mode === 'CAFE' ? 'CAFE' : 'RESTAURANT'}><div className="guest-content">
     <header className="guest-header"><div className="guest-top" data-fullscreen-header>
@@ -282,29 +378,43 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           {canOrder && (verified ? <span className="guest-verified"><Check size={16} aria-hidden="true"/> {t("Đã xác nhận bàn")}</span> :
             <button type="button" className="plain guest-locate" onClick={() => void join()} disabled={busy}>
               <LocateFixed size={17} aria-hidden="true"/> {t("Xác nhận vị trí")}</button>)}
-          {session && <button className="plain" type="button" aria-haspopup="dialog" onClick={() => setOrdersOpen(true)}>
+          {session && (verified || session.serviceId !== menu?.serviceId || !session.name) && <button className="plain" type="button" aria-haspopup="dialog" onClick={() => setOrdersOpen(true)}>
             <ClipboardList size={17} aria-hidden="true"/> {t("Món đã gọi")}{orders.length > 0 && <span className="badge">{orders.length}</span>}</button>}
         </div>
       </div>
-      {menu?.orderState === 'UNCONFIGURED' && <p className="guest-location-note"><MapPin size={16} aria-hidden="true"/> {t("Chi nhánh chưa ghim vị trí gọi món QR. Vui lòng gọi nhân viên.")}</p>}
-      {menu?.orderState === 'DISABLED' && <p className="guest-location-note">{t("Bàn đã tắt thực đơn QR. Vui lòng gọi nhân viên.")}</p>}
-      {menu?.orderState === 'RESERVED' && <p className="guest-location-note">{t("Bàn đang được giữ chỗ. Vui lòng báo nhân viên.")}</p>}
-      {menu?.orderState === 'WAITING' && <p className="guest-location-note">{t("Bàn chưa mở lượt. Bạn có thể xem thực đơn và gọi nhân viên mở bàn.")}</p>}
-      {billFinalized && <p className="guest-location-note">{t("Lượt này đã chốt hóa đơn. Mở Món đã gọi để xem và thanh toán.")}</p>}
-      {!feedbackInCart && feedback}
+      {nameAccepted && menu?.orderState !== 'DISABLED' && <div className="guest-name-label">
+        <UserRound size={16} aria-hidden="true"/><span>{t('Tên gọi món')}: <strong>{guest.name}</strong></span>
+        <button type="button" className="plain" disabled={busy} onClick={() => editName()}>{t('Đổi tên')}</button>
+      </div>}
+      {orderMessage && (!cart.length || menu?.orderState === 'DISABLED' || billFinalized) &&
+        <p className="guest-location-note">{menu?.orderState === 'UNCONFIGURED' && <MapPin size={16} aria-hidden="true"/>}{t(orderMessage)}</p>}
+      {!cartFeedbackHere && feedback}
     </header>
     {menuError && <div className="error" role="alert">{menuError} <button type="button" className="plain" onClick={() => setReload(count => count + 1)}>{t("Thử lại")}</button></div>}
     {!menu && menuPending && <div className="skeleton" role="status" aria-label={t("Đang tải thực đơn")}/>}
-    {menu && menu.orderState !== 'DISABLED' && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
+    {menu && menu.orderState !== 'DISABLED' && !nameAccepted && <section className="card guest-name-card" aria-labelledby="guest-name-title">
+      <span className="guest-venue-icon"><UserRound size={22} aria-hidden="true"/></span>
+      <h2 id="guest-name-title">{t('Nhập tên để gọi món')}</h2>
+      <p className="muted">{t('Nếu bàn đã gọi món, hãy dùng tên của người gọi món đầu tiên.')}</p>
+      <form onSubmit={enterName}>
+        <label>{t('Tên gọi món')}<input name="name" autoComplete="given-name" required maxLength={80} value={nameInput}
+          onChange={event => { setNameInput(event.target.value); setNameError(''); }}/></label>
+        {nameError && <p className="error" role="alert">{t(nameError)}</p>}
+        <button className="button" disabled={busy}>{busy ? t('Đang xử lý…') : t('Xem thực đơn')}</button>
+      </form>
+    </section>}
+    {menu && menu.orderState !== 'DISABLED' && nameAccepted && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
       {buffet && <div className="guest-categories" role="group" aria-label={t("Thực đơn buffet")}>
         <button className="plain" type="button" aria-pressed={section === 'included'} onClick={() => { setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món trong gói")}</button>
         <button className="plain" type="button" aria-pressed={section === 'extra'} onClick={() => { setSection('extra'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món gọi thêm có tính phí")}</button>
       </div>}
-      <label className="guest-search"><Search size={18} aria-hidden="true"/><input aria-label={t("Tìm món")} placeholder={t("Tìm món")} value={search} maxLength={100}
-        onChange={event => { setSearch(event.target.value); setPage(1); }}/></label>
-      <div className="guest-categories" aria-label={t("Danh mục món")}>
-        {[{ id: '', name: 'Tất cả' }, ...menu.categories].map(item => <button type="button" className="plain" key={item.id}
-          aria-pressed={item.id === categoryId} onClick={() => { setCategoryId(item.id); setPage(1); }}>{item.name}</button>)}
+      <div className="guest-menu-tools">
+        <label className="guest-search"><Search size={18} aria-hidden="true"/><input aria-label={t("Tìm món")} placeholder={t("Tìm món")} value={search} maxLength={100}
+          onChange={event => { setSearch(event.target.value); setPage(1); }}/></label>
+        <div className="guest-categories" aria-label={t("Danh mục món")}>
+          {[{ id: '', name: 'Tất cả' }, ...menu.categories].map(item => <button type="button" className="plain" key={item.id}
+            aria-pressed={item.id === categoryId} onClick={() => { setCategoryId(item.id); setPage(1); }}>{item.name}</button>)}
+        </div>
       </div>
       {menuPending || menu.section !== section ? <div className="skeleton" role="status" aria-label={t("Đang tải món")}/> : !menuError && <>
         {!menu.products.length && <p className="muted">{t("Không tìm thấy món phù hợp.")}</p>}
@@ -317,28 +427,18 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           <div className="guest-item-body"><h2><button className="guest-dish-title" type="button" onClick={() => setSelectedId(product.id)}>{product.name}</button></h2>
             {product.description && <p className="muted">{product.description}</p>}
             <div className="guest-item-price"><strong>{included ? t("Trong gói buffet") : pricedVariants.length ? currency.format(Math.min(...pricedVariants.map(item => salePrice(item)))) : t("Chưa có giá")}</strong>
-              {product.variants.length > 0 && !availableVariants.length ? <span className="badge warning">{t("Hết món")}</span> :
-                <button type="button" className="button" aria-label={t("Chọn {0}", product.name)} disabled={busy || !canOrder || !product.variants.length || cart.length >= 50} onClick={() => setSelectedId(product.id)}><Plus size={18}/></button>}</div>
+              {!availableVariants.length ? (product.variants.length > 0 && <span className="badge warning">{t("Hết món")}</span>) :
+                <button type="button" className="button guest-add" aria-label={t("Chọn {0}", product.name)}
+                  disabled={busy || !canChoose || cart.length >= 50} onClick={() => chooseDish(product)}><Plus size={20} aria-hidden="true"/></button>}</div>
           </div></article>})}</div>
         {(page > 1 || menu.products.length === 50) && <Pager page={page} full={menu.products.length === 50} onChange={setPage}/>}
       </>}
-    </section><aside className="guest-sidebar" aria-label={t("Giỏ hàng")}>
+    </section>{!cartOpen && <aside className="guest-sidebar" aria-label={t("Giỏ hàng")}>
       <section id="guest-cart" className="card business-panel guest-cart">
         <h2><ShoppingBag size={19} aria-hidden="true"/> {t("Món đang chọn")} {portions > 0 && <span className="badge">{portions}</span>}</h2>
-        {!cart.length && <p className="muted">{t("Bạn chưa chọn món.")}</p>}
-        <div className="guest-cart-list">{cart.map((item, index) => <div className="guest-cart-row" key={index}>
-          <div><strong>{item.name}</strong>{item.options && <small>{item.options}</small>}{item.note && <small>{item.note}</small>}</div>
-          <strong>{item.included && !item.unitPrice ? t("Trong gói buffet") : currency.format(item.quantity * item.unitPrice)}</strong>
-          <Quantity quantity={item.quantity} disabled={busy} change={quantity => setCart(lines => lines.map((line, position) => position === index ? { ...line, quantity } : line))}/>
-          <button className="plain" type="button" disabled={busy} onClick={() => setCart(lines => lines.filter((_, position) => index !== position))}>{t("Bỏ")}</button>
-        </div>)}</div>
-        {cart.length > 0 && (!buffet || total > 0) && <div className="list-row guest-total">{buffet ? t("Tạm tính phụ thu") : t("Tổng tiền")} <strong>{currency.format(total)}</strong></div>}
-        <button className="button guest-send" type="button" disabled={busy || !canOrder || !cart.length} onClick={() => void send()}>
-          {busy ? t("Đang xử lý…") : t("Gửi món vào bàn")}</button>
-        {canOrder && !verified && <small className="muted">{t("Thiết bị sẽ hỏi quyền vị trí để gửi món.")}</small>}
-        {feedbackInCart && feedback}
+        {cartContents}
       </section>
-    </aside></div>}
+    </aside>}</div>}
     {ordersOpen && <dialog ref={ordersDialog} className="guest-dish-dialog guest-orders-dialog card" aria-labelledby="guest-orders-title"
       onCancel={event => { event.preventDefault(); setOrdersOpen(false); }}>
       <div className="guest-section-head"><h2 id="guest-orders-title">{t("Món đã gọi của bàn")}</h2>
@@ -378,8 +478,14 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           {payment?.error && <p className="error" role="alert">{payment.error}</p>}
         </div>}
     </dialog>}
-    {!!portions && menu?.orderState !== 'DISABLED' && <a className="button guest-cart-bar" href="#guest-cart"><ShoppingBag size={19}/> <span>{t("Giỏ hàng ·")} {portions} {t("phần")}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}</a>}
-    {selected && <DishDetails key={selected.id} product={selected} close={() => setSelectedId(undefined)} disabled={busy || !canOrder || cart.length >= 50} included={included}
+    {nameAccepted && !!portions && !cartOpen && menu?.orderState !== 'DISABLED' && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
+      aria-label={t("Mở giỏ hàng · {0} phần", portions)} onClick={() => setCartOpen(true)}>
+      <ShoppingBag size={20} aria-hidden="true"/><span>{t("Giỏ hàng")}</span>
+      <span className="guest-cart-bar-count">{portions}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}
+    </button>}
+    {nameAccepted && cartOpen && menu?.orderState !== 'DISABLED' && <BusinessDialog title={t("Giỏ hàng")} className="guest-cart-dialog"
+      close={() => setCartOpen(false)} pending={busy}><div className="guest-cart">{cartContents}</div></BusinessDialog>}
+    {selected && <DishDetails key={selected.id} product={selected} close={() => setSelectedId(undefined)} disabled={busy || !canChoose || cart.length >= 50} included={included}
       add={line => setCart(items => items.length < 50 ? [...items, line] : items)}/>}
   </div></main>;
 }

@@ -13,7 +13,7 @@ import { Workspace, type BranchSelection, type WorkspaceLayoutProps } from '@/co
 import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use-business';
 import type { Branch, Membership, WorkspaceMode } from '@/types/business';
 import { subscriptionActive, usesMemberships, usesTables } from '@/types/business';
-import { Pos } from './catalog';
+import { Pos, Takeaway } from './catalog';
 import { Orders, Tables, Kitchen } from './sales';
 import { TableBookings } from './table-bookings';
 import { PaymentDesk } from './payment-desk';
@@ -33,7 +33,7 @@ import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
 
 const views: Partial<Record<Section, ComponentType>> = {
-  pos: Pos, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
+  pos: Pos, takeaway: Takeaway, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
   payments: PaymentDesk, members: MemberDirectory, 'member-visits': MemberVisits, 'member-classes': MemberClasses,
   'hotel-rooms': HotelRooms, 'hotel-bookings': HotelBookings, 'hotel-calendar': HotelCalendar,
   'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
@@ -42,7 +42,7 @@ function employeeSections(mode: WorkspaceMode): Section[] {
   if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counterSections];
   if (mode === 'HOTEL') return ['overview', 'hotel-rooms', 'hotel-bookings', 'hotel-calendar', ...counterSections];
   if (mode === 'TICKETS') return ['overview', 'ticket-sales', 'ticket-admissions', ...counterSections];
-  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'kitchen', 'payments'] : counterSections;
+  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] : counterSections;
 }
 
 function employeeDescription(mode: WorkspaceMode) {

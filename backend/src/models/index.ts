@@ -555,6 +555,7 @@ const tableSessions = new Schema({
   ...branchKey, tableIds: ids, status: { ...text, enum: ['OPEN', 'CLOSED'] },
   openedBy: Schema.Types.ObjectId, closedAt: Date, writeToken: String, takeaway: Boolean,
   paymentRequestedAt: Date, checkoutBillId: Schema.Types.ObjectId,
+  qrGuestNameKey: { type: String, select: false },
   guestCount: Number, buffet, buffetProductIds: { type: [Schema.Types.ObjectId], default: undefined },
 }, { timestamps: true });
 tableSessions.index({ tenantId: 1, branchId: 1, status: 1 });
@@ -563,6 +564,7 @@ export const TableSession = model('TableSession', tableSessions);
 const guestSessions = new Schema({
   ...branchKey, tableSessionId: id, tokenHash: { ...text, unique: true }, expiresAt: { type: Date, expires: 0 },
   tableId: Schema.Types.ObjectId, tableQrRevision: String,
+  nameKey: { type: String, select: false },
 }, { timestamps: true });
 export const GuestSession = model('GuestSession', guestSessions);
 
