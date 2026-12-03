@@ -52,7 +52,7 @@ function TicketTypeEditor({ type, close, saved }: { type?: TicketType; close: ()
     })}>
       <label>{t("Tên loại vé")}<input name="name" defaultValue={type?.name} maxLength={120} required/></label>
       <div className="columns">
-        <label>{t("Giá vé (đ)")}<MoneyInput name="price" min={0} max={1000000000000} defaultValue={type?.price} required/></label>
+        <MoneyInput label={t("Giá vé (đ)")} name="price" min={0} max={1000000000000} defaultValue={type?.price} required/>
         <label>{t("Số vé tối đa")}<input name="capacity" type="number" min={1} max={1000000} placeholder={t("Không giới hạn")} defaultValue={type?.capacity ?? ''}/></label>
       </div>
       <p className="muted">{t("Giờ Việt Nam. Để trống mốc thời gian nếu không giới hạn.")}</p>
@@ -60,7 +60,7 @@ function TicketTypeEditor({ type, close, saved }: { type?: TicketType; close: ()
         <input name={field} type="datetime-local" defaultValue={type?.[field] ? vietnamLocalTime(type[field]) : ''}/>
       </label>)}</div>
       <div className="columns">
-        <label>{t("Giá mua sớm (đ)")}<MoneyInput name="earlyPrice" min={0} max={1000000000000} defaultValue={type?.earlyPrice ?? ''}/></label>
+        <MoneyInput label={t("Giá mua sớm (đ)")} name="earlyPrice" min={0} max={1000000000000} defaultValue={type?.earlyPrice ?? ''}/>
         <label>{t("Hết giá mua sớm")}<input name="earlyUntil" type="datetime-local" defaultValue={type?.earlyUntil ? vietnamLocalTime(type.earlyUntil) : ''}/></label>
       </div>
       <label className="check"><input name="active" type="checkbox" defaultChecked={type?.active ?? true}/> {t("Cho phép bán")}</label>

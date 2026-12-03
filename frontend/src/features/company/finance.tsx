@@ -50,8 +50,8 @@ function PurchaseLine({ trackExpiry, ingredient, remove }: { trackExpiry: boolea
     <WarehousePicker ingredient={ingredient} onSelect={item => { setItemId(item.id); setCost(item.unitCost === undefined ? '' : String(item.unitCost)); }}/>
     <div className="form-grid form-grid-business">
       <label>{t("Số lượng")}<input name="quantity" type="number" min="0.001" max="999999999.999" step="0.001" defaultValue="1" required/></label>
-      <label>{t("Giá nhập trước thuế (đ/đơn vị)")}<MoneyInput name="unitCost" min="0" max="1000000000000"
-        required value={cost} onAmountChange={setCost}/></label>
+      <MoneyInput label={t("Giá nhập trước thuế (đ/đơn vị)")} name="unitCost" min="0" max="1000000000000"
+        required value={cost} onAmountChange={setCost}/>
       <TaxField/>
       {trackExpiry && <label>{t("Hạn sử dụng")}<input key={itemId} name="expiresOn" type="date" max="9999-12-31"/></label>}
     </div>

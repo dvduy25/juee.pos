@@ -366,6 +366,8 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .table-bookings-nav { position: relative; }
 .table-bookings-nav .table-booking-dot { flex-shrink: 0; margin-inline-start: auto; }
 .cash-tender { display: grid; gap: 4px; }
+.money-price-field { display: grid; gap: 5px; min-width: 0; }
+.money-price-suggestion { justify-self: start; min-height: 32px; padding: 4px 9px; }
 .cash-tender [data-short="true"] strong { color: var(--danger, #c23845); }
 .payment-qr-display { display: grid; justify-items: center; text-align: center; gap: 8px; }
 .payment-qr-display img { width: min(100%, 280px); height: auto; padding: 8px; background: #fff; }

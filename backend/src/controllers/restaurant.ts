@@ -96,7 +96,7 @@ export class RestaurantController {
       BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),
     ]);
     const qrOrdering = {
-      enabled: branch.tableQrOrdering ?? tables.some(table => table.qrOrdering !== false),
+      enabled: branch.tableQrOrdering === true,
       legacy: branch.tableQrOrdering === undefined && tables.length > 0,
     };
     return { tables, areas, sessions, buffetPackages, pendingBookings, qrOrdering };
@@ -608,7 +608,7 @@ export class GuestController {
     return { ...header, categories, products: menu,
       buffet: !!service?.buffet, buffetName: service?.buffet?.packageName,
       orderState: !branch.location ? 'UNCONFIGURED' : service?.checkoutBillId ? 'PAYMENT' :
-        service || (qrOrdering === true && !table.reserved) ? 'READY' : 'WAITING',
+        service ? 'READY' : table.reserved ? 'RESERVED' : qrOrdering === true ? 'READY' : 'WAITING',
       serviceId: service?._id.toString() };
   }
 
@@ -629,7 +629,8 @@ export class GuestController {
       const qrOrdering = currentBranch.tableQrOrdering ?? table.qrOrdering;
       if (qrOrdering === false) throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
       if (!table.sessionId) {
-        if (!qrOrdering || table.reserved) throw new UnauthorizedException('Bàn chưa mở lượt phục vụ.');
+        if (table.reserved) throw new ConflictException('Bàn đang được giữ chỗ. Vui lòng báo nhân viên.');
+        if (!qrOrdering) throw new UnauthorizedException('Bàn chưa mở lượt phục vụ.');
         const service = await TableSession.insertOne({ ...scope, tableIds: [table._id], status: 'OPEN', guestCount: 1 }, { session });
         table.sessionId = service._id;
         await table.save({ session });

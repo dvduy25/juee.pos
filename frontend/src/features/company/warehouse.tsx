@@ -47,8 +47,8 @@ function readLotCount(form: FormData) {
   if (total <= 999_999_999_999) return { countedLots, total };
 }
 
-function LotCountFields({ lots, unit, correction = false, onTotal }: {
-  lots: Lot[]; unit: string; correction?: boolean; onTotal?: (total: number | undefined) => void;
+function LotCountFields({ lots, unit, correction = false, prefill = false, onTotal }: {
+  lots: Lot[]; unit: string; correction?: boolean; prefill?: boolean; onTotal?: (total: number | undefined) => void;
 }) {
   const { t } = useLanguage();
   const [rows, setRows] = useState(() => lots.map((lot, index) => ({ ...lot, key: index })));
@@ -66,7 +66,8 @@ function LotCountFields({ lots, unit, correction = false, onTotal }: {
       <label>{t("Hạn sử dụng")}<input name="lotExpiry" type="date" max="9999-12-31" defaultValue={lot.expiresOn ?? ''}/></label>
       <label>{t("Số đếm (")}{unit}){!correction && lot.quantity > 0 && <small>{t("Tồn hệ thống")} {quantity(lot.quantity)}</small>}
         <input name="lotQuantity" type="number" min="0" max="999999999.999" step="0.001"
-          defaultValue={correction || (lot.expiresOn && lot.quantity === 0) ? lot.quantity / 1000 : undefined} required/></label>
+          defaultValue={correction || (prefill && lot.key < lots.length) || (lot.expiresOn && lot.quantity === 0) ? lot.quantity / 1000 : undefined}
+          required/></label>
       {lot.key >= lots.length && <button type="button" className="plain" onClick={() => setRows(current => current.filter(row => row.key !== lot.key))}>{t("Bỏ dòng")}</button>}
     </div>)}
     <button type="button" className="plain" disabled={rows.length >= 500} onClick={() => {
@@ -330,7 +331,7 @@ function ItemForm({ item, save, close, dialog = false }: { item?: Item; save?: (
         <div className="columns"><label>{t("Kích cỡ")}<input name="size" defaultValue={item?.size} maxLength={120}/></label>
           <label>{t("Màu")}<input name="color" defaultValue={item?.color} maxLength={120}/></label></div></>}
       {(retail || ingredient) && !item?.onHand && <label>{t("Hạn sử dụng")}<input name="expiresOn" type="date" max="9999-12-31" defaultValue={item?.expiresOn ?? ''}/></label>}
-      <label>{t("Giá nhập bình quân (đ/đơn vị)")}<MoneyInput name="unitCost" min="0" max="1000000000000" defaultValue={item?.unitCost}/></label>
+      <MoneyInput label={t("Giá nhập bình quân (đ/đơn vị)")} name="unitCost" min="0" max="1000000000000" defaultValue={item?.unitCost}/>
       <label>{t("Ngưỡng cảnh báo")}<input name="minimum" type="number" min="0" max="999999999.999" step="0.001" defaultValue={(item?.minimum ?? 0) / 1000} required/></label>
       <div className="actions business-filters"><button className="button" disabled={action.pending}>{t("Lưu mặt hàng")}</button>
         {item && <button className="plain" type="button" onClick={close}>{t("Đóng")}</button>}</div>
@@ -352,6 +353,7 @@ function MovementForm({ item, initial, countOnly, stale, save, reload, close }: 
   const basis = item.countBasis;
   const difference = count === undefined ? undefined : count - item.onHand;
   const isCount = operation === 'COUNT';
+  const ingredient = usesTables(branch.mode) && branch.mode !== 'HYBRID';
   const lots = item.lots?.length ? item.lots : [{ expiresOn: item.expiresOn, quantity: item.onHand }];
   return <Panel title={`${operations[operation]} · ${item.name}`}>
     {countOnly ? <dl className="warehouse-count-totals">
@@ -377,7 +379,7 @@ function MovementForm({ item, initial, countOnly, stale, save, reload, close }: 
       {!countOnly && <label>{t("Loại giao dịch")}<select value={operation} onChange={event => setOperation(event.target.value as Operation)}>
         {Object.entries(operations).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
       </select></label>}
-      {isCount ? <LotCountFields key={item.revision} lots={lots} unit={item.unit} onTotal={setCount}/> : <label>{t("Số lượng (")}{item.unit})
+      {isCount ? <LotCountFields key={item.revision} lots={lots} unit={item.unit} prefill={ingredient} onTotal={setCount}/> : <label>{t("Số lượng (")}{item.unit})
         <input name="quantity" key={operation} type="number" min="0.001" max="999999999.999" step="0.001" required/>
       </label>}
       {operation === 'RECEIPT' && <label>{t("Hạn sử dụng")}<input name="expiresOn" type="date" max="9999-12-31"/></label>}

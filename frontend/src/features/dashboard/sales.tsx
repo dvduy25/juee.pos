@@ -450,6 +450,7 @@ const tableFilters = [
 
 function TableDirectory() {
   const { language, t } = useLanguage();
+  const { branch, role, staffMode } = useBusiness();
   const params = useSearchParams();
   const router = useRouter();
   const highlightedTable = params.get('table');
@@ -497,9 +498,13 @@ function TableDirectory() {
             }}/>
           {t("Gọi món QR cho tất cả bàn")}
         </label>
-        {query.data.qrOrdering.legacy && <small className="muted">{t("Đang áp dụng thiết lập QR trước đây của từng bàn.")}</small>}
+        {query.data.qrOrdering.legacy && <small className="muted">{t("Bật công tắc để áp dụng cho cả bàn chưa mở lượt.")}</small>}
       </div>}
     </div>
+    {query.data?.qrOrdering?.enabled && !branch.location && <div className="notice" role="status">
+      {t("Hãy ghim vị trí chi nhánh để khách gửi được món qua QR.")}
+      {!staffMode && role === 'OWNER' && <Link className="plain" href="/dashboard/company?tab=branches">{t("Cài đặt vị trí chi nhánh")}</Link>}
+    </div>}
     {action.feedback}
     {!!query.data?.tables.length && !visible?.length && <p className="muted">{t("Không có bàn phù hợp.")}</p>}
     <div className="table-floor">{visible?.map(({ table, session, state, duration }) =>

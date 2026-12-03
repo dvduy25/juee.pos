@@ -180,6 +180,7 @@ test('service branches sell warehouse goods from reception and account for them 
       await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: free.id }, owner), 200);
       const board = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
       assert.equal(board.pendingBookings, 0);
+      assert.deepEqual(board.qrOrdering, { enabled: false, legacy: true });
       assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 0);
       assert.equal(board.tables.find((table: { id: string }) => table.id === free.id).reservation.guests, 3);
       const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
@@ -200,6 +201,7 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal(ready.orderState, 'READY');
       assert.equal(ready.serviceId, undefined);
       assert.equal((await expectJson(await request(menuFor(legacyOff)), 200)).orderState, 'READY');
+      assert.equal((await expectJson(await request(menuFor(free)), 200)).orderState, 'RESERVED');
       assert.equal((await expectJson(await request(menuFor(outside)), 200)).orderState, 'WAITING');
       assert.deepEqual((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).qrOrdering,
         { enabled: true, legacy: false });

@@ -125,7 +125,7 @@ function ReceiptRow({ line, index, remove }: { line: ReceiptLine; index: number;
     <div className="ai-receipt-values">
       <label>{t("Số lượng")}{item && mode === 'existing' ? ` (${item.unit})` : ''}<input name={`quantity-${index}`}
         type="number" min="0.001" max="999999999.999" step="0.001" defaultValue={line.quantity ?? ''} required/></label>
-      <label>{t("Đơn giá trước thuế (đ)")}<MoneyInput name={`cost-${index}`} min="0" max="1000000000000" defaultValue={line.unitCost ?? ''} required/></label>
+      <MoneyInput label={t("Đơn giá trước thuế (đ)")} name={`cost-${index}`} min="0" max="1000000000000" defaultValue={line.unitCost ?? ''} required/>
       <label>{t("Thuế (%)")}<input name={`tax-${index}`} type="number" min="0" max="100" step="0.01" defaultValue={line.taxPercent ?? ''} required/></label>
       <label>{t("Hạn dùng")}<input name={`expires-${index}`} type="date"/></label>
     </div>
@@ -193,8 +193,8 @@ function MenuRow({ line, index, shared, remove }: { line: MenuLine; index: numbe
     <div className="ai-menu-values">
       <label>{t("Tên sau khi lưu")}<input name={`name-${index}`} value={name} onChange={event => setName(event.target.value)}
         maxLength={120} required readOnly={!shared}/></label>
-      <label>{t("Giá bán (đ)")}<MoneyInput name={`price-${index}`} min="0" max="1000000000000"
-        defaultValue={line.price} required/></label>
+      <MoneyInput label={t("Giá bán (đ)")} name={`price-${index}`} min="0" max="1000000000000"
+        defaultValue={line.price} required/>
     </div>
   </article>;
 }
@@ -334,7 +334,7 @@ function RetailRow({ line, index, remove }: { line: RetailLine; index: number; r
       <label>{t("Mã hàng kho")}<input name={`code-${index}`} defaultValue={line.code ?? ''} maxLength={60}/></label>
       <label>{t("Mã vạch")}<input name={`barcode-${index}`} defaultValue={line.barcode ?? ''} maxLength={80}/></label>
     </div>}
-    <label>{t("Giá bán trước thuế (đ)")}<MoneyInput name={`price-${index}`} min="0" max="1000000000000"
-      defaultValue={line.price ?? ''} required/></label>
+    <MoneyInput label={t("Giá bán trước thuế (đ)")} name={`price-${index}`} min="0" max="1000000000000"
+      defaultValue={line.price ?? ''} required/>
   </article>;
 }

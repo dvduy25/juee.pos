@@ -347,7 +347,7 @@ export function HotelFolio({ id, close }: { id: string; close: () => void }) {
     })}>
       <label>{t("Dịch vụ hoặc phụ phí")}<input name="name" maxLength={120} required/></label>
       <div className="columns"><label>{t("Số lượng")}<input type="number" name="quantity" min={1} max={1000} defaultValue={1} required/></label>
-        <label>{t("Đơn giá (đ)")}<MoneyInput name="unitPrice" min={1} max={1000000000000} required/></label></div>
+        <MoneyInput label={t("Đơn giá (đ)")} name="unitPrice" min={1} max={1000000000000} required/></div>
       <button type="submit" className="button" disabled={action.pending}>{t("Thêm phụ phí")}</button>
     </form>}
     {action.feedback}

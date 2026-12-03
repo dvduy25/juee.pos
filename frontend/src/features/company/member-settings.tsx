@@ -54,7 +54,7 @@ function MemberPlanEditor({ plan, addLabel, close, onSaved }: { plan?: Plan; add
         max={unitLimits[kind]} defaultValue={kind === plan?.kind ? plan.units : 1} required/></label>
       {kind === 'VISITS' && <label>{t("Hạn dùng (tháng)")}<input name="validityMonths" type="number" min={1} max={120}
         defaultValue={plan?.validityMonths ?? undefined} placeholder={t("Để trống nếu dùng tới khi hết lượt")}/></label>}
-      <label>{t("Giá gói (đ)")}<MoneyInput name="price" min={0} max={1000000000000} defaultValue={plan?.price ?? 0} required/></label>
+      <MoneyInput label={t("Giá gói (đ)")} name="price" min={0} max={1000000000000} defaultValue={plan?.price ?? 0} required/>
       <label className="check"><input name="active" type="checkbox" defaultChecked={plan?.active ?? true}/> {t("Cho phép gán gói")}</label>
       <button className="button" disabled={action.pending}>{t("Lưu gói")}</button>
     </form>{action.feedback}

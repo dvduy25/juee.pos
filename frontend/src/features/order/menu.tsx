@@ -16,7 +16,7 @@ import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import type { Buffet, BuffetSection } from '@/types/business';
 
 type Menu = { tenant: string; branch: string; mode?: string; table: string; categories: Category[]; products: Product[]; buffet?: boolean; buffetName?: string;
-  section: BuffetSection; orderState: 'DISABLED' | 'UNCONFIGURED' | 'WAITING' | 'PAYMENT' | 'READY'; serviceId?: string };
+  section: BuffetSection; orderState: 'DISABLED' | 'UNCONFIGURED' | 'WAITING' | 'RESERVED' | 'PAYMENT' | 'READY'; serviceId?: string };
 type CartLine = { variantId: string; name: string; options: string; unitPrice: number; quantity: number; modifierIds: string[]; note: string; included: boolean };
 type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: string;
   items: { id: string; name: string; quantity: number; buffetIncluded?: boolean; cancelReason?: string }[]; kitchen: Omit<Preparation, 'id'>[] };
@@ -204,6 +204,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       retry.current = undefined;
     }
     setSession(next);
+    setMenu(current => current?.orderState === 'READY' && !current.serviceId ? { ...current, serviceId: next.serviceId } : current);
     try { sessionStorage.setItem(sessionKey, JSON.stringify(next)); } catch {}
     setReload(count => count + 1);
     return next;
@@ -285,8 +286,9 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
             <ClipboardList size={17} aria-hidden="true"/> {t("Món đã gọi")}{orders.length > 0 && <span className="badge">{orders.length}</span>}</button>}
         </div>
       </div>
-      {menu?.orderState === 'UNCONFIGURED' && <p className="guest-location-note"><MapPin size={16} aria-hidden="true"/> {t("Chi nhánh chưa bật gọi món qua vị trí. Vui lòng gọi nhân viên.")}</p>}
+      {menu?.orderState === 'UNCONFIGURED' && <p className="guest-location-note"><MapPin size={16} aria-hidden="true"/> {t("Chi nhánh chưa ghim vị trí gọi món QR. Vui lòng gọi nhân viên.")}</p>}
       {menu?.orderState === 'DISABLED' && <p className="guest-location-note">{t("Bàn đã tắt thực đơn QR. Vui lòng gọi nhân viên.")}</p>}
+      {menu?.orderState === 'RESERVED' && <p className="guest-location-note">{t("Bàn đang được giữ chỗ. Vui lòng báo nhân viên.")}</p>}
       {menu?.orderState === 'WAITING' && <p className="guest-location-note">{t("Bàn chưa mở lượt. Bạn có thể xem thực đơn và gọi nhân viên mở bàn.")}</p>}
       {billFinalized && <p className="guest-location-note">{t("Lượt này đã chốt hóa đơn. Mở Món đã gọi để xem và thanh toán.")}</p>}
       {!feedbackInCart && feedback}

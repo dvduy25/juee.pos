@@ -1,25 +1,36 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { useLanguage } from '@/i18n/language';
 
 type Props = Omit<ComponentPropsWithoutRef<'input'>, 'type' | 'value' | 'defaultValue' | 'onChange' | 'step'> & {
   value?: string | number;
   defaultValue?: string | number | null;
   onAmountChange?: (value: string) => void;
+  label?: ReactNode;
 };
 
 const format = (value: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-export function MoneyInput({ name, value, defaultValue, onAmountChange, min = 0, max = Number.MAX_SAFE_INTEGER,
+export function MoneyInput({ name, value, defaultValue, onAmountChange, label, min = 0, max = Number.MAX_SAFE_INTEGER,
   disabled, readOnly, form, ...props }: Props) {
   const { t } = useLanguage();
   const [stored, setStored] = useState(String(defaultValue ?? ''));
+  const [edited, setEdited] = useState(false);
   const raw = value === undefined ? stored : String(value);
   const input = useRef<HTMLInputElement>(null);
   const caret = useRef<number>(null);
   const shown = format(raw);
   const number = Number(raw);
+  const thousands = number * 1000;
+  const suggest = label !== undefined && edited && !disabled && !readOnly && /^[1-9]\d{0,2}$/.test(raw) &&
+    thousands >= Number(min) && thousands <= Number(max);
+
+  function change(next: string) {
+    setEdited(true);
+    if (value === undefined) setStored(next);
+    onAmountChange?.(next);
+  }
 
   useLayoutEffect(() => {
     const field = input.current;
@@ -40,13 +51,16 @@ export function MoneyInput({ name, value, defaultValue, onAmountChange, min = 0,
 
   useLayoutEffect(() => {
     const owner = input.current?.form;
-    if (!owner || value !== undefined) return;
-    const reset = () => setStored(String(defaultValue ?? ''));
+    if (!owner) return;
+    const reset = () => {
+      setEdited(false);
+      if (value === undefined) setStored(String(defaultValue ?? ''));
+    };
     owner.addEventListener('reset', reset);
     return () => owner.removeEventListener('reset', reset);
   }, [defaultValue, form, value]);
 
-  return <>
+  const field = <>
     {name && <input type="hidden" name={name} value={raw} form={form} disabled={disabled}/>}
     <input {...props} ref={input} type="text" inputMode="numeric" form={form} disabled={disabled} readOnly={readOnly}
       value={shown} onChange={event => {
@@ -65,8 +79,17 @@ export function MoneyInput({ name, value, defaultValue, onAmountChange, min = 0,
         }
         const normalized = next.replace(/^0+(?=\d)/, '');
         caret.current = Math.max(0, digits - (next.length - normalized.length));
-        if (value === undefined) setStored(normalized);
-        onAmountChange?.(normalized);
+        change(normalized);
       }}/>
   </>;
+  if (label === undefined) return field;
+  return <div className="money-price-field">
+    <label>{label}{field}</label>
+    {suggest && <button className="plain money-price-suggestion" type="button" onClick={() => {
+      const next = String(thousands);
+      input.current?.focus();
+      caret.current = next.length;
+      change(next);
+    }}>{t("Dùng {0} đ", format(String(thousands)))}</button>}
+  </div>;
 }
