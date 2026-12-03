@@ -576,33 +576,39 @@ function TableDirectory() {
       <select aria-label={t("Khu vực")} value={area} onChange={event => setArea(event.target.value)}><option value="">{t("Mọi khu vực")}</option>
         {query.data.areas.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
     </div>}
-    <div className="actions">
-      <Link className="plain takeaway-table-link" href={takeawayMenuHref()}><ShoppingBag size={17} aria-hidden="true"/> {t("Tạo đơn mang về")}</Link>
-      <Link className="plain" href={dashboardHref('table-bookings')}
-        aria-label={query.data?.pendingBookings ? t("Khách đặt bàn · {0} yêu cầu đang chờ", query.data.pendingBookings) : undefined}>
-        <CalendarDays size={17} aria-hidden="true"/> {t("Khách đặt bàn")}
-        {!!query.data?.pendingBookings && <span className="table-booking-dot" aria-hidden="true"/>}
-      </Link>
-      {query.data?.qrOrdering && <div className="branch-qr-control">
-        <label className="check table-qr-switch">
-          <input type="checkbox" role="switch" checked={query.data.qrOrdering.enabled} disabled={action.pending}
+    <div className="table-directory-actions">
+      <div className="actions">
+        <Link className="plain takeaway-table-link" href={takeawayMenuHref()}><ShoppingBag size={17} aria-hidden="true"/> {t("Tạo đơn mang về")}</Link>
+        <Link className="plain" href={dashboardHref('table-bookings')}
+          aria-label={query.data?.pendingBookings ? t("Khách đặt bàn · {0} yêu cầu đang chờ", query.data.pendingBookings) : undefined}>
+          <CalendarDays size={17} aria-hidden="true"/> {t("Khách đặt bàn")}
+          {!!query.data?.pendingBookings && <span className="table-booking-dot" aria-hidden="true"/>}
+        </Link>
+      </div>
+      {query.data?.qrOrdering && <div className="branch-qr-control" role="group" aria-label={t("Cài đặt gọi món QR")}>
+        <label className="option-switch" title={t("Gọi món QR cho tất cả bàn")}>
+          <span>{t("QR tất cả bàn")}</span>
+          <input type="checkbox" role="switch" aria-label={t("Gọi món QR cho tất cả bàn")}
+            checked={query.data.qrOrdering.enabled} disabled={action.pending}
             onChange={event => {
               const enabled = event.target.checked;
               void action.send('/tables/qr-ordering', { enabled }, { method: 'PATCH',
                 message: enabled ? 'Đã bật gọi món QR cho tất cả bàn.' : 'Đã tắt gọi món QR cho tất cả bàn.' });
             }}/>
-          {t("Gọi món QR cho tất cả bàn")}
+          <span className="option-switch-track" aria-hidden="true"/>
         </label>
-        {query.data.qrOrdering.legacy && <small className="muted">{t("Bật công tắc để áp dụng cho cả bàn chưa mở lượt.")}</small>}
-        {!staffMode && (role === 'OWNER' || role === 'MANAGER') && <label className="check table-qr-switch">
-          <input type="checkbox" role="switch" checked={query.data.qrOrdering.requiresApproval !== false} disabled={action.pending}
+        {!staffMode && (role === 'OWNER' || role === 'MANAGER') && <label className="option-switch" title={t("Duyệt món QR trước khi gửi bếp")}>
+          <span>{t("Duyệt món QR")}</span>
+          <input type="checkbox" role="switch" aria-label={t("Duyệt món QR trước khi gửi bếp")}
+            checked={query.data.qrOrdering.requiresApproval !== false} disabled={action.pending}
             onChange={event => {
               const required = event.currentTarget.checked;
               void action.send('/tables/qr-approval', { required }, { method: 'PATCH',
                 message: required ? 'Món QR sẽ chờ nhân viên duyệt.' : 'Món QR sẽ được gửi thẳng tới bếp.' });
             }}/>
-          {t("Duyệt món QR trước khi gửi bếp")}
+          <span className="option-switch-track" aria-hidden="true"/>
         </label>}
+        {query.data.qrOrdering.legacy && <small className="muted">{t("Bật công tắc để áp dụng cho cả bàn chưa mở lượt.")}</small>}
       </div>}
     </div>
     {query.data?.qrOrdering?.enabled && !branch.location && <div className="notice" role="status">
