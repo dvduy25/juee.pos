@@ -194,18 +194,27 @@ function CancelOrder({ order, line, action }: { order: Order; line?: Line; actio
   const { t } = useLanguage();
   const { role } = useBusiness();
   const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
   if (!['OWNER', 'MANAGER'].includes(role) || !['PLACED', 'ACCEPTED'].includes(order.status) ||
     (order.billId && order.retailEditable !== true) || line?.cancelReason) return null;
   const label = line ? t("Hủy món") : order.tableSessionId ? t("Hủy đợt gọi món") : t("Hủy đơn hàng");
-  return <><button className="plain order-cancel-button" type="button" disabled={action.pending} onClick={() => setOpen(true)}>{t(label)}</button>
+  const suggestions = ['Khách đổi ý', line ? 'Nhập nhầm món' : 'Nhập nhầm đơn',
+    order.tableSessionId || order.takeaway ? 'Hết nguyên liệu' : 'Hết hàng', line ? 'Sai số lượng' : 'Đơn bị trùng'];
+  return <><button className="plain order-cancel-button" type="button" disabled={action.pending}
+    onClick={() => { setReason(''); setOpen(true); }}>{t(label)}</button>
     {open && <BusinessDialog title={line ? t("Hủy {0}", line.name) : label} close={() => setOpen(false)} pending={action.pending}>
       {order.retailEditable && <p className="muted">{t("Hàng đã xuất sẽ được trả về kho.")}{order.billId && ' Hóa đơn sẽ được hủy cùng đơn.'}</p>}
       <form onSubmit={event => submit(event, async (form, element) => {
         const input = { reason: value(form, 'reason'), itemId: line?.id, revision: order.retailEditable ? order.updatedAt ?? order.createdAt : undefined };
         if (await action.send(`/orders/${order.id}/cancel`, input, { message: line ? 'Đã hủy món.' : 'Đã hủy đơn.', reset: element })) setOpen(false);
       })}>
-        <label>{t("Lý do hủy")}<textarea name="reason" required maxLength={120} rows={2}/></label>
-        <button className="button" disabled={action.pending}>{t("Xác nhận hủy")}</button>
+        <div className="order-cancel-suggestions" role="group" aria-label={t('Gợi ý lý do hủy')}>
+          {suggestions.map(item => <button type="button" className="plain" key={item} disabled={action.pending}
+            aria-pressed={reason === t(item)} onClick={() => setReason(t(item))}>{t(item)}</button>)}
+        </div>
+        <label>{t("Lý do hủy")}<textarea name="reason" required maxLength={120} rows={2} value={reason}
+          readOnly={action.pending} onChange={event => setReason(event.target.value)}/></label>
+        <button className="button" disabled={action.pending || !reason.trim()}>{t("Xác nhận hủy")}</button>
         {action.feedback}
       </form>
     </BusinessDialog>}</>;
@@ -444,7 +453,7 @@ export function Tables() {
 }
 
 const tableFilters = [
-  { key: '', label: 'Tất cả' }, { key: 'ready', label: 'Trống' }, { key: 'serving', label: 'Đang phục vụ' },
+  { key: '', label: 'Tất cả' }, { key: 'ready', label: 'Trống' }, { key: 'serving', label: 'Đang ăn' },
   { key: 'reserved', label: 'Đặt trước' }, { key: 'payment', label: 'Cần tính tiền' }, { key: 'billed', label: 'Chờ thanh toán' },
 ];
 

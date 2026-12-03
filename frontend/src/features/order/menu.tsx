@@ -12,7 +12,7 @@ import { FullscreenButton } from '@/components/fullscreen-button';
 import { BuffetCharge } from '@/components/buffet-charge';
 import { salePrice } from '@/lib/sale-price';
 import { itemTiming, useOrderClock, type Preparation } from '@/lib/order-timing';
-import { currentPosition } from '@/lib/location';
+import { currentPosition, watchLocation, type DevicePosition } from '@/lib/location';
 import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import type { Buffet, BuffetSection } from '@/types/business';
 
@@ -23,7 +23,6 @@ type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: 
   items: { id: string; name: string; quantity: number; buffetIncluded?: boolean; cancelReason?: string }[]; kitchen: Omit<Preparation, 'id'>[] };
 type Session = { token: string; expiresAt: string; serviceId: string; name?: string };
 type GuestName = { name: string; serviceId?: string };
-type Position = Awaited<ReturnType<typeof currentPosition>>;
 type TablePayment = { requested: boolean; due: number; status?: string; billId?: string; qrAvailable: boolean; buffet?: Buffet };
 type PaymentQr = { paid: true } | { paid: false; billId: string; qrUrl: string; amount: number; reference: string;
   bankAccount: { bank: string; account: string; holder: string }; expiresAt: string };
@@ -36,6 +35,7 @@ const orderStateMessages: Partial<Record<Menu['orderState'], string>> = {
   WAITING: 'Bàn chưa mở lượt. Vui lòng báo nhân viên để gửi món.',
 };
 const needsDifferentName = (cause: unknown) => cause instanceof ApiError && cause.code === 'TABLE_GUEST_NAME_MISMATCH';
+const locationRejected = (cause: unknown): cause is ApiError => cause instanceof ApiError && cause.status === 403;
 
 function DishImage({ product }: { product: Product }) {
   return product.images?.[0] ? <img className="guest-img" src={product.images[0]} alt="" loading="lazy"/> :
@@ -123,6 +123,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const [guest, setGuest] = useState<GuestName>();
   const [nameInput, setNameInput] = useState('');
   const [nameError, setNameError] = useState('');
+  const [locationAllowed, setLocationAllowed] = useState(false);
+  const [locationError, setLocationError] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [orders, setOrders] = useState<SavedOrder[]>([]);
@@ -144,11 +146,12 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const ordersDialog = useRef<HTMLDialogElement>(null);
   const now = useOrderClock(ordersOpen);
   const retry = useRef<{ signature: string; key: string } | undefined>(undefined);
-  const confirmedPosition = useRef<Position>(undefined);
   const active = useRef(false);
   const total = cart.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const portions = cart.reduce((sum, item) => sum + item.quantity, 0);
   const sessionKey = `juee-guest-${tenantId}-${tableToken}`;
+  const locationPath = `/guest/location/${tenantId}/${tableToken}`;
+  const canCheckLocation = !!menu && !['DISABLED', 'UNCONFIGURED'].includes(menu.orderState);
   const nameAccepted = !!guest && (!guest.serviceId || guest.serviceId === menu?.serviceId);
   useEffect(() => {
     if (!ordersOpen) return;
@@ -157,12 +160,13 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     return () => dialog?.close();
   }, [ordersOpen]);
   useEffect(() => {
-    if (nameAccepted && menu?.orderState !== 'DISABLED') return;
+    if (nameAccepted && locationAllowed && menu?.orderState !== 'DISABLED') return;
     setCartOpen(false);
     setSelectedId(undefined);
-  }, [nameAccepted, menu?.orderState]);
+  }, [nameAccepted, locationAllowed, menu?.orderState]);
   useEffect(() => {
-    confirmedPosition.current = undefined;
+    setLocationAllowed(false);
+    setLocationError('');
     try {
       const saved = JSON.parse(sessionStorage.getItem(sessionKey) ?? 'null') as Session | null;
       if (saved?.token && new Date(saved.expiresAt) > new Date()) {
@@ -171,6 +175,27 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       }
     } catch { /* Continue with a new session if the browser cannot restore it. */ }
   }, [sessionKey]);
+
+  useEffect(() => {
+    if (!locationAllowed || !canCheckLocation) return;
+    let current = true;
+    let checking = false;
+    let nextCheck = 0;
+    function rejectLocation(message: string) {
+      if (!current) return;
+      setLocationAllowed(false);
+      setLocationError(message);
+    }
+    const stop = watchLocation(position => {
+      if (active.current || checking || Date.now() < nextCheck) return;
+      checking = true;
+      nextCheck = Date.now() + 4000;
+      void api(locationPath, 'POST', { position }).catch(cause => {
+        if (cause instanceof ApiError && (cause.status === 403 || cause.status === 401)) rejectLocation(cause.message);
+      }).finally(() => { checking = false; });
+    }, cause => rejectLocation(cause.message));
+    return () => { current = false; stop(); };
+  }, [canCheckLocation, locationAllowed, locationPath]);
   useEffect(() => {
     let current = true;
     let inFlight = false;
@@ -211,7 +236,6 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       } catch (cause) {
         if (current && !active.current && cause instanceof ApiError && cause.status === 401) {
           setSession(undefined); setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
-          confirmedPosition.current = undefined;
           setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); setReload(count => count + 1);
           if (needsDifferentName(cause)) { setGuest(undefined); setNameError(cause.message); }
           else setError(cause.message);
@@ -224,18 +248,46 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     return () => { current = false; window.clearInterval(refresh); };
   }, [session, sessionKey]);
 
-  async function enterName(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (active.current) return;
+  async function freshPosition() {
+    try { return await currentPosition(); }
+    catch (cause) {
+      setLocationAllowed(false);
+      setLocationError(cause instanceof Error ? cause.message : 'Không thể xác nhận vị trí.');
+      throw cause;
+    }
+  }
+
+  async function verifyLocation() {
+    if (active.current || !canCheckLocation) return;
+    active.current = true; setBusy(true); setLocationError('');
+    try {
+      await api(locationPath, 'POST', { position: await freshPosition() });
+      setLocationAllowed(true);
+    } catch (cause) {
+      setLocationError(cause instanceof Error ? cause.message : 'Không thể xác nhận vị trí.');
+    } finally { active.current = false; setBusy(false); }
+  }
+
+  async function enterName(confirmTable: boolean) {
+    if (active.current || !locationAllowed) return;
     const name = nameInput.trim().replace(/\s+/gu, ' ');
     if (!name) { setNameError('Hãy nhập tên để gọi món tại bàn.'); return; }
     active.current = true; setBusy(true); setNameError('');
     try {
-      const result = await api<{ serviceId?: string }>(`/guest/name-check/${tenantId}/${tableToken}`, 'POST', { name });
-      setGuest({ name, serviceId: result.serviceId });
-      setError(''); setNotice('');
-      if (menu?.serviceId !== result.serviceId) setReload(count => count + 1);
-    } catch (cause) { setNameError(cause instanceof Error ? cause.message : 'Chưa xác nhận được tên. Vui lòng thử lại.'); }
+      const position = await freshPosition();
+      setError(''); setNotice(''); setFeedbackInCart(false);
+      if (confirmTable) {
+        await connect(position, name);
+        setNotice('Đã xác nhận tên. Bàn đang ăn.');
+      } else {
+        const result = await api<{ serviceId?: string }>(`/guest/name-check/${tenantId}/${tableToken}`, 'POST', { name, position });
+        setGuest({ name, serviceId: result.serviceId });
+        if (menu?.serviceId !== result.serviceId) setReload(count => count + 1);
+      }
+    } catch (cause) {
+      if (locationRejected(cause)) { setLocationAllowed(false); setLocationError(cause.message); }
+      else setNameError(cause instanceof Error ? cause.message : 'Chưa xác nhận được tên. Vui lòng thử lại.');
+    }
     finally { active.current = false; setBusy(false); }
   }
 
@@ -245,9 +297,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     setNameError(message);
   }
 
-  async function connect(position: Position, name: string) {
+  async function connect(position: DevicePosition, name: string) {
     const next = { ...await api<Session>(`/guest/sessions/${tenantId}/${tableToken}`, 'POST', { position, name }), name };
-    confirmedPosition.current = position;
     if (session?.serviceId !== next.serviceId) {
       setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
       retry.current = undefined;
@@ -261,35 +312,33 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   }
 
   async function join() {
-    if (active.current || !guest || !nameAccepted || menu?.orderState !== 'READY') return;
+    if (active.current || !locationAllowed || !guest || !nameAccepted || menu?.orderState !== 'READY') return;
     setFeedbackInCart(false);
     active.current = true; setBusy(true); setError(''); setNotice('');
     try {
-      await connect(await currentPosition(), guest.name);
-      setNotice('Đã xác nhận vị trí. Bạn có thể gửi món.');
+      await connect(await freshPosition(), guest.name);
+      setNotice('Đã xác nhận tên. Bàn đang ăn.');
     } catch (cause) {
-      if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
+      if (locationRejected(cause)) { setLocationAllowed(false); setLocationError(cause.message); }
+      else if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
       else setError(cause instanceof Error ? cause.message : 'Không thể xác nhận vị trí.');
     }
     finally { active.current = false; setBusy(false); }
   }
 
   async function send() {
-    if (active.current || !guest || !nameAccepted || !cart.length || menu?.orderState !== 'READY' || billFinalized) return;
+    if (active.current || !locationAllowed || !guest || !nameAccepted || !cart.length || menu?.orderState !== 'READY' || billFinalized) return;
     setFeedbackInCart(true);
     active.current = true; setBusy(true); setError(''); setNotice('');
     const items = cart.map(({ variantId, quantity, modifierIds, note }) => ({ variantId, quantity, modifierIds, note }));
     try {
       const existing = verified && session && Date.parse(session.expiresAt) > Date.now() ? session : undefined;
-      const confirmed = confirmedPosition.current;
-      const age = confirmed ? Date.now() - confirmed.measuredAt : Infinity;
-      const position = existing && confirmed && age >= 0 && age < 45_000 ? confirmed : await currentPosition();
+      const position = await freshPosition();
       const connected = existing ?? await connect(position, guest.name);
       const signature = JSON.stringify([connected.token, items]);
       if (retry.current?.signature !== signature) retry.current = { signature, key: requestKey() };
       const headers = { Authorization: `Guest ${connected.token}`, 'Idempotency-Key': retry.current.key };
       await api('/guest/orders', 'POST', { items, position }, headers);
-      confirmedPosition.current = position;
       const [current, status] = await Promise.all([
         api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers).catch(() => undefined),
         api<TablePayment>('/guest/table-payment', 'GET', undefined, headers).catch(() => undefined),
@@ -299,8 +348,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       retry.current = undefined; setCart([]); setNotice('Đã gửi món. Nhân viên sẽ xác nhận đơn.');
       setReload(count => count + 1);
     } catch (cause) {
-      confirmedPosition.current = undefined;
-      if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
+      if (locationRejected(cause)) { setLocationAllowed(false); setLocationError(cause.message); }
+      else if (cause instanceof ApiError && needsDifferentName(cause)) editName(cause.message);
       else setError(cause instanceof Error ? cause.message : 'Không thể gửi món.');
       if (cause instanceof ApiError && (cause.status === 401 || cause.status === 409)) setReload(count => count + 1);
     }
@@ -323,8 +372,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
 
   const verified = !!menu?.serviceId && menu.serviceId === session?.serviceId && nameAccepted && guest?.name === session?.name;
   const billFinalized = menu?.orderState === 'PAYMENT' || (verified && !!tablePayment?.status);
-  const canOrder = nameAccepted && menu?.orderState === 'READY' && !billFinalized;
-  const canChoose = nameAccepted && !!menu && menu.orderState !== 'DISABLED' && !billFinalized;
+  const canOrder = locationAllowed && nameAccepted && menu?.orderState === 'READY' && !billFinalized;
+  const canChoose = locationAllowed && nameAccepted && canCheckLocation && !billFinalized;
   const orderMessage = billFinalized ? "Lượt này đã chốt hóa đơn. Mở Món đã gọi để xem và thanh toán." : menu && orderStateMessages[menu.orderState];
   const buffet = verified && tablePayment ? !!tablePayment.buffet : !!menu?.buffet;
   const included = !!menu?.buffet && menu.section === 'included';
@@ -382,9 +431,9 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
             <ClipboardList size={17} aria-hidden="true"/> {t("Món đã gọi")}{orders.length > 0 && <span className="badge">{orders.length}</span>}</button>}
         </div>
       </div>
-      {nameAccepted && menu?.orderState !== 'DISABLED' && <div className="guest-name-label">
+      {canCheckLocation && locationAllowed && nameAccepted && <div className="guest-name-label">
         <UserRound size={16} aria-hidden="true"/><span>{t('Tên gọi món')}: <strong>{guest.name}</strong></span>
-        <button type="button" className="plain" disabled={busy} onClick={() => editName()}>{t('Đổi tên')}</button>
+        {!verified && <button type="button" className="plain" disabled={busy} onClick={() => editName()}>{t('Đổi tên')}</button>}
       </div>}
       {orderMessage && (!cart.length || menu?.orderState === 'DISABLED' || billFinalized) &&
         <p className="guest-location-note">{menu?.orderState === 'UNCONFIGURED' && <MapPin size={16} aria-hidden="true"/>}{t(orderMessage)}</p>}
@@ -392,18 +441,25 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     </header>
     {menuError && <div className="error" role="alert">{menuError} <button type="button" className="plain" onClick={() => setReload(count => count + 1)}>{t("Thử lại")}</button></div>}
     {!menu && menuPending && <div className="skeleton" role="status" aria-label={t("Đang tải thực đơn")}/>}
-    {menu && menu.orderState !== 'DISABLED' && !nameAccepted && <section className="card guest-name-card" aria-labelledby="guest-name-title">
+    {canCheckLocation && !locationAllowed && <section className="card guest-name-card" aria-labelledby="guest-location-title">
+      <span className="guest-venue-icon"><MapPin size={22} aria-hidden="true"/></span>
+      <h2 id="guest-location-title">{t('Xác nhận vị trí tại cửa hàng')}</h2>
+      <p className="muted">{t('Bạn cần ở trong khu vực cửa hàng để nhập tên và gọi món.')}</p>
+      {locationError && <p className="error" role="alert">{t(locationError)}</p>}
+      <button className="button" type="button" disabled={busy} onClick={() => void verifyLocation()}>{t(busy ? 'Đang lấy vị trí…' : 'Xác nhận vị trí')}</button>
+    </section>}
+    {menu && canCheckLocation && locationAllowed && !nameAccepted && <section className="card guest-name-card" aria-labelledby="guest-name-title">
       <span className="guest-venue-icon"><UserRound size={22} aria-hidden="true"/></span>
       <h2 id="guest-name-title">{t('Nhập tên để gọi món')}</h2>
-      <p className="muted">{t('Nếu bàn đã gọi món, hãy dùng tên của người gọi món đầu tiên.')}</p>
-      <form onSubmit={enterName}>
+      <p className="muted">{t('Mỗi bàn dùng một tên trong suốt lượt phục vụ. Thiết bị khác tại bàn dùng cùng tên.')}</p>
+      <form onSubmit={event => { event.preventDefault(); void enterName(menu.orderState === 'READY'); }}>
         <label>{t('Tên gọi món')}<input name="name" autoComplete="given-name" required maxLength={80} value={nameInput}
           onChange={event => { setNameInput(event.target.value); setNameError(''); }}/></label>
         {nameError && <p className="error" role="alert">{t(nameError)}</p>}
-        <button className="button" disabled={busy}>{busy ? t('Đang xử lý…') : t('Xem thực đơn')}</button>
+        <button className="button" disabled={busy}>{busy ? t('Đang xử lý…') : t(menu.orderState === 'READY' ? 'Xác nhận tên' : 'Xem thực đơn')}</button>
       </form>
     </section>}
-    {menu && menu.orderState !== 'DISABLED' && nameAccepted && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
+    {menu && canCheckLocation && locationAllowed && nameAccepted && <div className="columns guest-columns"><section aria-label={t("Danh sách món")}>
       {buffet && <div className="guest-categories" role="group" aria-label={t("Thực đơn buffet")}>
         <button className="plain" type="button" aria-pressed={section === 'included'} onClick={() => { setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món trong gói")}</button>
         <button className="plain" type="button" aria-pressed={section === 'extra'} onClick={() => { setSection('extra'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món gọi thêm có tính phí")}</button>
@@ -478,12 +534,12 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           {payment?.error && <p className="error" role="alert">{payment.error}</p>}
         </div>}
     </dialog>}
-    {nameAccepted && !!portions && !cartOpen && menu?.orderState !== 'DISABLED' && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
+    {canCheckLocation && locationAllowed && nameAccepted && !!portions && !cartOpen && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
       aria-label={t("Mở giỏ hàng · {0} phần", portions)} onClick={() => setCartOpen(true)}>
       <ShoppingBag size={20} aria-hidden="true"/><span>{t("Giỏ hàng")}</span>
       <span className="guest-cart-bar-count">{portions}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}
     </button>}
-    {nameAccepted && cartOpen && menu?.orderState !== 'DISABLED' && <BusinessDialog title={t("Giỏ hàng")} className="guest-cart-dialog"
+    {canCheckLocation && locationAllowed && nameAccepted && cartOpen && <BusinessDialog title={t("Giỏ hàng")} className="guest-cart-dialog"
       close={() => setCartOpen(false)} pending={busy}><div className="guest-cart">{cartContents}</div></BusinessDialog>}
     {selected && <DishDetails key={selected.id} product={selected} close={() => setSelectedId(undefined)} disabled={busy || !canChoose || cart.length >= 50} included={included}
       add={line => setCart(items => items.length < 50 ? [...items, line] : items)}/>}

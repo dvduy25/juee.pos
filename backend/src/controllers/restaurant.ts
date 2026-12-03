@@ -24,7 +24,7 @@ const qrToken = z.string().regex(/^[a-f0-9]{40}$/);
 const guestToken = z.string().regex(/^[a-f0-9]{64}$/);
 const missingGuestName = 'Hãy nhập tên để gọi món tại bàn.';
 const differentGuestName = { code: 'TABLE_GUEST_NAME_MISMATCH',
-  message: 'Bàn này đã có người gọi món. Hãy nhập tên của người gọi món đầu tiên hoặc liên hệ nhân viên.' };
+  message: 'Bàn này đã có tên gọi món. Hãy nhập đúng tên đã xác nhận cho bàn hoặc liên hệ nhân viên.' };
 const guestName = z.string({ required_error: missingGuestName }).trim().min(1, missingGuestName).max(80)
   .transform(value => value.normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase('vi'));
 const waitingKitchenStatuses = ['NEW', 'COOKING', 'READY'] as const;
@@ -59,6 +59,15 @@ async function tableContext(tenantId: string, token: string) {
   await requireBusinessAvailable(scope.tenantId);
   assertRestaurantMode(branch.mode);
   return { table, tenant, branch, scope };
+}
+
+async function tableAtGuestPosition(route: { tenantId: string; token: string }, position: z.infer<typeof guestLocation>) {
+  const context = await tableContext(route.tenantId, route.token);
+  if ((context.branch.tableQrOrdering ?? context.table.qrOrdering) === false) {
+    throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
+  }
+  requireGuestLocation(context.branch.location, position);
+  return context;
 }
 
 async function authorizedGuest(rawAuthorization: string | undefined, session?: ClientSession, allowCheckedOut = false) {
@@ -620,12 +629,18 @@ export class GuestController {
       serviceId: service?._id.toString() };
   }
 
+  @Post('location/:tenantId/:token')
+  async checkLocation(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
+    const { position } = read(z.object({ position: guestLocation }).strict(), body);
+    await tableAtGuestPosition(route, position);
+    return { ok: true };
+  }
+
   @Post('name-check/:tenantId/:token')
   @Header('Cache-Control', 'no-store')
   async checkName(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
-    const { name } = read(z.object({ name: guestName }).strict(), body);
-    const { table, branch, scope } = await tableContext(route.tenantId, route.token);
-    if ((branch.tableQrOrdering ?? table.qrOrdering) === false) throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
+    const { name, position } = read(z.object({ name: guestName, position: guestLocation }).strict(), body);
+    const { table, scope } = await tableAtGuestPosition(route, position);
     const service = table.sessionId && await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', tableIds: table._id })
       .select('qrGuestNameKey').lean();
     if (service && service.qrGuestNameKey && service.qrGuestNameKey !== guestNameKey(service._id, name)) {
@@ -637,8 +652,7 @@ export class GuestController {
   @Post('sessions/:tenantId/:token')
   async join(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
     const { name, position } = read(z.object({ name: guestName, position: guestLocation }).strict(), body);
-    const { table: original, scope, branch } = await tableContext(route.tenantId, route.token);
-    requireGuestLocation(branch.location, position);
+    const { table: original, scope } = await tableAtGuestPosition(route, position);
     return transaction(async session => {
       await requireBusinessAvailable(scope.tenantId, session, true);
       if (!(await Tenant.updateOne({ _id: scope.tenantId, locked: { $ne: true } }, { $set: { branchWriteToken: randomUUID() } }, { session })).matchedCount) {
@@ -664,6 +678,8 @@ export class GuestController {
       if (!service) throw new UnauthorizedException('Bàn chưa có lượt gọi món hoặc đã chốt hóa đơn.');
       const nameKey = guestNameKey(service._id, name);
       if (service.qrGuestNameKey && service.qrGuestNameKey !== nameKey) throw new ConflictException(differentGuestName);
+      if (!service.qrGuestNameKey) await TableSession.updateOne({ ...scope, _id: service._id },
+        { $set: { qrGuestNameKey: nameKey } }, { session });
       const token = randomBytes(32).toString('hex');
       const expiresAt = new Date(Date.now() + 2 * 3600000);
       await GuestSession.insertOne({ ...scope, tableId: table._id, tableSessionId: service._id,
@@ -685,7 +701,7 @@ export class GuestController {
       const table = found(await DiningTable.findOne({ ...scope, _id: { $in: tableSession.tableIds }, sessionId: tableSession._id })
         .sort('_id').session(session).lean());
       const order = await placeOrder(scope, { items, source: 'QR', tableSessionId: tableSession._id, guestSessionId: guest._id, tableName: table.name }, session);
-      // Only the first successfully submitted QR order sets the name for this service.
+      // A guest token issued before names were set at join can still claim an unnamed service.
       if (!tableSession.qrGuestNameKey) await TableSession.updateOne({ ...scope, _id: tableSession._id },
         { $set: { qrGuestNameKey: guest.nameKey } }, { session });
       return { id: order.id, totalAmount: order.totalAmount, status: order.status };

@@ -617,7 +617,11 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .branch-location legend { display: inline-flex; align-items: center; gap: 6px; }
 .branch-location legend svg { color: var(--accent); }
 .branch-location .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
+.branch-location .form-grid + small { display: block; margin-top: 6px; }
 .branch-location-map { display: block; width: 100%; height: 235px; border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
+.order-cancel-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.order-cancel-suggestions .plain { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; }
+.order-cancel-suggestions [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--tint); }
 @media(max-width: 790px) {
   .company-split { grid-template-columns: 1fr; }
 }

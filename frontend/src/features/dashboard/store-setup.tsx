@@ -55,13 +55,14 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
   const client = useQueryClient();
   const submitting = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
   const [facility, setFacility] = useState<'GYM' | 'POOL'>('GYM');
   const mode = model.mode === 'MEMBERS' ? facility : model.mode;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || locating) return;
     const data = new FormData(event.currentTarget);
     submitting.current = true;
     setSaving(true); setError('');
@@ -88,10 +89,10 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
           <select value={facility} onChange={event => setFacility(event.target.value === 'POOL' ? 'POOL' : 'GYM')}>
             <option value="GYM">{t(branchNames.GYM)}</option><option value="POOL">{t(branchNames.POOL)}</option>
           </select></label>}
-        <BranchLocationFields required/>
+        <BranchLocationFields onLocating={setLocating}/>
       </fieldset>
       {error && <p className="error" role="alert">{t(error)}</p>}
-      <button className="button access-submit" disabled={saving}>{t(saving ? "Đang xử lý…" : "Tạo cửa hàng miễn phí")}
+      <button className="button access-submit" disabled={saving || locating}>{t(saving ? "Đang xử lý…" : "Tạo cửa hàng miễn phí")}
         {saving ? <LoaderCircle className="access-spinner" size={18} aria-hidden="true"/> : <ArrowRight size={18} aria-hidden="true"/>}
       </button>
     </form>
