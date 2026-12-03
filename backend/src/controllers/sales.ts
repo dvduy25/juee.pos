@@ -73,12 +73,13 @@ export class SalesController {
   @Get('orders')
   async orders(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
     const { scope, membership } = await access(req, route.tenantId, route.branchId, 'orders.read');
-    const { page, tableSessionId, status, source, takeaway, standalone, view } = read(z.object({
+    const { page, orderId, tableSessionId, status, source, takeaway, standalone, view } = read(z.object({
+      orderId: objectId.optional(),
       page: pageSchema, tableSessionId: objectId.optional(), source: z.enum(['POS', 'QR']).optional(), status: z.enum(['PLACED', 'ACCEPTED', 'CANCELED', 'COMPLETED']).optional(),
       takeaway: z.literal('true').optional(), standalone: z.literal('true').optional(), view: z.literal('management').optional(),
     }), query);
     const tableFilter = tableSessionId ? { tableSessionId } : standalone ? { tableSessionId: null } : {};
-    const orders = await Order.find({ ...scope, ...tableFilter, ...(status ? { status } : {}),
+    const orders = await Order.find({ ...scope, ...tableFilter, ...(orderId ? { _id: orderId } : {}), ...(status ? { status } : {}),
       ...(source ? { source } : {}), ...(takeaway ? { takeaway: true } : {}) })
       .select('-guestSessionId').sort('-createdAt -_id').skip((page - 1) * 50).limit(50).lean();
     if (view && ['OWNER', 'MANAGER'].includes(membership.role)) {

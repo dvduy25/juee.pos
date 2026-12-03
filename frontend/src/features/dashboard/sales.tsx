@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNo
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { createPortal, flushSync } from 'react-dom';
-import { Armchair, ArrowUpRight, CalendarDays, Check, CheckCheck, ChefHat, ChevronDown, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
+import { Armchair, ArrowUpRight, CalendarDays, Check, CheckCheck, ChevronDown, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Plus, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
 import { eventStream } from '@/services/api-client';
 import Link from 'next/link';
 import { amount, currency, date, printReceipt, submit, value } from '@/lib/format';
@@ -18,7 +18,7 @@ import { tableMenuHref, tableState, takeawayMenuHref, usesTables, type Buffet, t
 import { elapsedTime, isWaitingForService, itemTiming, useOrderClock, type Preparation } from '@/lib/order-timing';
 import { RetailOrderEditor, type RetailOrderForEdit } from './retail-order-editor';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
-import { dashboardHref, sectionTitle } from './navigation';
+import { dashboardHref } from './navigation';
 import { MoneyInput } from '@/components/money-input';
 import { CashTender } from './cash-tender';
 import { PaymentQr, type TransferIntent } from './payment-qr';
@@ -100,25 +100,49 @@ function takeawayServed(order: Order) {
   return order.items.every(item => item.cancelReason || served.has(item.id));
 }
 
-export function TakeawayOrders({ sessions, tables }: { sessions: DiningSession[]; tables: DiningTable[] }) {
+export function TakeawayQueue() {
+  const { t } = useLanguage();
+  const [page, setPage] = useState(1);
+  const sessions = useData<DiningSession[]>('/takeaway-sessions', 6000);
+  const olderOrders = useData<Order[]>(`/orders?takeaway=true&standalone=true&status=ACCEPTED&page=${page}`, 6000);
+  return <Panel title={t('Đơn đang làm')}
+    action={<Link className="button" href={takeawayMenuHref()}><Plus size={18} aria-hidden="true"/> {t('Thêm đơn mang về')}</Link>}>
+    <State query={sessions}/><State query={olderOrders}/>
+    {sessions.data?.length === 0 && olderOrders.data?.length === 0 && <p className="muted">{t('Chưa có đơn mang về đang làm.')}</p>}
+    <div className="takeaway-queue-list" aria-label={t('Danh sách đơn mang về')}>
+      {sessions.data?.map(session => <Link className="plain takeaway-order-choice" key={session.id} href={takeawayMenuHref(session.id)}>
+        <span><strong>#{shortId(session.id)}</strong>{session.createdAt && <small>{date(session.createdAt)}</small>}</span>
+        <span className="badge">{t(session.checkoutBillId ? 'Chờ thanh toán' : 'Đang làm')}</span>
+      </Link>)}
+      {olderOrders.data?.map(order => <Link className="plain takeaway-order-choice" key={order.id} href={`${dashboardHref('takeaway')}?order=${order.id}`}>
+        <span><strong>#{shortId(order.id)}</strong><small>{date(order.createdAt)}</small></span>
+        <span><strong>{currency.format(order.totalAmount)}</strong><small>{t(takeawayStatus(order, takeawayServed(order)))}</small></span>
+      </Link>)}
+    </div>
+    {(page > 1 || olderOrders.data?.length === 50) && <Pager page={page} full={olderOrders.data?.length === 50} onChange={setPage}/>}
+  </Panel>;
+}
+
+export function TakeawayOrderDetail({ orderId }: { orderId: string }) {
   const { t } = useLanguage();
   const { role } = useBusiness();
   const router = useRouter();
-  const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string>();
-  const query = useData<Order[]>(`/orders?takeaway=true&standalone=true&page=${page}`, 4000);
+  const query = useData<Order[]>(`/orders?takeaway=true&standalone=true&orderId=${orderId}`, 4000);
+  const tables = useData<TableResponse>('/tables', 6000);
   const action = useAction();
   const invoice = useRef<HTMLDivElement>(null);
-  const order = query.data?.find(item => item.id === selected);
+  const order = query.data?.find(item => item.id === orderId);
   const now = useOrderClock(!!order);
   const collect = ['OWNER', 'MANAGER', 'CASHIER'].includes(role);
+  const links = <div className="actions"><Link className="plain" href={dashboardHref('takeaway')}>{t('Về danh sách')}</Link>
+    <Link className="plain" href={takeawayMenuHref()}>{t('Thêm đơn mang về')}</Link></div>;
 
   if (order) {
     const allServed = takeawayServed(order);
-    const available = tables.filter(table => !table.sessionId && !table.reserved);
+    const available = tables.data?.tables.filter(table => !table.sessionId && !table.reserved) ?? [];
     return <><Panel title={t("Đơn #{0}", shortId(order.id))} className="no-print"
-      action={<button className="plain" type="button" onClick={() => setSelected(undefined)}>{t("Về danh sách")}</button>}>
-      <div className="list-row"><small>{date(order.createdAt)}</small><span className="badge">{takeawayStatus(order, allServed)}</span></div>
+      action={links}>
+      <div className="list-row"><small>{date(order.createdAt)}</small><span className="badge">{t(takeawayStatus(order, allServed))}</span></div>
       <OrderLines items={order.items} order={order} now={now} serve={action} cancel={action}/>
       {order.cancelReason && <p className="muted">{t("Lý do hủy ·")} {order.cancelReason}</p>}
       <CancelOrder order={order} action={action}/>
@@ -146,21 +170,7 @@ export function TakeawayOrders({ sessions, tables }: { sessions: DiningSession[]
     </>;
   }
 
-  return <section className="card business-panel no-print" aria-label={t("Danh sách đơn mang về")}>
-    {sessions.map(session => <Link className="plain takeaway-order-choice" key={session.id} href={takeawayMenuHref(session.id)}>
-      <span><strong>#{shortId(session.id)}</strong>{session.createdAt && <small>{date(session.createdAt)}</small>}</span>
-      <small>{session.checkoutBillId ? t("Chờ thanh toán") : t("Đang phục vụ")}</small>
-    </Link>)}
-    <State query={query}/>
-    {query.data?.length === 0 && sessions.length === 0 && <p className="muted">{t("Chưa có đơn mang về.")}</p>}
-    {query.data?.map(item => <button className="plain takeaway-order-choice" type="button" key={item.id} onClick={() => setSelected(item.id)}>
-      <span><strong>#{shortId(item.id)}</strong><small>{date(item.createdAt)}</small></span>
-      <span><strong>{currency.format(item.totalAmount)}</strong><small>{takeawayStatus(item, takeawayServed(item))}</small></span>
-    </button>)}
-    {(page > 1 || query.data?.length === 50) && <Pager page={page} full={query.data?.length === 50} onChange={next => {
-      setSelected(undefined); setPage(next);
-    }}/>}
-  </section>;
+  return <Panel title={t('Đơn mang về')} action={links}><State query={query} empty={query.isSuccess}/></Panel>;
 }
 
 function OrderLines({ items, order, now, serve, cancel }: {
@@ -628,7 +638,7 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
       }}>{t("Thanh toán")}</button>}
       {cart.takeaway && cart.status === 'OPEN' && !cart.checkoutBillId && !cart.buffet && !cart.orders.some(order => order.status !== 'CANCELED') &&
         <button className="plain" type="button" disabled={action.pending || unsentItems} onClick={async () => {
-          if (await action.send(`${root}/close`, undefined)) router.replace(takeawayMenuHref(undefined, true));
+          if (await action.send(`${root}/close`, undefined)) router.replace(dashboardHref('takeaway'));
         }}>{t("Đóng lượt")}</button>}
       {cart.status === 'CLOSED' && checkoutBill && <Link href={cart.takeaway ? takeawayMenuHref() : '/dashboard/tables'} className="plain">
         {cart.takeaway ? t("Đơn mang về mới") : t("Về sơ đồ bàn")}</Link>}
@@ -825,7 +835,7 @@ function useKitchenStream(enabled: boolean, view: 'kitchen' | 'service') {
 
 export function Kitchen() {
   const { language, t } = useLanguage();
-  const { role, branch, mode } = useBusiness();
+  const { role } = useBusiness();
   const view = ['WAITER', 'CASHIER'].includes(role) ? 'service' : 'kitchen';
   const [queue, setQueue] = useState<'active' | 'history'>('active');
   const [page, setPage] = useState(1);
@@ -844,19 +854,7 @@ export function Kitchen() {
   }
 
   return <section className="kitchen-workspace" aria-labelledby="kitchen-heading">
-    <header className="kitchen-header">
-      <div className="kitchen-heading">
-        <span className="kitchen-heading-icon"><ChefHat size={26} aria-hidden="true"/></span>
-        <div><p>{branch.name}</p><h1 id="kitchen-heading">{t(sectionTitle('kitchen', mode))}</h1></div>
-      </div>
-      <div className="kitchen-header-tools">
-        <label className="kitchen-paper"><Printer size={17} aria-hidden="true"/> {t("Khổ giấy")}
-          <select value={paper} onChange={event => {
-            setPaper(event.target.value); localStorage.setItem('juee-kitchen-paper', event.target.value);
-          }}><option value="80">80 mm</option><option value="58">58 mm</option></select>
-        </label>
-      </div>
-    </header>
+    <header className="desk-page-title"><h1 id="kitchen-heading">{t('Màn hình bếp')}</h1></header>
     <div className="kitchen-queue" role="group" aria-label={t("Lọc phiếu bếp")}>
       <button type="button" aria-pressed={queue === 'active'} onClick={() => { setQueue('active'); setPage(1); }}>
         <CookingPot size={18} aria-hidden="true"/> {t("Đang xử lý")}

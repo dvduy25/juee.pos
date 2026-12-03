@@ -1,4 +1,5 @@
 export type DevicePosition = { latitude: number; longitude: number; accuracy: number; measuredAt: number };
+export class LocationPermissionError extends Error {}
 
 const positionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 };
 
@@ -7,8 +8,8 @@ function readPosition({ coords, timestamp }: GeolocationPosition): DevicePositio
 }
 
 function positionError(error: GeolocationPositionError) {
-  return new Error(error.code === 1 ? 'Hãy cấp quyền vị trí chính xác cho trang này rồi thử lại.' :
-    error.code === 3 ? 'Thiết bị chưa lấy được vị trí kịp thời. Hãy bật vị trí và thử lại.' :
+  if (error.code === error.PERMISSION_DENIED) return new LocationPermissionError('Hãy cấp quyền vị trí chính xác cho trang này rồi thử lại.');
+  return new Error(error.code === error.TIMEOUT ? 'Thiết bị chưa lấy được vị trí kịp thời. Hãy bật vị trí và thử lại.' :
       'Thiết bị chưa xác định được vị trí. Hãy bật vị trí chính xác và thử lại.');
 }
 

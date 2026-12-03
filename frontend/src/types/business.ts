@@ -37,9 +37,6 @@ export function tableMenuHref(table: DiningTable) {
   return `/dashboard/pos?${search}`;
 }
 
-export function takeawayMenuHref(session?: string, showOrders = false) {
-  const search = new URLSearchParams();
-  if (session) search.set('session', session);
-  if (showOrders) search.set('orders', '1');
-  return search.size ? `/dashboard/takeaway?${search}` : '/dashboard/takeaway';
+export function takeawayMenuHref(session?: string) {
+  return session ? `/dashboard/takeaway?${new URLSearchParams({ session })}` : '/dashboard/takeaway?new=1';
 }

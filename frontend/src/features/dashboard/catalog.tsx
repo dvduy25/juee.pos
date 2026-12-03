@@ -17,7 +17,8 @@ import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { foodVariantLabel, retailVariantName, type Category, type Variant, type Product } from '@/types/catalog';
 import { salePrice } from '@/lib/sale-price';
 import { tableMenuHref, tableState, takeawayMenuHref, usesServiceCounter, usesTables, type BuffetSection, type DiningSession, type TableResponse } from '@/types/business';
-import { TableOrders, TableService, TakeawayOrders } from './sales';
+import { TableOrders, TableService, TakeawayOrderDetail, TakeawayQueue } from './sales';
+import { dashboardHref } from './navigation';
 import { RetailDiscountCode, useRetailDiscount } from './retail-promotions';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 import { CashTender } from './cash-tender';
@@ -41,14 +42,16 @@ function CounterRoute({ takeaway }: { takeaway: boolean }) {
   const table = takeaway ? '' : params.get('table') ?? '';
   const session = params.get('session') ?? '';
   const food = usesTables(mode) || (branch.mode === 'HYBRID' && (!!table || takeaway));
-  const showOrders = takeaway && params.get('orders') === '1';
+  const olderOrder = params.get('order') ?? '';
+  if (takeaway && !session && /^[a-f0-9]{24}$/.test(olderOrder)) return <TakeawayOrderDetail key={olderOrder} orderId={olderOrder}/>;
+  if (takeaway && !session && params.get('new') !== '1') return <TakeawayQueue/>;
   if (!food && role === 'WAITER') return <Link className="button" href="/dashboard/tables">{t("Chọn bàn để gọi món")}</Link>;
-  return <Counter key={`${food}:${table}:${session}:${takeaway}:${showOrders}`} productType={food ? 'FOOD' : 'RETAIL'}
-    initialTable={takeaway ? '' : table} expectedSession={session} takeaway={takeaway} openTakeawayOrders={showOrders}/>;
+  return <Counter key={`${food}:${table}:${session}:${takeaway}`} productType={food ? 'FOOD' : 'RETAIL'}
+    initialTable={takeaway ? '' : table} expectedSession={session} takeaway={takeaway}/>;
 }
 
-function Counter({ productType, initialTable, expectedSession, takeaway, openTakeawayOrders }: {
-  productType: 'FOOD' | 'RETAIL'; initialTable: string; expectedSession: string; takeaway: boolean; openTakeawayOrders: boolean;
+function Counter({ productType, initialTable, expectedSession, takeaway }: {
+  productType: 'FOOD' | 'RETAIL'; initialTable: string; expectedSession: string; takeaway: boolean;
 }) {
   const { t } = useLanguage();
   const { role, root, mode, staffMode } = useBusiness();
@@ -70,7 +73,6 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
   const [sizeChoices, setSizeChoices] = useState<{ key: number; product: Product; variants: Variant[] }[]>([]);
   const nextSizeChoice = useRef(0);
   const sizeChoice = sizeChoices[0];
-  const [showTakeawayOrders, setShowTakeawayOrders] = useState(openTakeawayOrders);
   const [dish, setDish] = useState<{ product: Product; variant: Variant }>();
   const [dishError, setDishError] = useState('');
   const [customer, setCustomer] = useState('');
@@ -179,7 +181,6 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
     resetResults();
   }
   function add(product: Product, variant: Variant, modifierIds: string[] = []) {
-    if (takeaway) setShowTakeawayOrders(false);
     const options = (product.modifierGroups ?? []).flatMap(group => group.options.filter(option => modifierIds.includes(option.id)));
     const key = JSON.stringify([variant.id, [...modifierIds].sort()]);
     const name = food ? product.name : retailVariantName(product.name, variant);
@@ -266,8 +267,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
   const cash = tendered ?? String(total);
   const cashEnough = Number.isSafeInteger(Number(cash)) && Number(cash) >= total;
   const quantity = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const cartLink = <a className="plain pos-cart-link" href={atTable || viewedSession ? '#table-order-pane' : '#pos-current-cart'}
-    onClick={takeaway ? () => setShowTakeawayOrders(false) : undefined}>
+  const cartLink = <a className="plain pos-cart-link" href={atTable || viewedSession ? '#table-order-pane' : '#pos-current-cart'}>
     <ShoppingBasket size={17} aria-hidden="true"/> {atTable ? t("Món tại bàn") : takeaway ? t("Món mang về") : t("Giỏ hàng")} ({quantity})
   </a>;
   const categorySelect = <select aria-label={t("Danh mục")} value={category} onChange={event => { setCategory(event.target.value); resetResults(); }}>
@@ -417,8 +417,8 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
         {item.name} · {t(tableState(item, tables.data.sessions.find(service => service.id === item.sessionId)).label)}</option>)}
     </select></label>
     {takeaway && viewedSession && !unsentItems && <div className="actions">
-      <Link className="plain" href={takeawayMenuHref(undefined, true)}>{t("Về danh sách")}</Link>
-      <Link className="plain" href={takeawayMenuHref()}>{t("Đơn mang về mới")}</Link>
+      <Link className="plain" href={dashboardHref('takeaway')}>{t("Về danh sách")}</Link>
+      <Link className="plain" href={takeawayMenuHref()}>{t("Thêm đơn mang về")}</Link>
     </div>}
     {takeaway && currentSession && <span className="badge">{tableClosedForOrders ? t("Chờ thanh toán") : t("Đơn mang về đang mở")}</span>}
     {serviceChange.feedback}
@@ -437,20 +437,10 @@ function Counter({ productType, initialTable, expectedSession, takeaway, openTak
   </div>;
 
   if (takeaway) return <div className="counter-workspace food-counter">
+    {!unsentItems && <div className="actions"><Link className="plain" href={dashboardHref('takeaway')}>{t("Về danh sách")}</Link></div>}
     <div className="columns pos-desk">
       <div ref={menu} className="order-menu" role="region" aria-label={t("Thực đơn mang về")} tabIndex={0}>{catalog}</div>
-      <div className="pos-counter-side" id="pos-current-cart">
-        <div className="table-order-tabs card no-print" role="group" aria-label={t("Đơn mang về")}>
-          <button type="button" className="plain" aria-pressed={!showTakeawayOrders} onClick={() => setShowTakeawayOrders(false)}>
-            {t("Đơn mới")} {quantity > 0 && <span className="table-order-count">{quantity}</span>}
-          </button>
-          <button type="button" className="plain" aria-pressed={showTakeawayOrders}
-            onClick={() => setShowTakeawayOrders(true)}>{t("Đơn đã gửi")}</button>
-        </div>
-        {showTakeawayOrders ? <><State query={takeaways}/>
-          {takeaways.isSuccess && <TakeawayOrders sessions={takeaways.data} tables={tables.data?.tables ?? []}/>}
-        </> : cartPanel}
-      </div>
+      <div className="pos-counter-side" id="pos-current-cart">{cartPanel}</div>
     </div>
   </div>;
 

@@ -263,7 +263,7 @@ function BranchContext({ member, branch, branches, mode, children, active, staff
   </BusinessContext.Provider>;
 }
 
-export function BusinessDashboard({ section = 'overview', bill }: { section?: string; bill?: string }) {
+export function BusinessDashboard({ section = 'overview', bill, takeawayOrdering = false }: { section?: string; bill?: string; takeawayOrdering?: boolean }) {
   const { t } = useLanguage();
   const { mode, role, branch, staffMode } = useBusiness();
   if (section === 'staff-work' || section === 'registers') {
@@ -294,7 +294,7 @@ export function BusinessDashboard({ section = 'overview', bill }: { section?: st
   const hotelDesk = key === 'hotel-rooms' || key === 'hotel-bookings' || key === 'hotel-calendar';
   return <div className="service-workspace">
     {!hotelDesk && key !== 'kitchen' && <div className="desk-page-title">
-      <h1>{t(sectionTitle(key, mode))}</h1>
+      <h1>{t(key === 'takeaway' && takeawayOrdering ? 'Gọi món' : sectionTitle(key, mode))}</h1>
       {key === 'table-bookings' && <Link className="plain" href={dashboardHref('tables')}>{t("Về sơ đồ bàn")}</Link>}
     </div>}
     {key === 'payments' ? <PaymentDesk key={`${branch.id}:${bill ?? ''}`} initialBill={bill}/> : <View/>}

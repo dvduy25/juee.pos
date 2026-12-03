@@ -14,7 +14,7 @@ export const roleNames: Record<string, string> = {
 export const navigation = {
   overview: { label: 'Tổng quan', icon: LayoutDashboard, roles: [] },
   pos: { label: 'Quầy bán hàng', icon: ShoppingCart, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
-  takeaway: { label: 'Mang về', icon: ShoppingBag, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
+  takeaway: { label: 'Đơn mang về', icon: ShoppingBag, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   orders: { label: 'Đơn hàng', icon: ClipboardList, roles: ['OWNER', 'MANAGER', 'CASHIER', 'WAITER', 'ACCOUNTANT'] },
   products: { label: 'Sản phẩm', icon: Package, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   categories: { label: 'Danh mục', icon: Tags, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
