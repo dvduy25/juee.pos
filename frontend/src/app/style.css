@@ -802,12 +802,20 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .desk-frame .pos-desk { grid-template-columns: minmax(0, 1fr) clamp(290px, 28%, 390px); align-items: start; gap: clamp(12px, 1.5vw, 22px); }
 .desk-frame .counter-workspace > .pos-desk { grid-template-columns: minmax(0, 1fr) clamp(304px, 35%, 455px); gap: var(--service-gap, 16px); }
 .pos-counter-side { min-width: 0; display: grid; align-self: stretch; align-content: start; gap: 12px; }
-.takeaway-order-choice { justify-content: space-between; width: 100%; gap: 10px; text-align: start; border: 1px solid var(--line); }
 .takeaway-queue-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 10px; }
-.takeaway-queue-list .takeaway-order-choice { padding: 12px; }
-.takeaway-queue-list .takeaway-order-choice:hover { border-color: var(--accent); background: var(--tint); }
-.takeaway-order-choice > span:last-child { text-align: end; }
-.takeaway-order-choice small { display: block; }
+.takeaway-order-card.card { display: flex; flex-direction: column; padding: 0; }
+.takeaway-order-card:focus-within, .takeaway-order-card:hover { border-color: var(--accent); }
+.takeaway-order-choice { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border-radius: inherit; }
+.takeaway-order-choice:hover { background: var(--tint); }
+.takeaway-order-card-head, .takeaway-order-lines li, .takeaway-order-total { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+.takeaway-order-card-head { flex-wrap: wrap; }
+.takeaway-order-lines { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.takeaway-order-lines li span { min-width: 0; overflow-wrap: anywhere; }
+.takeaway-order-lines li strong { flex: none; font-variant-numeric: tabular-nums; }
+.takeaway-order-total { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
+.takeaway-order-total strong { color: var(--accent); white-space: nowrap; }
+.takeaway-order-card > .takeaway-serve-all { justify-content: center; min-height: 42px; margin: 0 7px 7px; border: 1px solid var(--line); }
+.table-cart-scroll > .takeaway-serve-all { margin-bottom: 8px; }
 .takeaway-table-link { justify-self: start; }
 .food-counter > .service-mode-picker { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
 .service-mode-picker label { display: flex; align-items: center; gap: 8px; min-width: 0; }

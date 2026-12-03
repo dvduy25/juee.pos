@@ -14,7 +14,7 @@ import { Bill, BookingRequest, BuffetPackage, Category, DiningArea, DiningTable,
 import { finishPaidTable, idempotent, makeBill, orderKitchen, placeOrder, releaseTables, transferQr } from '../services/sales';
 import { amount, discountCode, lineSchema, pageSchema } from '../validators/sales';
 import { guestLocation, requireGuestLocation } from '../validators/order-location';
-import { requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../services/table-checkout';
+import { buffetAmount, requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../services/table-checkout';
 import { requireBusinessAvailable } from '../services/tenants';
 import { qrImage } from '../utils/qr';
 
@@ -120,11 +120,67 @@ export class RestaurantController {
   }
 
   @Get('takeaway-sessions')
-  async takeawaySessions(@Req() req: Request, @Param() route: Route) {
+  async takeawaySessions(@Req() req: Request, @Param() route: Route, @Query('summary') summary?: string) {
     const { scope, branch } = await access(req, route.tenantId, route.branchId, 'tables.serve');
     assertRestaurantMode(branch.mode);
-    return TableSession.find({ ...scope, status: 'OPEN', takeaway: true })
+    const sessions = await TableSession.find({ ...scope, status: 'OPEN', takeaway: true })
       .select('tableIds checkoutBillId guestCount buffet buffetProductIds createdAt').sort('-createdAt -_id').lean();
+    if (summary !== '1' || !sessions.length) return sessions;
+
+    const billIds = sessions.flatMap(service => service.checkoutBillId ? [service.checkoutBillId] : []);
+    const [orders, bills] = await Promise.all([
+      Order.find({ ...scope, tableSessionId: { $in: sessions.map(service => service._id) }, status: { $in: ['PLACED', 'ACCEPTED', 'COMPLETED'] } })
+        .select('tableSessionId status billId totalAmount items.name items.quantity items.cancelReason').lean(),
+      billIds.length ? Bill.find({ ...scope, _id: { $in: billIds }, status: { $ne: 'VOID' } }).select('totalAmount').lean() : [],
+    ]);
+    const kitchen = await orderKitchen(scope, orders.filter(order => order.status === 'ACCEPTED' && !order.billId).map(order => order._id));
+    const bySession = new Map(sessions.map(service => [String(service._id), {
+      totalAmount: service.buffet ? buffetAmount(service.buffet) : 0, waiting: 0, pending: false, dishes: new Map<string, number>(),
+    }]));
+    for (const order of orders) {
+      const current = bySession.get(String(order.tableSessionId));
+      if (!current) continue;
+      current.totalAmount += order.totalAmount;
+      current.pending ||= order.status === 'PLACED';
+      for (const item of order.items) {
+        if (!item.cancelReason) current.dishes.set(item.name, (current.dishes.get(item.name) ?? 0) + item.quantity);
+      }
+      for (const item of kitchen.get(String(order._id)) ?? []) {
+        if ((waitingKitchenStatuses as readonly string[]).includes(item.status)) current.waiting += item.quantity ?? 1;
+      }
+    }
+    const billTotals = new Map(bills.map(bill => [String(bill._id), bill.totalAmount]));
+    return sessions.map(service => {
+      const current = bySession.get(String(service._id))!;
+      const dishes = [...current.dishes].sort(([first], [second]) => first.localeCompare(second, 'vi'))
+        .map(([name, quantity]) => ({ name, quantity }));
+      return { ...service, summary: { dishes, waiting: current.waiting, ready: dishes.length > 0 && !current.waiting && !current.pending,
+        totalAmount: billTotals.get(String(service.checkoutBillId)) ?? current.totalAmount } };
+    });
+  }
+
+  @Post('takeaway/serve-all')
+  async serveTakeaway(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    const input = read(z.union([z.object({ sessionId: objectId }).strict(), z.object({ orderId: objectId }).strict()]), body);
+    return transaction(async session => {
+      const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'kitchen.serve', session);
+      assertRestaurantMode(branch.mode);
+      if ('sessionId' in input) found(await TableSession.exists({ ...scope, _id: input.sessionId, status: 'OPEN',
+        takeaway: true, checkoutBillId: null }).session(session), 'Đơn mang về đã đóng hoặc đã chốt hóa đơn.');
+      const orderFilter = 'sessionId' in input ? { tableSessionId: input.sessionId } : { _id: input.orderId, takeaway: true, tableSessionId: null };
+      const orders = await Order.find({ ...scope, ...orderFilter, status: 'ACCEPTED', billId: null }).select('_id').session(session).lean();
+      if ('orderId' in input && !orders.length) throw new ConflictException('Đơn mang về không còn món có thể xác nhận.');
+      const waiting = { $in: waitingKitchenStatuses };
+      const { modifiedCount } = await KitchenTicket.updateMany({ ...scope, orderId: { $in: orders.map(order => order._id) }, 'items.status': waiting },
+        { $set: { 'items.$[item].status': 'SERVED', 'items.$[item].servedAt': new Date(), 'items.$[item].servedBy': mongoId(actorId) } },
+        { session, arrayFilters: [{ 'item.status': waiting }] });
+      if (modifiedCount) {
+        const target = mongoId('sessionId' in input ? input.sessionId : input.orderId);
+        await logChange(scope, actorId, 'KITCHEN_SERVE_ALL', target, session, { tickets: modifiedCount });
+        await recordEvent(scope, 'kitchen.updated', target, session);
+      }
+      return { modifiedCount };
+    });
   }
 
   @Get('buffet-packages')

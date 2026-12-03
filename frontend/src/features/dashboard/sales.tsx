@@ -100,24 +100,58 @@ function takeawayServed(order: Order) {
   return order.items.every(item => item.cancelReason || served.has(item.id));
 }
 
+type TakeawayDish = { name: string; quantity: number };
+type TakeawaySession = DiningSession & { summary?: { dishes: TakeawayDish[]; totalAmount: number; waiting: number; ready: boolean } };
+type TakeawayTarget = { sessionId: string } | { orderId: string };
+
+function TakeawayServeAll({ target, action, disabled = false }: { target: TakeawayTarget; action: ReturnType<typeof useAction>; disabled?: boolean }) {
+  const { t } = useLanguage();
+  return <button className="plain takeaway-serve-all" type="button" disabled={action.pending || disabled} onClick={() => void action.send('/takeaway/serve-all', target,
+    { message: 'Đã xác nhận ra tất cả món.' })}><CheckCheck size={17} aria-hidden="true"/> {t('Xác nhận đã ra tất cả món')}</button>;
+}
+
+function TakeawayOrderCard({ id, href, createdAt, status, dishes, totalAmount, target, action }: {
+  id: string; href: string; createdAt?: string; status: string; dishes?: TakeawayDish[]; totalAmount?: number;
+  target?: TakeawayTarget; action: ReturnType<typeof useAction>;
+}) {
+  const { t } = useLanguage();
+  const shown = dishes?.slice(0, 4) ?? [];
+  const more = (dishes?.length ?? 0) - shown.length;
+  return <article className="card takeaway-order-card">
+    <Link className="takeaway-order-choice" href={href}>
+      <div className="takeaway-order-card-head">
+        <div><strong>#{shortId(id)}</strong>{createdAt && <small>{date(createdAt)}</small>}</div>
+        <span className="badge">{t(status)}</span>
+      </div>
+      {shown.length ? <ul className="takeaway-order-lines">{shown.map((dish, index) => <li key={`${dish.name}:${index}`}>
+        <span>{dish.name}</span><strong>×{dish.quantity}</strong>
+      </li>)}</ul> : dishes && <small>{t('Chưa có món đã gọi.')}</small>}
+      {more > 0 && <small>{t('Còn {0} món khác', more)}</small>}
+      <div className="takeaway-order-total"><span>{t('Tổng tiền')}</span><strong>{totalAmount === undefined ? '—' : currency.format(totalAmount)}</strong></div>
+    </Link>
+    {target && <TakeawayServeAll target={target} action={action}/>}
+  </article>;
+}
+
 export function TakeawayQueue() {
   const { t } = useLanguage();
   const [page, setPage] = useState(1);
-  const sessions = useData<DiningSession[]>('/takeaway-sessions', 6000);
+  const sessions = useData<TakeawaySession[]>('/takeaway-sessions?summary=1', 6000);
   const olderOrders = useData<Order[]>(`/orders?takeaway=true&standalone=true&status=ACCEPTED&page=${page}`, 6000);
+  const action = useAction();
   return <Panel title={t('Đơn đang làm')}
     action={<Link className="button" href={takeawayMenuHref()}><Plus size={18} aria-hidden="true"/> {t('Thêm đơn mang về')}</Link>}>
-    <State query={sessions}/><State query={olderOrders}/>
+    <State query={sessions}/><State query={olderOrders}/>{action.feedback}
     {sessions.data?.length === 0 && olderOrders.data?.length === 0 && <p className="muted">{t('Chưa có đơn mang về đang làm.')}</p>}
     <div className="takeaway-queue-list" aria-label={t('Danh sách đơn mang về')}>
-      {sessions.data?.map(session => <Link className="plain takeaway-order-choice" key={session.id} href={takeawayMenuHref(session.id)}>
-        <span><strong>#{shortId(session.id)}</strong>{session.createdAt && <small>{date(session.createdAt)}</small>}</span>
-        <span className="badge">{t(session.checkoutBillId ? 'Chờ thanh toán' : 'Đang làm')}</span>
-      </Link>)}
-      {olderOrders.data?.map(order => <Link className="plain takeaway-order-choice" key={order.id} href={`${dashboardHref('takeaway')}?order=${order.id}`}>
-        <span><strong>#{shortId(order.id)}</strong><small>{date(order.createdAt)}</small></span>
-        <span><strong>{currency.format(order.totalAmount)}</strong><small>{t(takeawayStatus(order, takeawayServed(order)))}</small></span>
-      </Link>)}
+      {sessions.data?.map(session => <TakeawayOrderCard key={session.id} id={session.id} href={takeawayMenuHref(session.id)} createdAt={session.createdAt}
+        status={session.checkoutBillId ? 'Chờ thanh toán' : session.summary?.ready ? 'Đã ra đủ món' : 'Đang làm'}
+        dishes={session.summary?.dishes} totalAmount={session.summary?.totalAmount}
+        target={session.summary?.waiting && !session.checkoutBillId ? { sessionId: session.id } : undefined} action={action}/>)}
+      {olderOrders.data?.map(order => <TakeawayOrderCard key={order.id} id={order.id} href={`${dashboardHref('takeaway')}?order=${order.id}`}
+        createdAt={order.createdAt} status={takeawayStatus(order, takeawayServed(order))} dishes={order.items.filter(item => !item.cancelReason)}
+        totalAmount={order.totalAmount} target={!order.billId && order.kitchen?.some(item => isWaitingForService(item.status)) ? { orderId: order.id } : undefined}
+        action={action}/>)}
     </div>
     {(page > 1 || olderOrders.data?.length === 50) && <Pager page={page} full={olderOrders.data?.length === 50} onChange={setPage}/>}
   </Panel>;
@@ -144,6 +178,8 @@ export function TakeawayOrderDetail({ orderId }: { orderId: string }) {
       action={links}>
       <div className="list-row"><small>{date(order.createdAt)}</small><span className="badge">{t(takeawayStatus(order, allServed))}</span></div>
       <OrderLines items={order.items} order={order} now={now} serve={action} cancel={action}/>
+      {order.status === 'ACCEPTED' && !order.billId && order.kitchen?.some(item => isWaitingForService(item.status)) &&
+        <TakeawayServeAll target={{ orderId: order.id }} action={action}/>}
       {order.cancelReason && <p className="muted">{t("Lý do hủy ·")} {order.cancelReason}</p>}
       <CancelOrder order={order} action={action}/>
       {order.status === 'ACCEPTED' && !order.billId && available.length > 0 && <form onSubmit={event => submit(event, async form => {
@@ -601,6 +637,9 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
       <State query={query}/>
       {cart && <>
         {!cart.orders.length && <p className="muted">{t("Chưa có món đã gọi.")}</p>}
+        {cart.takeaway && cart.status === 'OPEN' && !checkoutBillId && cart.orders.some(order =>
+          order.status === 'ACCEPTED' && order.kitchen?.some(item => isWaitingForService(item.status))) &&
+          <TakeawayServeAll target={{ sessionId: session }} action={action}/>}
         <div className="table-ordered-items">{cart.orders.map((order, index) => <article className="business-details table-cart-round" key={order.id}>
           <div className="list-row"><div><strong>{t("Đợt")} {index + 1} · {order.source === 'QR' ? t("Khách quét QR") : t("Nhân viên thêm")}</strong><small>{date(order.createdAt)}</small></div>
             <span className="badge">{t(orderStatus[order.status])}</span></div>

@@ -1170,7 +1170,9 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.ok(takeawayCancellationInfo.items[1].kitchen.confirmedAt);
     const takeawayBillInput = { orderIds: [takeaway.id] };
     assert.equal((await request(`${branchRoot}/bills`, 'POST', takeawayBillInput, owner, { 'Idempotency-Key': randomUUID() })).status, 409);
-    assert.equal((await request(`${branchRoot}/kitchen/items/${takeawayTicket.items[0]._id}/transition`, 'POST', { status: 'SERVED' }, owner)).status, 201);
+    const servedTakeaway = await request(`${branchRoot}/takeaway/serve-all`, 'POST', { orderId: takeaway.id }, owner);
+    assert.equal(servedTakeaway.status, 201);
+    assert.deepEqual(await servedTakeaway.json(), { modifiedCount: 1 });
     const takeawayInvoice = await request(`${branchRoot}/bills`, 'POST', takeawayBillInput, owner, { 'Idempotency-Key': randomUUID() });
     assert.equal(takeawayInvoice.status, 201);
     const takeawayBill = await takeawayInvoice.json();
@@ -1179,6 +1181,39 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(`${branchRoot}/bills/${takeawayBill.id}/payments`, 'POST', { method: 'CASH', amount: 30000 }, owner,
       { 'Idempotency-Key': randomUUID() })).status, 201);
     assert.equal((await Order.findById(takeaway.id).lean())?.status, 'COMPLETED');
+
+    const pickupRequest = async (path: string, method: string, body: unknown, status = 201) => {
+      const response = await request(path, method, body, owner, { 'Idempotency-Key': randomUUID() });
+      assert.equal(response.status, status, await response.clone().text());
+      return response.json();
+    };
+    const pickupDish = await pickupRequest(`${branchRoot}/products`, 'POST', { name: 'Món mang về thử', productType: 'FOOD',
+      variants: [{ basePrice: 35000 }], deductStock: false });
+    const removedDish = await pickupRequest(`${branchRoot}/products`, 'POST', { name: 'Món bỏ khỏi đơn', productType: 'FOOD',
+      variants: [{ basePrice: 20000 }], deductStock: false });
+    const item = { variantId: pickupDish.variants[0].id, quantity: 1 };
+    const pickup = await pickupRequest(`${branchRoot}/orders`, 'POST', { productType: 'FOOD', serviceMode: 'TAKEAWAY',
+      items: [{ ...item, quantity: 2 }, { variantId: removedDish.variants[0].id, quantity: 1 }] });
+    const pickupId = pickup.tableSessionId;
+    await pickupRequest(`${branchRoot}/orders`, 'POST', { productType: 'FOOD', serviceMode: 'TAKEAWAY', tableSessionId: pickupId,
+      items: [item] });
+    const otherPickup = await pickupRequest(`${branchRoot}/orders`, 'POST', { productType: 'FOOD', serviceMode: 'TAKEAWAY',
+      items: [item] });
+    await pickupRequest(`${branchRoot}/orders/${pickup.id}/cancel`, 'POST', { reason: 'Khách đổi ý', itemId: pickup.items[1].id });
+    const pickupQueue = async () => pickupRequest(`${branchRoot}/takeaway-sessions?summary=1`, 'GET', undefined, 200);
+    const summaryFor = async (id: string) => (await pickupQueue()).find((row: { id: string }) => row.id === id).summary;
+    assert.deepEqual(await summaryFor(pickupId), { dishes: [{ name: 'Món mang về thử', quantity: 3 }], totalAmount: 105000, waiting: 3, ready: false });
+    const serveAll = `${branchRoot}/takeaway/serve-all`;
+    assert.equal((await pickupRequest(serveAll, 'POST', { sessionId: pickupId })).modifiedCount, 2);
+    assert.equal((await pickupRequest(serveAll, 'POST', { sessionId: pickupId })).modifiedCount, 0);
+    assert.equal((await summaryFor(otherPickup.tableSessionId)).waiting, 1);
+    assert.equal((await summaryFor(pickupId)).ready, true);
+    const cartPath = `${branchRoot}/table-sessions/${pickupId}`;
+    const pickupCart = await pickupRequest(`${cartPath}/cart`, 'GET', undefined, 200);
+    assert.equal(pickupCart.orders[0].kitchen[1].status, 'CANCELED');
+    await pickupRequest(`${branchRoot}/table-discounts`, 'POST', { code: 'GIAM5', kind: 'FIXED', value: 5000 });
+    await pickupRequest(`${cartPath}/checkout`, 'POST', { revision: pickupCart.revision, discountCode: 'GIAM5' });
+    assert.equal((await summaryFor(pickupId)).totalAmount, 100000);
     assert.equal((await DiningTable.findById(tableId).lean())?.sessionId, undefined);
 
     assert.equal((await request(secondRoot, 'PATCH', { mode: 'GYM' }, owner)).status, 200);
