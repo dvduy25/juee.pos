@@ -819,8 +819,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .takeaway-order-lines li strong { flex: none; font-variant-numeric: tabular-nums; }
 .takeaway-order-total { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
 .takeaway-order-total strong { color: var(--accent); white-space: nowrap; }
-.takeaway-order-card > .takeaway-serve-all { justify-content: center; min-height: 42px; margin: 0 7px 7px; border: 1px solid var(--line); }
-.table-cart-scroll > .takeaway-serve-all { margin-bottom: 8px; }
+.takeaway-order-card > .order-cancel-button { justify-content: center; min-height: 42px; margin: 0 7px 7px; border: 1px solid var(--line); }
 .takeaway-table-link { justify-self: start; }
 .food-counter > .service-mode-picker { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; }
 .service-mode-picker label { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -945,19 +944,14 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
 .kitchen-workspace { display: grid; gap: 16px; --kitchen-waiting: #875509; --kitchen-done: #1b6e56; --kitchen-cancel: #a33333; }
 .dark .kitchen-workspace { --kitchen-waiting: #f5c67c; --kitchen-done: #8ce2bf; --kitchen-cancel: #ffada6; }
 .kitchen-workspace > .desk-page-title { margin-bottom: 0; }
+.kitchen-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .kitchen-queue { display: flex; flex-wrap: wrap; gap: 5px; padding: 5px; width: fit-content; max-width: 100%;
   border: 1px solid var(--line); background: var(--panel); border-radius: 12px; }
 .kitchen-queue button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 43px; padding: 8px 13px;
   color: var(--muted); border-radius: 8px; font-weight: 680; }
 .kitchen-queue button:is(:hover, [aria-pressed="true"]) { background: var(--tint); color: var(--accent); }
-.kitchen-summary.card { display: flex; align-items: center; gap: 10px; padding: 12px clamp(12px, 2vw, 18px); color: var(--ink); text-align: start; }
-.kitchen-summary.card:hover { border-color: var(--accent); background: var(--tint); }
-.kitchen-summary-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px; color: var(--accent); background: var(--tint); }
-.kitchen-summary-label { flex: 1; }
-.kitchen-summary-label > strong { font-size: 15px; }
-.kitchen-summary-total { color: var(--kitchen-waiting); font-weight: 640; text-align: end; }
-.kitchen-summary-total strong { font-size: 19px; font-variant-numeric: tabular-nums; }
-.kitchen-summary-action { flex-shrink: 0; color: var(--accent); }
+.kitchen-summary-toggle.plain { gap: 7px; min-height: 44px; padding: 7px 12px; }
+.kitchen-summary-count { background: var(--tint); color: var(--accent); border-radius: 6px; padding: 1px 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .business-dialog.kitchen-summary-dialog { width: min(calc(100% - 24px), 640px); }
 .kitchen-summary-dialog-total { margin: 0 0 10px; color: var(--kitchen-waiting); }
 .kitchen-summary-table { max-height: min(60dvh, 520px); overflow-y: auto; overscroll-behavior: contain; }
@@ -999,12 +993,13 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
   padding: 8px 10px; color: var(--kitchen-tone); background: color-mix(in srgb, var(--kitchen-tone) 9%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--kitchen-tone) 23%, var(--panel)); border-radius: 8px; font-weight: 690; }
 .kitchen-item-action:enabled:hover { background: color-mix(in srgb, var(--kitchen-tone) 16%, var(--panel)); }
+.kitchen-ticket-footer { padding: 12px 14px; border-top: 1px solid var(--line); }
+.kitchen-ticket-footer button { width: 100%; }
 .kitchen-empty.card { display: grid; place-items: center; gap: 10px; padding: 40px 18px; color: var(--muted); text-align: center; }
 .kitchen-empty svg { color: var(--kitchen-done); }
 @media(max-width: 480px) {
   .kitchen-queue { width: 100%; }
   .kitchen-queue button { flex: 1; padding-inline: 8px; }
-  .kitchen-summary-icon { display: none; }
 }
 .payment-desk { display: grid; grid-template-columns: minmax(265px, .75fr) minmax(0, 1.25fr); gap: var(--service-gap, 20px); align-items: start; }
 .payment-desk > .business-panel { margin: 0; }

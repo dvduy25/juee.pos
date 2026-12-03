@@ -111,9 +111,9 @@ function TakeawayServeAll({ target, action, disabled = false }: { target: Takeaw
     { message: 'Đã xác nhận ra tất cả món.' })}><CheckCheck size={17} aria-hidden="true"/> {t('Xác nhận đã ra tất cả món')}</button>;
 }
 
-function TakeawayOrderCard({ id, href, createdAt, status, dishes, totalAmount, target, action }: {
+function TakeawayOrderCard({ id, href, createdAt, status, dishes, totalAmount, children }: {
   id: string; href: string; createdAt?: string; status: string; dishes?: TakeawayDish[]; totalAmount?: number;
-  target?: TakeawayTarget; action: ReturnType<typeof useAction>;
+  children?: ReactNode;
 }) {
   const { t } = useLanguage();
   const shown = dishes?.slice(0, 4) ?? [];
@@ -130,7 +130,7 @@ function TakeawayOrderCard({ id, href, createdAt, status, dishes, totalAmount, t
       {more > 0 && <small>{t('Còn {0} món khác', more)}</small>}
       <div className="takeaway-order-total"><span>{t('Tổng tiền')}</span><strong>{totalAmount === undefined ? '—' : currency.format(totalAmount)}</strong></div>
     </Link>
-    {target && <TakeawayServeAll target={target} action={action}/>}
+    {children}
   </article>;
 }
 
@@ -147,12 +147,12 @@ export function TakeawayQueue() {
     <div className="takeaway-queue-list" aria-label={t('Danh sách đơn mang về')}>
       {sessions.data?.map(session => <TakeawayOrderCard key={session.id} id={session.id} href={takeawayMenuHref(session.id)} createdAt={session.createdAt}
         status={session.checkoutBillId ? 'Chờ thanh toán' : session.summary?.ready ? 'Đã ra đủ món' : 'Đang làm'}
-        dishes={session.summary?.dishes} totalAmount={session.summary?.totalAmount}
-        target={session.summary?.waiting && !session.checkoutBillId ? { sessionId: session.id } : undefined} action={action}/>)}
+        dishes={session.summary?.dishes} totalAmount={session.summary?.totalAmount}>
+        <CancelServiceSession sessionId={session.id} takeaway action={action}/>
+      </TakeawayOrderCard>)}
       {olderOrders.data?.map(order => <TakeawayOrderCard key={order.id} id={order.id} href={`${dashboardHref('takeaway')}?order=${order.id}`}
         createdAt={order.createdAt} status={takeawayStatus(order, takeawayServed(order))} dishes={order.items.filter(item => !item.cancelReason)}
-        totalAmount={order.totalAmount} target={!order.billId && order.kitchen?.some(item => isWaitingForService(item.status)) ? { orderId: order.id } : undefined}
-        action={action}/>)}
+        totalAmount={order.totalAmount}><CancelOrder order={order} action={action}/></TakeawayOrderCard>)}
     </div>
     {(page > 1 || olderOrders.data?.length === 50) && <Pager page={page} full={olderOrders.data?.length === 50} onChange={setPage}/>}
   </Panel>;
@@ -182,7 +182,7 @@ export function TakeawayOrderDetail({ orderId }: { orderId: string }) {
       {order.status === 'ACCEPTED' && !order.billId && order.kitchen?.some(item => isWaitingForService(item.status)) &&
         <TakeawayServeAll target={{ orderId: order.id }} action={action}/>}
       {order.cancelReason && <p className="muted">{t("Lý do hủy ·")} {order.cancelReason}</p>}
-      <CancelOrder order={order} action={action}/>
+      <CancelOrder order={order} action={action} onCanceled={() => router.replace(dashboardHref('takeaway'))}/>
       {order.status === 'ACCEPTED' && !order.billId && available.length > 0 && <form onSubmit={event => submit(event, async form => {
         const table = available.find(item => item.id === value(form, 'table'));
         if (!table) return;
@@ -203,7 +203,7 @@ export function TakeawayOrderDetail({ orderId }: { orderId: string }) {
       </>}
       {action.feedback}
     </Panel>
-    {collect && order.billId && <div ref={invoice}><BillDetail key={order.billId} id={order.billId}/></div>}
+    {collect && order.billId && <div ref={invoice}><BillDetail key={order.billId} id={order.billId} returnAfterPayment={dashboardHref('takeaway')}/></div>}
     </>;
   }
 
@@ -237,23 +237,57 @@ function AcceptOrder({ order, action }: { order: Order; action: ReturnType<typeo
     onClick={() => void action.send(`/orders/${order.id}/accept`, undefined, { message: 'Đã nhận món và chuyển bếp.' })}>{t("Nhận món")}</button>;
 }
 
-function CancelOrder({ order, line, action }: { order: Order; line?: Line; action: ReturnType<typeof useAction> }) {
+function CancelOrder({ order, line, action, onCanceled }: {
+  order: Order; line?: Line; action: ReturnType<typeof useAction>; onCanceled?: () => void;
+}) {
   const { t } = useLanguage();
   const { role } = useBusiness();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
+  const wholeTakeaway = order.takeaway && !order.tableSessionId && !line;
   if (!['OWNER', 'MANAGER'].includes(role) || !['PLACED', 'ACCEPTED'].includes(order.status) ||
-    (order.billId && order.retailEditable !== true) || line?.cancelReason) return null;
-  const label = line ? t("Hủy món") : order.tableSessionId ? t("Hủy đợt gọi món") : t("Hủy đơn hàng");
+    (order.billId && order.retailEditable !== true && !wholeTakeaway) || line?.cancelReason) return null;
+  const label = t(line ? "Hủy món" : order.tableSessionId ? "Hủy đợt gọi món" : wholeTakeaway ? "Hủy đơn mang về" : "Hủy đơn hàng");
   const suggestions = ['Khách đổi ý', line ? 'Nhập nhầm món' : 'Nhập nhầm đơn',
     order.tableSessionId || order.takeaway ? 'Hết nguyên liệu' : 'Hết hàng', line ? 'Sai số lượng' : 'Đơn bị trùng'];
-  return <><button className="plain order-cancel-button" type="button" disabled={action.pending}
-    onClick={() => { setReason(''); setOpen(true); }}>{t(label)}</button>
-    {open && <BusinessDialog title={line ? t("Hủy {0}", line.name) : label} close={() => setOpen(false)} pending={action.pending}>
-      {order.retailEditable && <p className="muted">{t("Hàng đã xuất sẽ được trả về kho.")}{order.billId && ' Hóa đơn sẽ được hủy cùng đơn.'}</p>}
-      <form onSubmit={event => submit(event, async (form, element) => {
-        const input = { reason: value(form, 'reason'), itemId: line?.id, revision: order.retailEditable ? order.updatedAt ?? order.createdAt : undefined };
-        if (await action.send(`/orders/${order.id}/cancel`, input, { message: line ? 'Đã hủy món.' : 'Đã hủy đơn.', reset: element })) setOpen(false);
+  return <CancellationButton label={label} title={line ? t("Hủy {0}", line.name) : label} suggestions={suggestions}
+    defaultReason={wholeTakeaway ? 'Khách đổi ý' : undefined} action={action} onCanceled={onCanceled}
+    description={order.retailEditable && <>{t("Hàng đã xuất sẽ được trả về kho.")}{order.billId && ` ${t("Hóa đơn sẽ được hủy cùng đơn.")}`}</>}
+    confirm={reason => action.send(`/orders/${order.id}/cancel`, {
+      reason, itemId: line?.id, revision: order.retailEditable ? order.updatedAt ?? order.createdAt : undefined,
+    }, { message: line ? 'Đã hủy món.' : wholeTakeaway ? 'Đã hủy đơn mang về.' : 'Đã hủy đơn.' })}/>;
+}
+
+function CancelServiceSession({ sessionId, takeaway = false, tableName, action, onCanceled }: {
+  sessionId: string; takeaway?: boolean; tableName?: string;
+  action: ReturnType<typeof useAction>; onCanceled?: () => void;
+}) {
+  const { t } = useLanguage();
+  const { role } = useBusiness();
+  if (!['OWNER', 'MANAGER'].includes(role)) return null;
+  return <CancellationButton label={t(takeaway ? "Hủy đơn mang về" : "Hủy đơn của bàn")}
+    title={takeaway ? t("Hủy đơn mang về #{0}", shortId(sessionId)) : t("Hủy đơn của {0}", tableName ?? '')}
+    description={t(takeaway ? "Các món đã gửi trong lượt này sẽ bị hủy." : "Các món của lượt này sẽ bị hủy và bàn sẽ trở về trạng thái Trống.")}
+    defaultReason="Khách đổi ý" suggestions={['Khách đổi ý', 'Nhập nhầm đơn', 'Hết nguyên liệu', 'Đơn bị trùng']}
+    action={action} onCanceled={onCanceled}
+    confirm={reason => action.send(`/table-sessions/${sessionId}/cancel`, { reason, mode: takeaway ? 'TAKEAWAY' : 'TABLE' },
+      { idempotent: true, message: takeaway ? 'Đã hủy đơn mang về.' : 'Đã hủy đơn và trả bàn.' })}/>;
+}
+
+function CancellationButton({ label, title, description, suggestions, defaultReason, action, confirm, onCanceled }: {
+  label: string; title: string; description?: ReactNode; suggestions: string[]; defaultReason?: string;
+  action: ReturnType<typeof useAction>; confirm: (reason: string) => Promise<unknown>; onCanceled?: () => void;
+}) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return <><button className="plain order-cancel-button" type="button" aria-haspopup="dialog" disabled={action.pending}
+    onClick={() => { action.clearFeedback(); setReason(defaultReason ? t(defaultReason) : ''); setOpen(true); }}>{label}</button>
+    {open && <BusinessDialog title={title} close={() => setOpen(false)} pending={action.pending}>
+      {description && <p className="muted">{description}</p>}
+      <form onSubmit={event => submit(event, async form => {
+        if (await confirm(value(form, 'reason'))) {
+          setOpen(false);
+          onCanceled?.();
+        }
       })}>
         <div className="order-cancel-suggestions" role="group" aria-label={t('Gợi ý lý do hủy')}>
           {suggestions.map(item => <button type="button" className="plain" key={item} disabled={action.pending}
@@ -267,10 +301,11 @@ function CancelOrder({ order, line, action }: { order: Order; line?: Line; actio
     </BusinessDialog>}</>;
 }
 
-export function BillDetail({ id, tableSessionId, guestCount, visible = true, management = false, cashbook = false }: {
-  id: string; tableSessionId?: string; guestCount?: number; visible?: boolean; management?: boolean; cashbook?: boolean;
+export function BillDetail({ id, tableSessionId, guestCount, visible = true, management = false, cashbook = false, returnAfterPayment }: {
+  id: string; tableSessionId?: string; guestCount?: number; visible?: boolean; management?: boolean; cashbook?: boolean; returnAfterPayment?: string;
 }) {
   const { t } = useLanguage();
+  const router = useRouter();
   const details = useData<Bill & { orders: Pick<Order, 'id' | 'items' | 'takeaway'>[]; payments: Payment[];
     transferIntents?: ActiveTransfer[]; vnpayAvailable?: boolean }>(
     `/bills/${id}${cashbook ? '?view=cashbook' : ''}`, 6000, visible);
@@ -328,6 +363,11 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
     }, 0);
     return () => window.clearTimeout(task);
   }, [visible, collect, status, id, root, printBill]);
+  useEffect(() => {
+    if (!returnAfterPayment || !visible || !collect || status !== 'PAID' || printing) return;
+    const task = window.setTimeout(() => router.replace(returnAfterPayment), 3000);
+    return () => window.clearTimeout(task);
+  }, [collect, printing, returnAfterPayment, router, status, visible]);
   return <Panel title={t("Hóa đơn {0}", shortId(id))} className="bill-detail"><State query={details}/>
     {bill && <>
       <div className="bill-meta"><span className={`badge bill-status-${bill.status.toLowerCase()}`}>{t(billStatus[bill.status])}</span>
@@ -639,9 +679,12 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
       <State query={query}/>
       {cart && <>
         {!cart.orders.length && <p className="muted">{t("Chưa có món đã gọi.")}</p>}
-        {cart.takeaway && cart.status === 'OPEN' && !checkoutBillId && cart.orders.some(order =>
-          order.status === 'ACCEPTED' && order.kitchen?.some(item => isWaitingForService(item.status))) &&
-          <TakeawayServeAll target={{ sessionId: session }} action={action}/>}
+        {cart.takeaway && cart.status === 'OPEN' && <div className="actions business-filters">
+          {!checkoutBillId && cart.orders.some(order => order.status === 'ACCEPTED' && order.kitchen?.some(item => isWaitingForService(item.status))) &&
+            <TakeawayServeAll target={{ sessionId: session }} action={action}/>}
+          {!bills.some(bill => bill.status !== 'OPEN' || bill.paidAmount > 0) && <CancelServiceSession sessionId={session} takeaway action={action}
+            onCanceled={() => router.replace(dashboardHref('takeaway'))}/>}
+        </div>}
         <div className="table-ordered-items">{cart.orders.map((order, index) => <article className="business-details table-cart-round" key={order.id}>
           <div className="list-row"><div><strong>{t("Đợt")} {index + 1} · {order.source === 'QR' ? t("Khách quét QR") : t("Nhân viên thêm")}</strong><small>{date(order.createdAt)}</small></div>
             <span className="badge">{t(orderStatus[order.status])}</span></div>
@@ -666,7 +709,8 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
           </Panel>}
           {action.feedback}
           {collect && displayedBills.map(bill =>
-            <BillDetail key={bill.id} id={bill.id} tableSessionId={session} guestCount={cart.guestCount ?? guestCount} visible={visible}/>)}
+            <BillDetail key={bill.id} id={bill.id} tableSessionId={session} guestCount={cart.guestCount ?? guestCount} visible={visible}
+              returnAfterPayment={bill.id === checkoutBillId && cart.status === 'CLOSED' ? (cart.takeaway ? dashboardHref('takeaway') : dashboardHref('tables')) : undefined}/>)}
         </div>
       </>}
     </div>
@@ -718,6 +762,7 @@ export function TableService({ table, service, tables, currentSession, unsentIte
       {qr.data && <a className="plain" href={qr.data.image} download={`juee-qr-${table.id}.svg`}>{t("Tải QR")}</a>}
       {(session || !staffMode || qr.data || qr.error) &&
         <button type="button" className="plain" onClick={() => setDetails(true)}>{t("Thông tin bàn")}</button>}
+      {session && <CancelServiceSession sessionId={session} tableName={table.name} action={action} onCanceled={onClose}/>}
       <Link className="plain" href="/dashboard/tables">{t("Về sơ đồ bàn")}</Link>
     </div>
     {details && <BusinessDialog title={table.name} close={() => setDetails(false)} pending={action.pending}>
@@ -897,22 +942,20 @@ export function Kitchen() {
 
   return <section className="kitchen-workspace" aria-labelledby="kitchen-heading">
     <header className="desk-page-title"><h1 id="kitchen-heading">{t('Màn hình bếp')}</h1></header>
-    <div className="kitchen-queue" role="group" aria-label={t("Lọc phiếu bếp")}>
-      <button type="button" aria-pressed={queue === 'active'} onClick={() => { setQueue('active'); setPage(1); }}>
-        <CookingPot size={18} aria-hidden="true"/> {t("Đang xử lý")}
-      </button>
-      <button type="button" aria-pressed={queue === 'history'} onClick={() => { setQueue('history'); setPage(1); }}>
-        <History size={18} aria-hidden="true"/> {t("Lịch sử 24 giờ")}
+    <div className="kitchen-controls">
+      <div className="kitchen-queue" role="group" aria-label={t("Lọc phiếu bếp")}>
+        <button type="button" aria-pressed={queue === 'active'} onClick={() => { setQueue('active'); setPage(1); }}>
+          <CookingPot size={18} aria-hidden="true"/> {t("Đang xử lý")}
+        </button>
+        <button type="button" aria-pressed={queue === 'history'} onClick={() => { setQueue('history'); setPage(1); }}>
+          <History size={18} aria-hidden="true"/> {t("Lịch sử 24 giờ")}
+        </button>
+      </div>
+      <button className="plain kitchen-summary-toggle" type="button" aria-haspopup="dialog" onClick={() => setSummaryOpen(true)}>
+        <ClipboardList size={17} aria-hidden="true"/> {t("Tổng hợp món chờ")}
+        {!!summary.data?.totalQuantity && <span className="kitchen-summary-count" aria-hidden="true">{portionCount.format(summary.data.totalQuantity)}</span>}
       </button>
     </div>
-    <button className="card kitchen-summary" type="button" aria-haspopup="dialog" onClick={() => setSummaryOpen(true)}>
-      <span className="kitchen-summary-icon"><ClipboardList size={20} aria-hidden="true"/></span>
-      <span className="kitchen-summary-label"><strong>{t("Tổng hợp món chờ")}</strong>
-        <small>{summary.data ? t("{0} món", portionCount.format(summary.data.dishes.length)) :
-          summary.isError ? t("Chưa tải được") : t("Đang tải…")}</small></span>
-      {summary.data && <span className="kitchen-summary-total"><strong>{portionCount.format(summary.data.totalQuantity)}</strong> {t("phần chưa ra")}</span>}
-      <ArrowUpRight className="kitchen-summary-action" size={18} aria-hidden="true"/>
-    </button>
     {summaryOpen && <BusinessDialog title={t("Tổng hợp món chờ")} close={() => setSummaryOpen(false)} className="kitchen-summary-dialog no-print">
       <State query={summary}/>
       {summary.data?.dishes.length === 0 && <p className="muted">{t("Hiện không còn phần nào chờ ra.")}</p>}
@@ -978,6 +1021,12 @@ export function Kitchen() {
           </li>;
         })}
         </ul>
+        {remaining > 0 && <footer className="kitchen-ticket-footer">
+          <button className="kitchen-item-action" data-tone="done" type="button" disabled={action.pending}
+            onClick={() => void action.send(`/kitchen/tickets/${ticket.id}/serve-all`, undefined, { message: 'Đã xác nhận ra tất cả món.' })}>
+            <CheckCheck size={18} aria-hidden="true"/> {t("Xác nhận đã ra tất cả món")}
+          </button>
+        </footer>}
       </article>;
     })}</div>}
     {(page > 1 || tickets.data?.length === 100) && <Pager page={page} full={tickets.data?.length === 100} onChange={setPage}/>}

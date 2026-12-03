@@ -1,7 +1,7 @@
-import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, Param, Patch, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, NotFoundException, Param, Patch, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import type { ClientSession } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import { access, assertRestaurantMode, logChange, recordEvent, type Scope } from '../middleware/business-access';
 import { catalog, productTypeFilter } from '../services/catalog';
@@ -16,6 +16,7 @@ import { amount, discountCode, lineSchema, pageSchema } from '../validators/sale
 import { guestLocation, requireGuestLocation } from '../validators/order-location';
 import { buffetAmount, requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../services/table-checkout';
 import { requireBusinessAvailable } from '../services/tenants';
+import { cancelOrderItems, voidUnpaidOrderBills } from '../services/order-cancellation';
 import { qrImage } from '../utils/qr';
 
 type Route = { tenantId: string; branchId: string; id: string };
@@ -48,6 +49,27 @@ async function tableCart(scope: Scope, service: Pick<InstanceType<typeof TableSe
   const billFilter = service.buffet ? { $or: [{ _id: { $in: billIds } }, { tableSessionId: service._id }] } : { _id: { $in: billIds } };
   const bills = await Bill.find({ ...scope, ...billFilter }).sort('createdAt _id').session(session ?? null).lean();
   return { orders, bills, ...tableTotals(orders, bills, service.buffet) };
+}
+
+async function closeService(scope: Scope, service: InstanceType<typeof TableSession>, session: ClientSession) {
+  service.status = 'CLOSED';
+  service.closedAt = new Date();
+  await service.save({ session });
+  await releaseTables(scope, service._id, session);
+  await GuestSession.deleteMany({ ...scope, tableSessionId: service._id }, { session });
+}
+
+async function serveKitchenItems(scope: Scope, filter: { _id: string } | { orderId: { $in: Types.ObjectId[] } },
+  target: Types.ObjectId, actorId: string, session: ClientSession) {
+  const waiting = { $in: waitingKitchenStatuses };
+  const { modifiedCount } = await KitchenTicket.updateMany({ ...scope, ...filter, 'items.status': waiting },
+    { $set: { 'items.$[item].status': 'SERVED', 'items.$[item].servedAt': new Date(), 'items.$[item].servedBy': mongoId(actorId) } },
+    { session, arrayFilters: [{ 'item.status': waiting }] });
+  if (modifiedCount) {
+    await logChange(scope, actorId, 'KITCHEN_SERVE_ALL', target, session, { tickets: modifiedCount });
+    await recordEvent(scope, 'kitchen.updated', target, session);
+  }
+  return { modifiedCount };
 }
 
 async function tableContext(tenantId: string, token: string) {
@@ -170,16 +192,8 @@ export class RestaurantController {
       const orderFilter = 'sessionId' in input ? { tableSessionId: input.sessionId } : { _id: input.orderId, takeaway: true, tableSessionId: null };
       const orders = await Order.find({ ...scope, ...orderFilter, status: 'ACCEPTED', billId: null }).select('_id').session(session).lean();
       if ('orderId' in input && !orders.length) throw new ConflictException('Đơn mang về không còn món có thể xác nhận.');
-      const waiting = { $in: waitingKitchenStatuses };
-      const { modifiedCount } = await KitchenTicket.updateMany({ ...scope, orderId: { $in: orders.map(order => order._id) }, 'items.status': waiting },
-        { $set: { 'items.$[item].status': 'SERVED', 'items.$[item].servedAt': new Date(), 'items.$[item].servedBy': mongoId(actorId) } },
-        { session, arrayFilters: [{ 'item.status': waiting }] });
-      if (modifiedCount) {
-        const target = mongoId('sessionId' in input ? input.sessionId : input.orderId);
-        await logChange(scope, actorId, 'KITCHEN_SERVE_ALL', target, session, { tickets: modifiedCount });
-        await recordEvent(scope, 'kitchen.updated', target, session);
-      }
-      return { modifiedCount };
+      const target = mongoId('sessionId' in input ? input.sessionId : input.orderId);
+      return serveKitchenItems(scope, { orderId: { $in: orders.map(order => order._id) } }, target, actorId, session);
     });
   }
 
@@ -550,12 +564,43 @@ export class RestaurantController {
         'items.status': { $in: waitingKitchenStatuses } }).session(session)) {
         throw new ConflictException('Bếp còn món chưa phục vụ.');
       }
-      service.status = 'CLOSED';
-      service.closedAt = new Date();
-      await service.save({ session });
-      await releaseTables(scope, service._id, session);
-      await GuestSession.deleteMany({ ...scope, tableSessionId: service._id }, { session });
+      await closeService(scope, service, session);
       await logChange(scope, actorId, 'TABLE_CLOSE', service._id, session);
+      return { ok: true };
+    });
+  }
+
+  @Post('table-sessions/:id/cancel')
+  async cancelSession(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+    const id = identifier(route.id);
+    const { reason, mode } = read(z.object({ reason: label, mode: z.enum(['TABLE', 'TAKEAWAY']) }).strict(), body);
+    const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'orders.cancel');
+    return idempotent(scope, 'SERVICE_CANCEL', key, { id, actorId, reason, mode }, async session => {
+      const { branch } = await access(req, route.tenantId, route.branchId, 'orders.cancel', session);
+      assertRestaurantMode(branch.mode);
+      const service = await TableSession.findOneAndUpdate({ ...scope, _id: id, status: 'OPEN',
+        takeaway: mode === 'TAKEAWAY' ? true : { $ne: true } }, { $set: { writeToken: randomUUID() } },
+      { session, returnDocument: 'after' });
+      if (!service) throw new NotFoundException('Lượt phục vụ đã đóng hoặc đã đổi hình thức.');
+      const orders = await Order.find({ ...scope, tableSessionId: service._id }).session(session);
+      if (orders.some(order => order.status === 'COMPLETED')) {
+        throw new ConflictException('Đơn đã ghi nhận thanh toán. Hãy xử lý trong Hóa đơn và hoàn tiền.');
+      }
+      const billIds = orders.flatMap(order => order.billId ? [order.billId] : []);
+      if (service.checkoutBillId) billIds.push(service.checkoutBillId);
+      const bills = await Bill.find({ ...scope, status: { $ne: 'VOID' },
+        $or: [{ tableSessionId: service._id }, { _id: { $in: billIds } }] }).session(session);
+      const orderIds = new Set(orders.map(order => order.id));
+      if (bills.some(bill => (bill.tableSessionId && !bill.tableSessionId.equals(service._id)) ||
+        bill.orderIds.some(orderId => !orderIds.has(String(orderId))))) {
+        throw new ConflictException('Hóa đơn chứa món của lượt khác. Hãy kiểm tra lại hóa đơn.');
+      }
+      await voidUnpaidOrderBills(scope, bills, actorId, reason, session);
+      for (const order of orders) {
+        if (order.status === 'PLACED' || order.status === 'ACCEPTED') await cancelOrderItems(scope, order, actorId, { reason }, session);
+      }
+      await closeService(scope, service, session);
+      await logChange(scope, actorId, 'SERVICE_CANCEL', service._id, session, { reason, mode });
       return { ok: true };
     });
   }
@@ -624,6 +669,17 @@ export class RestaurantController {
       await logChange(scope, actorId, 'KITCHEN_TRANSITION', ticket._id, session, { itemId, status });
       await recordEvent(scope, 'kitchen.updated', ticket._id, session);
       return ticket.toObject();
+    });
+  }
+
+  @Post('kitchen/tickets/:id/serve-all')
+  async serveTicket(@Req() req: Request, @Param() route: Route) {
+    const id = identifier(route.id);
+    return transaction(async session => {
+      const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'kitchen.serve', session);
+      assertRestaurantMode(branch.mode);
+      const ticket = found(await KitchenTicket.exists({ ...scope, _id: id }).session(session), 'Không tìm thấy phiếu bếp.');
+      return serveKitchenItems(scope, { _id: id }, ticket._id, actorId, session);
     });
   }
 

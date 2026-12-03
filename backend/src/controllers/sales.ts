@@ -7,10 +7,11 @@ import { scopedRoute } from '../routes/branch';
 import { found } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { collect, idempotent, makeBill, orderKitchen, placeOrder, requireNoVnpayPayment, restoreOrderIngredients, restoreOrderStock, sendToKitchen, stockReturnPlan, transferQr } from '../services/sales';
+import { collect, idempotent, makeBill, orderKitchen, placeOrder, requireNoVnpayPayment, restoreOrderStock, sendToKitchen, stockReturnPlan, transferQr } from '../services/sales';
 import { amount, discountCode, editRetailOrderInput, lines, orderRevision, pageSchema } from '../validators/sales';
-import { AuditLog, Bill, DiningTable, IncomingTransfer, KitchenTicket, Order, Payment, PaymentIntent, Refund, TableSession, User, serviceCounterModes } from '../models';
+import { AuditLog, Bill, DiningTable, IncomingTransfer, Order, Payment, PaymentIntent, Refund, TableSession, User, serviceCounterModes } from '../models';
 import { retailPricing } from '../services/retail';
+import { cancelOrderItems, voidUnpaidOrderBills } from '../services/order-cancellation';
 import { cancelRetailOrder, checkOrderRevision, editableRetailBill, isRetailOrder, retailOrderOpen, unpaidRetailBill, updateRetailOrder } from '../services/retail-order';
 import { csvDate, csvFile } from '../services/csv';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
@@ -196,46 +197,12 @@ export class SalesController {
         await cancelRetailOrder(scope, order, bill, actorId, reason, session);
         return order.toObject();
       }
-      if (order.billId) throw new ConflictException('Đơn đã có hóa đơn.');
-      const food = !!(order.tableSessionId || order.takeaway);
-      if (itemId && !food) throw new ConflictException('Chỉ hủy từng món cho đơn nhà hàng hoặc quán nước.');
-      const items = order.items.filter(item => !item.cancelReason && (!itemId || item._id.equals(itemId)));
-      if (!items.length) throw new ConflictException('Món đã hủy hoặc không thuộc đơn này.');
-      const ticket = await KitchenTicket.findOne({ ...scope, orderId: order._id }).session(session);
-      if (!food && ticket?.items.some(item => item.status !== 'NEW')) throw new ConflictException('Bếp đã xử lý món của đơn này.');
-      const stages = new Map(ticket?.items.map(item => [String(item.orderItemId), item]));
-      const toRestore = items.filter(item => {
-        const stage = stages.get(String(item._id));
-        return !food || order.status === 'PLACED' || stage?.status === 'NEW';
-      });
-      await restoreOrderStock(scope, [order], { note: itemId ? 'Hoàn tồn do hủy món' : 'Hoàn tồn do hủy đơn', actorId, referenceId: order._id,
-        selected: toRestore.filter(item => item.warehouseItemId && item.quantity > (item.returnedQuantity ?? 0))
-          .map(item => ({ lineId: String(item._id), quantity: item.quantity - (item.returnedQuantity ?? 0) })) }, session);
-      await restoreOrderIngredients(scope, order, new Set(toRestore.map(item => String(item._id))), actorId, session);
-      if (ticket) {
-        for (const item of items) {
-          const stage = stages.get(String(item._id));
-          if (!stage) continue;
-          if (stage.status === 'SERVED') stage.cancelConfirmedAt = new Date();
-          stage.status = 'CANCELED';
-          stage.cancelReason = reason;
-        }
-        await ticket.save({ session });
+      if (order.billId) {
+        if (!order.takeaway || order.tableSessionId || itemId) throw new ConflictException('Đơn đã có hóa đơn.');
+        const bill = found(await Bill.findOne({ ...scope, _id: order.billId, tableSessionId: null, orderIds: [order._id] }).session(session));
+        await voidUnpaidOrderBills(scope, [bill], actorId, reason, session);
       }
-      if (food) for (const item of items) item.cancelReason = reason;
-      const remaining = order.items.filter(item => !item.cancelReason);
-      if (!itemId || !remaining.length) {
-        order.status = 'CANCELED';
-        order.cancelReason = reason;
-      }
-      if (food) {
-        order.subtotal = remaining.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-        order.totalAmount = order.subtotal;
-      }
-      await order.save({ session });
-      await logChange(scope, actorId, itemId ? 'ORDER_ITEM_CANCEL' : 'ORDER_CANCEL', order._id, session, { reason, itemId });
-      await recordEvent(scope, order.status === 'CANCELED' ? 'order.cancelled' : 'kitchen.updated', order._id, session);
-      return order.toObject();
+      return cancelOrderItems(scope, order, actorId, { reason, itemId }, session);
     });
   }
 
