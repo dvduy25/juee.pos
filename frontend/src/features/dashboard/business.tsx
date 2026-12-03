@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, useTransition, type ComponentType, type ReactNode } from 'react';
 import { Building2, ChevronDown, Store, Utensils } from 'lucide-react';
 import { workspaceBranches, workspaceTenants } from '@/services/workspace-start';
+import { api } from '@/services/api-client';
 import { PageLoading } from '@/components/page-loading';
 import { Workspace, type BranchSelection, type WorkspaceLayoutProps } from '@/components/workspace';
 import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use-business';
@@ -14,6 +15,7 @@ import type { Branch, Membership, WorkspaceMode } from '@/types/business';
 import { subscriptionActive, usesMemberships, usesTables } from '@/types/business';
 import { Pos } from './catalog';
 import { Orders, Tables, Kitchen } from './sales';
+import { TableBookings } from './table-bookings';
 import { PaymentDesk } from './payment-desk';
 import { AccountSecurity } from './security';
 import { BranchSettings } from './branch-settings';
@@ -31,7 +33,7 @@ import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
 
 const views: Partial<Record<Section, ComponentType>> = {
-  pos: Pos, orders: Orders, tables: Tables, kitchen: Kitchen,
+  pos: Pos, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
   payments: PaymentDesk, members: MemberDirectory, 'member-visits': MemberVisits, 'member-classes': MemberClasses,
   'hotel-rooms': HotelRooms, 'hotel-bookings': HotelBookings, 'hotel-calendar': HotelCalendar,
   'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
@@ -40,7 +42,7 @@ function employeeSections(mode: WorkspaceMode): Section[] {
   if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counterSections];
   if (mode === 'HOTEL') return ['overview', 'hotel-rooms', 'hotel-bookings', 'hotel-calendar', ...counterSections];
   if (mode === 'TICKETS') return ['overview', 'ticket-sales', 'ticket-admissions', ...counterSections];
-  return usesTables(mode) ? ['tables', 'pos', 'kitchen', 'payments'] : counterSections;
+  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'kitchen', 'payments'] : counterSections;
 }
 
 function employeeDescription(mode: WorkspaceMode) {
@@ -87,6 +89,14 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const supported = section ? modesFor(section).filter(item => item === 'RETAIL' || item === 'RESTAURANT') : [];
   const directMode = supported.length === 1 ? supported[0] : undefined;
   const mode = branch?.mode === 'HYBRID' ? directMode ?? preferred : branch?.mode;
+  const active = subscriptionActive(member?.subscription);
+  const bookingRoot = tenantId && branch ? `/tenants/${tenantId}/branches/${branch.id}` : '';
+  const bookings = useQuery({
+    queryKey: ['business', bookingRoot, '/booking-requests/pending'],
+    queryFn: () => api<{ count: number }>(`${bookingRoot}/booking-requests/pending`),
+    enabled: !!(active && bookingRoot && mode && usesTables(mode) && member && canView('table-bookings', member.role, mode)),
+    refetchInterval: 6000,
+  });
   const error = tenants.error ?? (!security && !choosing ? branches.error : null);
   const loading = tenants.isPending || (!security && !choosing && !!tenantId && branches.isPending) ||
     (branch?.mode === 'HYBRID' && !mode);
@@ -95,7 +105,6 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
     onLogout={props.onLogout} onSelected={scope => startSwitch(() => props.onBranchChange(scope))}/>;
 
   const allowedSections = mode ? employeeSections(mode) : [];
-  const active = subscriptionActive(member?.subscription);
 
   function chooseHybridMode(hybridMode: 'RETAIL' | 'RESTAURANT', navigateHome = false) {
     try { localStorage.setItem('juee-hybrid-mode', hybridMode); } catch { /* The selected mode still applies for this session. */ }
@@ -141,11 +150,14 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
       <p>{t(group.label)}</p><div>{visible.map(key => {
         const Icon = navigation[key].icon;
         const title = sectionTitle(key, mode);
+        const pending = key === 'table-bookings' ? bookings.data?.count ?? 0 : 0;
         return <Link key={key} href={dashboardHref(key)} title={t(title)}
+          className={key === 'table-bookings' ? 'table-bookings-nav' : undefined}
+          aria-label={pending > 0 ? t("Khách đặt bàn · {0} yêu cầu đang chờ", pending) : undefined}
           aria-current={section === key ? 'page' : undefined}
           onClick={() => {
             if ((mode === 'RETAIL' || mode === 'RESTAURANT') && branch.mode === 'HYBRID' && mode !== preferred) chooseHybridMode(mode);
-          }}><Icon size={18}/><span>{t(title)}</span></Link>;
+          }}><Icon size={18}/><span>{t(title)}</span>{pending > 0 && <i className="table-booking-dot" aria-hidden="true"/>}</Link>;
       })}</div>
     </div>;
   }) : !staffMode && member && canView('subscription', member.role) ?
@@ -281,7 +293,10 @@ export function BusinessDashboard({ section = 'overview', bill }: { section?: st
   </section>;
   const hotelDesk = key === 'hotel-rooms' || key === 'hotel-bookings' || key === 'hotel-calendar';
   return <div className="service-workspace">
-    {!hotelDesk && key !== 'kitchen' && <div className="desk-page-title"><h1>{t(sectionTitle(key, mode))}</h1></div>}
+    {!hotelDesk && key !== 'kitchen' && <div className="desk-page-title">
+      <h1>{t(sectionTitle(key, mode))}</h1>
+      {key === 'table-bookings' && <Link className="plain" href={dashboardHref('tables')}>{t("Về sơ đồ bàn")}</Link>}
+    </div>}
     {key === 'payments' ? <PaymentDesk key={`${branch.id}:${bill ?? ''}`} initialBill={bill}/> : <View/>}
   </div>;
 }

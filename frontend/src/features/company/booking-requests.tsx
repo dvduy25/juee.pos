@@ -38,7 +38,12 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
     mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'>; tableId?: string } }) =>
       api(path + '/' + target + deskParam, 'PATCH', body),
     onSuccess: () => onReview?.(),
-    onSettled: () => client.invalidateQueries({ queryKey }),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey }),
+        client.invalidateQueries({ queryKey: ['business', root, '/booking-requests/pending'] }),
+      ]);
+    },
   });
   const time = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'vi-VN', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',

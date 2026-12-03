@@ -170,6 +170,8 @@ test('service branches sell warehouse goods from reception and account for them 
       const booking = await expectJson(await request(`/bookings/${site.id}/${site.branches[0].id}`, 'POST',
         { guestName: 'Khách đặt bàn', phone: '0912345678', startsAt: started, partySize: 3 }));
       assert.equal((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).pendingBookings, 1);
+      assert.equal((await request(`${queue}/pending`)).status, 401);
+      assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 1);
       const requests = await expectJson(await request(`${queue}?desk=1&status=PENDING&page=1`, 'GET', undefined, owner), 200);
       assert.ok(requests.enabled && requests.bookingPath.startsWith('/dat-truoc/'));
       assert.equal(requests.items[0].id, booking.id);
@@ -178,6 +180,7 @@ test('service branches sell warehouse goods from reception and account for them 
       await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: free.id }, owner), 200);
       const board = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
       assert.equal(board.pendingBookings, 0);
+      assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 0);
       assert.equal(board.tables.find((table: { id: string }) => table.id === free.id).reservation.guests, 3);
       const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
       const automaticToken = new URL(automatic.qr.url).pathname.split('/').pop();

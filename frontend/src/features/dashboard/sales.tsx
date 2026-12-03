@@ -18,8 +18,7 @@ import { tableMenuHref, tableState, takeawayMenuHref, usesTables, type Buffet, t
 import { elapsedTime, isWaitingForService, itemTiming, useOrderClock, type Preparation } from '@/lib/order-timing';
 import { RetailOrderEditor, type RetailOrderForEdit } from './retail-order-editor';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
-import { sectionTitle } from './navigation';
-import { BookingRequests } from '../company/booking-requests';
+import { dashboardHref, sectionTitle } from './navigation';
 import { MoneyInput } from '@/components/money-input';
 import { CashTender } from './cash-tender';
 import { PaymentQr, type TransferIntent } from './payment-qr';
@@ -458,7 +457,7 @@ function TableDirectory() {
   const query = useData<TableResponse>('/tables', 6000);
   const [area, setArea] = useState('');
   const [filter, setFilter] = useState('');
-  const [bookingOpen, setBookingOpen] = useState(false);
+  const action = useAction();
   const selectedTable = query.data?.tables.find(table => highlightedTable ? table.id === highlightedTable : requestedSession && table.sessionId === requestedSession);
   const selectedHref = selectedTable && tableMenuHref(selectedTable);
   const sessions = new Map(query.data?.sessions.map(item => [item.id, item]));
@@ -483,26 +482,44 @@ function TableDirectory() {
     </div>}
     <div className="actions">
       <Link className="plain takeaway-table-link" href={takeawayMenuHref()}><ShoppingBag size={17} aria-hidden="true"/> {t("Tạo đơn mang về")}</Link>
-      <button className="plain table-booking-toggle" type="button" aria-expanded={bookingOpen} onClick={() => setBookingOpen(open => !open)}
+      <Link className="plain" href={dashboardHref('table-bookings')}
         aria-label={query.data?.pendingBookings ? t("Khách đặt bàn · {0} yêu cầu đang chờ", query.data.pendingBookings) : undefined}>
         <CalendarDays size={17} aria-hidden="true"/> {t("Khách đặt bàn")}
         {!!query.data?.pendingBookings && <span className="table-booking-dot" aria-hidden="true"/>}
-      </button>
+      </Link>
     </div>
-    {bookingOpen && query.data && <BookingRequests deskTables={query.data.tables} onReview={() => void query.refetch()}/>}
+    {action.feedback}
     {!!query.data?.tables.length && !visible?.length && <p className="muted">{t("Không có bàn phù hợp.")}</p>}
-    <div className="table-floor">{visible?.map(({ table, session, state, duration }) => <Link className="table-card" key={table.id}
-      href={tableMenuHref(table)} data-state={state.key}>
-      <span className="table-card-top"><span className="table-card-icon"><Armchair size={22} aria-hidden="true"/></span><ArrowUpRight size={18} aria-hidden="true"/></span>
-      <span><strong>{table.name}</strong><small>{(table.areaId && areaNames.get(table.areaId)) || 'Khu vực chung'}</small></span>
-      <span className="table-card-status">{t(state.label)}</span>
-      {!!session?.guestCount && <small className="table-card-guests"><Users size={15}/> {session.buffet ? 'Buffet · ' : ''}{session.guestCount} {t("khách")}</small>}
-      {duration && <small className="table-card-duration"><Clock size={14} aria-hidden="true"/> {duration}</small>}
-      {!session && table.reserved && table.reservation && <small>{date(table.reservation.arrivesAt)} · {table.reservation.guests} {t("khách")}</small>}
-    </Link>)}</div>
+    <div className="table-floor">{visible?.map(({ table, session, state, duration }) => <article className="table-tile" key={table.id}>
+      <Link className="table-card" href={tableMenuHref(table)} data-state={state.key}>
+        <span className="table-card-top"><span className="table-card-icon"><Armchair size={22} aria-hidden="true"/></span><ArrowUpRight size={18} aria-hidden="true"/></span>
+        <span><strong>{table.name}</strong><small>{(table.areaId && areaNames.get(table.areaId)) || 'Khu vực chung'}</small></span>
+        <span className="table-card-status">{t(state.label)}</span>
+        {!!session?.guestCount && <small className="table-card-guests"><Users size={15}/> {session.buffet ? 'Buffet · ' : ''}{session.guestCount} {t("khách")}</small>}
+        {duration && <small className="table-card-duration"><Clock size={14} aria-hidden="true"/> {duration}</small>}
+        {!session && table.reserved && table.reservation && <small>{date(table.reservation.arrivesAt)} · {table.reservation.guests} {t("khách")}</small>}
+      </Link>
+      <div className="table-tile-footer"><TableQrSwitch table={table} action={action} compact/></div>
+    </article>)}</div>
     </section>
     {requestedSession && query.isSuccess && <p className="muted">{t("Lượt phục vụ này đã đóng.")}</p>}
   </>;
+}
+
+function TableQrSwitch({ table, action, compact = false }: {
+  table: DiningTable; action: ReturnType<typeof useAction>; compact?: boolean;
+}) {
+  const { t } = useLanguage();
+  return <label className="check table-qr-switch">
+    <input type="checkbox" role="switch" checked={table.qrOrdering ?? !!table.sessionId} disabled={action.pending}
+      aria-label={compact ? t("Khách tự gọi món qua QR · {0}", table.name) : undefined}
+      onChange={event => {
+        const enabled = event.target.checked;
+        void action.send(`/tables/${table.id}/qr-ordering`, { enabled },
+          { method: 'PATCH', message: enabled ? 'Đã bật gọi món QR cho bàn.' : 'Đã tắt gọi món QR cho bàn.' });
+      }}/>
+    {t(compact ? "Gọi món QR" : "Khách tự gọi món qua QR")}
+  </label>;
 }
 
 export function TableOrders({ session, unsentItems, service, quantity, children, initiallyOpen, takeaway }: {
@@ -639,9 +656,7 @@ export function TableService({ table, service, tables, currentSession, unsentIte
       {qr.error && <small role="status">{t("Chưa tải được QR")}</small>}
     </div>
     <div className="actions table-service-actions">
-      <label className="check"><input type="checkbox" role="switch" checked={table.qrOrdering ?? !!session} disabled={action.pending}
-        onChange={event => void action.send(`/tables/${table.id}/qr-ordering`, { enabled: event.target.checked }, { method: 'PATCH' })}/>
-        {t("Khách tự gọi món qua QR")}</label>
+      <TableQrSwitch table={table} action={action}/>
       {qr.data && <a className="plain" href={qr.data.image} download={`juee-qr-${table.id}.svg`}>{t("Tải QR")}</a>}
       {(session || !staffMode || qr.data || qr.error) &&
         <button type="button" className="plain" onClick={() => setDetails(true)}>{t("Thông tin bàn")}</button>}

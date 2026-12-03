@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Header, NotFoundException, Param, Patch, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
@@ -104,6 +104,14 @@ export class PublicBookingsController {
 
 @Controller('tenants/:tenantId/branches/:branchId/booking-requests')
 export class BookingRequestsController {
+  @Get('pending')
+  @Header('Cache-Control', 'no-store')
+  async pending(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string) {
+    const { scope, branch } = await access(req, tenantId, branchId, 'bookings.serve');
+    assertRestaurantMode(branch.mode);
+    return { count: await BookingRequest.countDocuments({ ...scope, status: 'PENDING' }) };
+  }
+
   @Get()
   async list(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Query() query: unknown) {
     const { status, page, desk } = read(queueQuery, query);

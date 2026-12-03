@@ -18,6 +18,7 @@ export const navigation = {
   products: { label: 'Sản phẩm', icon: Package, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   categories: { label: 'Danh mục', icon: Tags, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   tables: { label: 'Bàn', icon: LayoutGrid, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
+  'table-bookings': { label: 'Khách đặt bàn', icon: CalendarDays, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   kitchen: { label: 'Màn hình bếp', icon: ChefHat, roles: ['OWNER', 'MANAGER', 'KITCHEN', 'WAITER', 'CASHIER'] },
   customers: { label: 'Khách hàng', icon: Users, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   members: { label: 'Hội viên', icon: IdCard, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
@@ -41,7 +42,7 @@ export const counterSections: Section[] = ['pos', 'orders', 'payments'];
 const serviceCounter: Group = { label: 'Bán hàng hóa', sections: ['pos', 'orders'] };
 const common: Group = { label: 'Quản lý', sections: ['company'] };
 const foodMenus: Group[] = [
-  { label: 'Phục vụ', sections: ['overview', 'tables', 'pos', 'kitchen', 'payments'] }, common,
+  { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'kitchen', 'payments'] }, common,
 ];
 const facilityMenus: Group[] = [
   { label: 'Tiếp đón', sections: ['overview', 'members', 'member-classes', 'member-visits', 'payments'] }, serviceCounter, common,
