@@ -688,6 +688,27 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(renamed.status, 200);
     assert.equal((await renamed.json()).name, 'Đồ uống');
     assert.equal(await Product.countDocuments({ _id: product.id, categoryId }), 1);
+    const firstByName = await (await request(`${branchRoot}/categories`, 'POST', { name: 'A · Kiểm thử' }, owner)).json();
+    const movePath = `${branchRoot}/categories/${categoryId}/order`;
+    const swap = { neighborId: firstByName.id, direction: 'up' };
+    assert.equal((await request(movePath, 'PATCH', swap, staff)).status, 403);
+    assert.equal((await request(movePath, 'PATCH', swap, owner)).status, 200);
+    assert.equal((await request(movePath, 'PATCH', swap, owner)).status, 200);
+    assert.deepEqual((await (await request(`${secondRoot}/categories`, 'GET', undefined, owner)).json())
+      .map((item: { id: string }) => item.id), [categoryId, firstByName.id]);
+    const fillers = await Product.insertMany(Array.from({ length: 50 }, (_, index) => ({
+      tenantId: ownerTenant, name: `A · JUEE hàng thử ${index}`, productType: 'RETAIL', categoryId: firstByName.id,
+    })));
+    const sortedCatalog = `${branchRoot}/products?productType=RETAIL&categoryOrder=1&q=JUEE`;
+    const pageOne = await (await request(sortedCatalog, 'GET', undefined, owner)).json();
+    const pageTwo = await (await request(`${sortedCatalog}&page=2`, 'GET', undefined, owner)).json();
+    assert.equal(pageOne.length, 50);
+    assert.equal(pageOne[0].id, product.id);
+    assert.equal(pageOne[0].imageFile, undefined);
+    assert.equal(pageTwo.length, 1);
+    assert.equal(pageTwo[0].categoryId, firstByName.id);
+    await Product.deleteMany({ _id: { $in: fillers.map(item => item._id) } });
+    assert.equal((await request(`${branchRoot}/categories/${firstByName.id}`, 'DELETE', undefined, owner)).status, 200);
     assert.equal((await request(`${branchRoot}/categories/${categoryId}`, 'DELETE', undefined, owner)).status, 200);
     assert.equal(await Category.exists({ _id: categoryId }), null);
     assert.equal(await Product.countDocuments({ _id: product.id, categoryId: { $exists: false } }), 1);

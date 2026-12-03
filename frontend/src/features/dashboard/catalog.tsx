@@ -1,6 +1,8 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { CategoryOptions, CategorySections } from '@/components/service-categories';
+import { seenQrOrders } from '@/lib/seen-qr-orders';
 import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -87,7 +89,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
   const [tendered, setTendered] = useState<string>();
   const action = useAction();
   const serviceChange = useAction();
-  const categories = useData<Category[]>('/categories');
+  const categories = useData<Category[]>('/categories', 15000);
   const customers = useData<{ id: string; name: string; phone: string }[]>('/customers', undefined, productType !== 'FOOD' && !staffMode);
   const tables = useData<TableResponse>('/tables', 6000, food);
   const takeaways = useData<DiningSession[]>('/takeaway-sessions', 6000, takeaway || (atTable && !!selectedTable.session));
@@ -99,6 +101,8 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
   const currentSession = takeaway ? pickup?.id : staleTable ? undefined : table?.sessionId;
   const viewedSession = takeaway || table ? currentSession ?? selectedTable.session : undefined;
   const activeService = takeaway ? pickup : currentSession ? tableSession : undefined;
+  const seenQr = seenQrOrders(root);
+  const hasNewQr = activeService?.qrOrderIds?.some(id => !seenQr.has(id));
   useEffect(() => {
     if (currentSession && !selectedTable.session) {
       setSelectedTable(previous => previous.id === tableId && !previous.session ? { ...previous, session: currentSession } : previous);
@@ -108,8 +112,8 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
   const packages = tables.data?.buffetPackages ?? [];
   const selectedPackage = packages.find(pack => pack.id === packageId);
   const filters = `q=${encodeURIComponent(q)}${category ? `&categoryId=${category}` : ''}`;
-  const menuPath = `/products?productType=FOOD&${filters}${currentSession ? `&tableSessionId=${currentSession}&buffetSection=${buffetSection}` : ''}`;
-  const retailProducts = useData<Product[]>(`/products?productType=RETAIL&page=${page}&${filters}`, 10000, !food);
+  const menuPath = `/products?productType=FOOD&categoryOrder=1&${filters}${currentSession ? `&tableSessionId=${currentSession}&buffetSection=${buffetSection}` : ''}`;
+  const retailProducts = useData<Product[]>(`/products?productType=RETAIL&categoryOrder=1&page=${page}&${filters}`, 10000, !food);
   const menuProducts = useInfiniteQuery({
     queryKey: ['business', root, menuPath, 'menu'],
     queryFn: ({ pageParam }) => api<Product[]>(`${root}${menuPath}&page=${pageParam}`),
@@ -325,7 +329,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
       {dishError && <p className="error" role="alert">{t(dishError)}</p>}
       <button className="button" disabled={!canSelectItems}>{t("Thêm món")}</button>
     </form></BusinessDialog>}
-    <div className="product-grid">{products?.map(item => <article className="product-tile" key={item.id}>
+    <CategorySections items={products} grid="product-grid">{item => <article className="product-tile" key={item.id}>
       {item.images[0] && <img src={item.images[0]} alt="" loading="lazy"/>}<strong>{item.name}</strong>
       {item.variants.map((variant, index) => <button type="button" className="plain" disabled={!canSelectItems || variant.paused} key={variant.id} onClick={() => choose(item, variant)}>
         <span>{productType === 'FOOD' ? foodVariantLabel(variant, index) : [variant.sku, variant.attributes?.size, variant.attributes?.color].filter(Boolean).join(' ')}</span>
@@ -334,7 +338,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
             <del>{currency.format(variant.branchPrice ?? variant.basePrice)}</del>}</strong>
         {!variant.paused && <Plus size={19} aria-hidden="true"/>}
         {variant.paused && <small>{productType === 'FOOD' ? t("Hết món") : item.stock !== undefined && item.stock < 1000 ? t("Hết hàng") : t("Tạm ngừng bán")}</small>}</button>)}
-    </article>)}</div>
+    </article>}</CategorySections>
     {food ? hasNextPage && <div className="menu-load-more" ref={more}>
       {isFetchingNextPage && <small role="status">{t("Đang tải thêm món…")}</small>}
       {isFetchNextPageError && <p className="error" role="alert">{t("Chưa tải được các món tiếp theo.")}</p>}
@@ -364,7 +368,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
         {(packages.length > 0 || packageId) && <label>{t("Hình thức phục vụ")}<select value={packageId} onChange={event => setPackageId(event.target.value)}>
           <option value="">{t("Gọi món theo giá thực đơn")}</option>
           {packageId && !selectedPackage && <option value={packageId} disabled>{t("Gói đã ngừng dùng")}</option>}
-          {packages.map(pack => <option key={pack.id} value={pack.id}>{pack.name}</option>)}
+          <CategoryOptions items={packages}>{pack => pack.name}</CategoryOptions>
         </select></label>}
         {selectedPackage && <div className="form-grid form-grid-business">
           <label>{t("Người lớn ·")} {currency.format(selectedPackage.adultPrice)}{t("/khách")}<input name="adults" type="number" min={0} max={1000} defaultValue={table.reservation?.guests ?? 1} required/></label>
@@ -432,7 +436,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     <div className="columns pos-desk">
       <div ref={menu} className="order-menu" role="region" aria-label={t(takeaway ? "Thực đơn mang về" : "Thực đơn gọi món")} tabIndex={0}>{catalog}</div>
       <TableOrders key={`${tableId}:${viewedSession}`} session={viewedSession || undefined} unsentItems={unsentItems}
-        initiallyOpen={takeaway || !!activeService?.checkoutBillId || (!!viewedSession && staleTable)} takeaway={takeaway}
+        initiallyOpen={takeaway || !!activeService?.checkoutBillId || (!!viewedSession && staleTable) || !!hasNewQr} takeaway={takeaway}
         service={activeService} quantity={quantity}>{cartPanel}</TableOrders>
     </div>
   </div>;

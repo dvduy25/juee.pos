@@ -8,6 +8,7 @@ import { availableStock } from './stock-lots';
 import { facilityToday } from './membership-plans';
 import { productImagePath, type readProductImage } from './product-image';
 import { retailProductPrice } from './retail';
+import { orderedCategories } from './categories';
 
 export function productTypeFilter(type: 'RETAIL' | 'FOOD') {
   // Older catalogs have no productType and are available in both modes.
@@ -31,7 +32,7 @@ export async function saveStockDeduction(scope: Scope, productId: Types.ObjectId
 
 export async function catalog(scope: Scope, opts: {
   q?: string; code?: string; categoryId?: string; productId?: string; page?: number; productType?: 'RETAIL' | 'FOOD'; includeArchived?: boolean; showCost?: boolean;
-  status?: 'ACTIVE' | 'ARCHIVED'; showRecipes?: boolean; ignoreRecipeStock?: boolean; localRetail?: boolean;
+  status?: 'ACTIVE' | 'ARCHIVED'; showRecipes?: boolean; ignoreRecipeStock?: boolean; localRetail?: boolean; categoryOrder?: '1';
   menuFilter?: ReturnType<typeof buffetMenuFilter>;
 } = {}) {
   const { tenantId } = scope;
@@ -50,14 +51,32 @@ export async function catalog(scope: Scope, opts: {
   const matchingVariants = lookup && opts.productType !== 'FOOD' ? await ProductVariant.distinct('productId', { tenantId, $or: [{ sku: lookup }, { barcode: lookup }] }) : [];
   const matchingItems = lookup && opts.productType !== 'FOOD' ?
     (await WarehouseItem.find({ ...scope, $or: [{ code: lookup }, { barcode: lookup }] }).select('_id').lean()).map(item => item._id) : [];
-  const products = await Product.find({ ...branchProducts,
+  const filter = { ...branchProducts,
     ...(status ? { status } : {}),
     ...(exactId ? { _id: exactId } : opts.productId ? { _id: opts.productId } : {}),
     ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
     ...(opts.productType ? productTypeFilter(opts.productType) : {}),
     ...(lookup ? { $or: [{ name: lookup }, { _id: { $in: matchingVariants } }, { warehouseItemId: { $in: matchingItems } }] } : {}),
     ...(opts.menuFilter ? { $and: [opts.menuFilter] } : {}),
-  }).sort('name _id').skip(((opts.page ?? 1) - 1) * 50).limit(50).lean();
+  };
+  const skip = ((opts.page ?? 1) - 1) * 50;
+  const categories = opts.categoryOrder && !opts.categoryId && !exactId && !opts.productId ?
+    await orderedCategories(tenantId) : [];
+  const categoryIds = categories.map(item => item._id);
+  // Sort the full result before paging while keeping image data out of the sort.
+  const ranked = categoryIds.length ? await Product.aggregate<{ _id: Types.ObjectId }>([
+    { $match: filter },
+    { $project: { name: 1, rank: { $indexOfArray: [categoryIds, '$categoryId'] } } },
+    { $set: { rank: { $cond: [{ $lt: ['$rank', 0] }, categoryIds.length, '$rank'] } } },
+    { $sort: { rank: 1, name: 1, _id: 1 } },
+    { $skip: skip }, { $limit: 50 }, { $project: { _id: 1 } },
+  ]) : undefined;
+  const products = ranked ? await Product.find({ ...filter, _id: { $in: ranked.map(item => item._id) } }).lean() :
+    await Product.find(filter).sort('name _id').skip(skip).limit(50).lean();
+  if (ranked) {
+    const ranks = new Map(ranked.map((item, index) => [String(item._id), index]));
+    products.sort((a, b) => ranks.get(String(a._id))! - ranks.get(String(b._id))!);
+  }
   const recipes = opts.productType === 'FOOD' && products.length ?
     await DishRecipe.find({ ...scope, productId: { $in: products.map(item => item._id) } }).select('productId ingredients').lean() : [];
   const recipeByProduct = new Map(recipes.map(item => [String(item.productId), item.ingredients]));

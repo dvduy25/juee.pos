@@ -1,6 +1,7 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { CategorySections } from '@/components/service-categories';
 import Link from 'next/link';
 import { Printer, ScanLine, Ticket, UsersRound } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -44,7 +45,7 @@ export function TicketSales() {
       <Panel title={t("Loại vé")} action={<Link className="plain" href="/dashboard/ticket-admissions"><ScanLine size={17}/> {t("Soát vé")}</Link>}>
         <State query={types}/>
         {types.isSuccess && !available.length && <p>{t("Chưa có loại vé đang bán.")}</p>}
-        <div className="table-floor">{available.map(type => <button type="button" key={type.id} className="table-card service-option"
+        <CategorySections items={available} grid="table-floor">{type => <button type="button" key={type.id} className="table-card service-option"
           disabled={type.saleState !== 'OPEN' || type.remaining === 0} aria-pressed={selected?.id === type.id} onClick={() => {
             setType(type.id);
             setQuantity('1');
@@ -56,7 +57,7 @@ export function TicketSales() {
                 type.remaining == null ? '' : `Còn ${type.remaining} vé`
           }</small></span>
           <span><strong>{currency.format(type.currentPrice)}</strong>{type.currentPrice < type.price && <small>{t("Giá mua sớm")}</small>}</span>
-        </button>)}</div>
+        </button>}</CategorySections>
       </Panel>
       <Panel title={t("Thanh toán vé")} className="service-side">
       {!!available.length && <form onSubmit={event => submit(event, (form, element) => {

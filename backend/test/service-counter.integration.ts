@@ -249,6 +249,10 @@ test('service branches sell warehouse goods from reception and account for them 
       const queued = await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() }, `Guest ${joinedAgain.token}`));
       assert.equal(queued.status, 'PLACED');
       assert.equal(await KitchenTicket.countDocuments({ orderId: queued.id }), 0);
+      const qrBoard = async () => expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
+      const activeQrIds = (board: { sessions: { id: string; qrOrderIds?: string[] }[] }) =>
+        board.sessions.find(item => item.id === joined.serviceId)?.qrOrderIds?.sort();
+      assert.deepEqual(activeQrIds(await qrBoard()), [queued.id]);
       const deskActivity = await expectJson(await request(`${root}/customer-activity`, 'GET', undefined, owner), 200);
       assert.equal(deskActivity.pendingBookings, 0);
       assert.ok(deskActivity.events.some((item: { type: string; resourceId: string }) =>
@@ -276,6 +280,7 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.deepEqual(await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() },
         `Guest ${rejoined.token}`, directKey)), direct);
       assert.equal(await KitchenTicket.countDocuments({ orderId: direct.id }), 1);
+      assert.deepEqual(activeQrIds(await qrBoard()), [queued.id, direct.id].sort());
       const kitchenActivity = await expectJson(await request(`${root}/customer-activity?view=kitchen`, 'GET', undefined, owner), 200);
       assert.deepEqual(kitchenActivity.events.map((item: { type: string; resourceId: string }) => [item.type, item.resourceId]),
         [['order.qr.kitchen', direct.id]]);

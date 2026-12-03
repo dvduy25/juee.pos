@@ -3,7 +3,7 @@
 import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Search, Utensils } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Search, Utensils } from 'lucide-react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -80,20 +80,30 @@ export function Categories() {
   const [deleting, setDeleting] = useState<Category>();
   const canEdit = role === 'OWNER' || membership.canEditSharedCatalog;
   const editing = editor === 'new' ? undefined : editor;
-  return <Panel title={t("Danh mục sản phẩm")} action={canEdit &&
+  const items = categories.data ?? [];
+  function move(item: Category, neighbor: Category, direction: 'up' | 'down') {
+    void action.send(`/categories/${item.id}/order`, { neighborId: neighbor.id, direction },
+      { method: 'PATCH', message: 'Đã cập nhật thứ tự danh mục.' });
+  }
+  return <Panel title={t("Danh mục")} action={canEdit &&
     <button type="button" className="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => {
       action.clearFeedback(); setDeleting(undefined); setEditor('new');
     }}><Plus size={17} aria-hidden="true"/> {t("Thêm danh mục")}</button>}>
     <State query={categories} empty={categories.data?.length === 0}/>
-    {categories.data?.map(item => <div className="list-row" key={item.id}><strong>{item.name}</strong>
+    {canEdit && items.length > 1 && <p className="muted">{t("Dùng mũi tên để đổi thứ tự danh mục trên màn hình phục vụ.")}</p>}
+    {items.map((item, index) => <div className="list-row" key={item.id}><strong>{item.name}</strong>
       {canEdit && <div className="actions">
+        <button type="button" className="plain" aria-label={t("Đưa {0} lên", item.name)} title={t("Đưa {0} lên", item.name)}
+          disabled={action.pending || index === 0} onClick={() => move(item, items[index - 1], 'up')}><ArrowUp size={17} aria-hidden="true"/></button>
+        <button type="button" className="plain" aria-label={t("Đưa {0} xuống", item.name)} title={t("Đưa {0} xuống", item.name)}
+          disabled={action.pending || index === items.length - 1} onClick={() => move(item, items[index + 1], 'down')}><ArrowDown size={17} aria-hidden="true"/></button>
         <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending}
           onClick={() => { action.clearFeedback(); setDeleting(undefined); setEditor(item); }}>{t("Sửa")}</button>
         <button type="button" className="plain" disabled={action.pending} onClick={() => { setEditor(undefined); setDeleting(item); }}>{t("Xóa")}</button>
       </div>}
     </div>)}
     {canEdit && deleting && <div className="notice">
-      <p>{t("Xóa danh mục")} <strong>{deleting.name}</strong>{t("? Sản phẩm trong danh mục sẽ chuyển về chưa phân loại.")}</p>
+      <p>{t("Xóa danh mục")} <strong>{deleting.name}</strong>{t("? Các mục thuộc danh mục này sẽ chuyển về chưa phân loại.")}</p>
       <div className="actions">
         <button type="button" className="plain" disabled={action.pending} onClick={() => setDeleting(undefined)}>{t("Hủy")}</button>
         <button type="button" className="button" disabled={action.pending} onClick={async () => {

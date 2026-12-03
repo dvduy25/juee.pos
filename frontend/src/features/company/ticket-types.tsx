@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { CategoryField } from '@/components/service-categories';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -45,12 +46,13 @@ function TicketTypeEditor({ type, close, saved }: { type?: TicketType; close: ()
       };
       const optionalAmount = (field: string) => value(form, field) ? amount(form, field) : null;
       void action.send<TicketType>(type ? `/ticket-types/${type.id}` : '/ticket-types',
-        { name: value(form, 'name'), price: amount(form, 'price'), active: form.has('active'),
+        { name: value(form, 'name'), categoryId: value(form, 'categoryId') || null, price: amount(form, 'price'), active: form.has('active'),
           capacity: optionalAmount('capacity'), earlyPrice: optionalAmount('earlyPrice'), earlyUntil: timestamp('earlyUntil'),
           ...Object.fromEntries(windowFields.map(([field]) => [field, timestamp(field)])) },
         { method: type ? 'PATCH' : 'POST' }).then(result => { if (result) saved(result.name); });
     })}>
       <label>{t("Tên loại vé")}<input name="name" defaultValue={type?.name} maxLength={120} required/></label>
+      <CategoryField categoryId={type?.categoryId}/>
       <div className="columns">
         <MoneyInput label={t("Giá vé (đ)")} name="price" min={0} max={1000000000000} defaultValue={type?.price} required/>
         <label>{t("Số vé tối đa")}<input name="capacity" type="number" min={1} max={1000000} placeholder={t("Không giới hạn")} defaultValue={type?.capacity ?? ''}/></label>

@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { CategoryField } from '@/components/service-categories';
 import { useLanguage } from '@/i18n/language';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
@@ -40,13 +41,14 @@ function MemberPlanEditor({ plan, addLabel, close, onSaved }: { plan?: Plan; add
   const [kind, setKind] = useState<Plan['kind']>(plan?.kind ?? 'MONTH');
   return <BusinessDialog title={plan ? `Sửa ${plan.name}` : addLabel} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
-      const fields = { name: value(form, 'name'), kind, units: amount(form, 'units'), price: amount(form, 'price'),
+      const fields = { name: value(form, 'name'), categoryId: value(form, 'categoryId') || null, kind, units: amount(form, 'units'), price: amount(form, 'price'),
         validityMonths: kind === 'VISITS' && value(form, 'validityMonths') ? amount(form, 'validityMonths') : null, active: form.has('active') };
       void action.send<Plan>(plan ? `/member-plans/${plan.id}` : '/member-plans', fields, { method: plan ? 'PATCH' : 'POST' }).then(result => {
         if (result) onSaved(result.name);
       });
     })}>
       <label>{t("Tên gói")}<input name="name" maxLength={120} defaultValue={plan?.name} required/></label>
+      <CategoryField categoryId={plan?.categoryId}/>
       <label>{t("Loại gói")}<select value={kind} onChange={event => setKind(event.target.value as Plan['kind'])}>
         <option value="MONTH">{t("Theo tháng")}</option><option value="DAY">{t("Theo ngày")}</option><option value="VISITS">{t("Theo lượt")}</option>
       </select></label>

@@ -16,6 +16,7 @@ import { CsvExport } from '@/components/report-period';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { tableMenuHref, tableState, takeawayMenuHref, usesTables, type Buffet, type DiningSession, type DiningTable, type KitchenSummary, type TableResponse } from '@/types/business';
 import { elapsedTime, isWaitingForService, itemTiming, useOrderClock, type Preparation } from '@/lib/order-timing';
+import { markQrOrdersSeen, seenQrOrders } from '@/lib/seen-qr-orders';
 import { RetailOrderEditor, type RetailOrderForEdit } from './retail-order-editor';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 import { dashboardHref } from './navigation';
@@ -545,7 +546,7 @@ const tableFilters = [
 
 function TableDirectory() {
   const { language, t } = useLanguage();
-  const { branch, role, staffMode } = useBusiness();
+  const { branch, role, root, staffMode } = useBusiness();
   const params = useSearchParams();
   const router = useRouter();
   const highlightedTable = params.get('table');
@@ -561,6 +562,7 @@ function TableDirectory() {
   useEffect(() => { if (selectedHref) router.replace(selectedHref); }, [router, selectedHref]);
   if (selectedHref) return <div className="skeleton" role="status" aria-label={t("Đang mở bàn")}/>;
   const areaNames = new Map(query.data?.areas.map(item => [item.id, item.name]));
+  const seenQr = seenQrOrders(root);
   const counts: Record<string, number> = {};
   const tables = query.data?.tables.filter(table => !area || table.areaId === area).map(table => {
     const session = table.sessionId ? sessions.get(table.sessionId) : undefined;
@@ -619,7 +621,12 @@ function TableDirectory() {
     {!!query.data?.tables.length && !visible?.length && <p className="muted">{t("Không có bàn phù hợp.")}</p>}
     <div className="table-floor">{visible?.map(({ table, session, state, duration }) =>
       <Link className="table-card" key={table.id} href={tableMenuHref(table)} data-state={state.key}>
-        <span className="table-card-top"><span className="table-card-icon"><Armchair size={22} aria-hidden="true"/></span><ArrowUpRight size={18} aria-hidden="true"/></span>
+        <span className="table-card-top">
+          <span className="table-card-icon"><Armchair size={22} aria-hidden="true"/></span>
+          {session?.qrOrderIds?.some(id => !seenQr.has(id)) &&
+            <span className="table-booking-dot table-qr-dot" role="img" aria-label={t("Có món gọi qua QR")} title={t("Có món gọi qua QR")}/>}
+          <ArrowUpRight size={18} aria-hidden="true"/>
+        </span>
         <span><strong>{table.name}</strong><small>{(table.areaId && areaNames.get(table.areaId)) || 'Khu vực chung'}</small></span>
         <span className="table-card-status">{t(state.label)}</span>
         {!!session?.guestCount && <small className="table-card-guests"><Users size={15}/> {session.buffet ? 'Buffet · ' : ''}{session.guestCount} {t("khách")}</small>}
@@ -635,10 +642,13 @@ export function TableOrders({ session, unsentItems, service, quantity, children,
   session?: string; unsentItems: boolean; service?: DiningSession; quantity: number; children: ReactNode; initiallyOpen: boolean; takeaway: boolean;
 }) {
   const { t } = useLanguage();
+  const { root } = useBusiness();
   const [disclosure, setDisclosure] = useState<'unopened' | 'open' | 'closed'>(initiallyOpen ? 'open' : 'unopened');
   const id = useId();
   const body = useRef<HTMLDivElement>(null);
   const expanded = disclosure === 'open';
+  const seenQr = seenQrOrders(root);
+  const hasNewQr = !expanded && service?.qrOrderIds?.some(id => !seenQr.has(id));
   function choose(view: 'open' | 'closed') {
     setDisclosure(view);
     body.current?.scrollTo({ top: 0 });
@@ -650,7 +660,8 @@ export function TableOrders({ session, unsentItems, service, quantity, children,
         if (expanded) choose('closed');
       }}>{t("Món đang chọn")} {quantity > 0 && <span className="table-order-count">{quantity}</span>}</button>
       <button className="plain" type="button" aria-pressed={expanded} aria-controls={`${id}-ordered`}
-        disabled={!session} onClick={() => { if (!expanded) choose('open'); }}><ClipboardList size={17} aria-hidden="true"/> {t("Món đã gọi")}</button>
+        disabled={!session} onClick={() => { if (!expanded) choose('open'); }}><ClipboardList size={17} aria-hidden="true"/> {t("Món đã gọi")}
+        {hasNewQr && <span className="table-booking-dot" role="img" aria-label={t("Có món gọi qua QR")}/>}</button>
     </div>
     {service?.paymentRequestedAt && !service.checkoutBillId && <div className="table-payment-request no-print"><span className="badge warning">{t("Khách yêu cầu tính tiền")}</span></div>}
     <div className="table-order-body" ref={body}>
@@ -672,12 +683,17 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
   const action = useAction();
   const checkout = useRef<HTMLDivElement>(null);
   const router = useRouter();
-  const { role } = useBusiness();
+  const { role, root: branchRoot } = useBusiness();
   const now = useOrderClock(visible);
   const collect = ['OWNER', 'MANAGER', 'CASHIER'].includes(role);
   const serve = collect || role === 'WAITER';
   const cart = query.data;
   const checkoutBillId = cart?.checkoutBillId;
+  useEffect(() => {
+    if (!visible || !cart) return;
+    markQrOrdersSeen(branchRoot, cart.orders.filter(order => order.source === 'QR' && !order.billId &&
+      (order.status === 'PLACED' || order.status === 'ACCEPTED')).map(order => order.id));
+  }, [branchRoot, cart, visible]);
   useEffect(() => {
     if (visible && collect && checkoutBillId) checkout.current?.scrollIntoView({ block: 'start' });
   }, [visible, collect, checkoutBillId]);

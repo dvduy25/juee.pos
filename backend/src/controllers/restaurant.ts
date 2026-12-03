@@ -5,6 +5,7 @@ import type { ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import { access, assertRestaurantMode, logChange, recordEvent, type Scope } from '../middleware/business-access';
 import { catalog, productTypeFilter } from '../services/catalog';
+import { validateCategory } from '../services/categories';
 import { buffetMenuFilter } from '../services/buffet';
 import { scopedRoute } from '../routes/branch';
 import { found, mongoId } from '../utils/db';
@@ -33,7 +34,7 @@ const kitchenView = z.enum(['kitchen', 'service']).default('kitchen');
 const buffetGuestFields = { adults: z.number().int().min(0).max(1000), children: z.number().int().min(0).max(1000) };
 const validateBuffetGuests = ({ adults, children }: { adults: number; children: number }) => adults + children >= 1 && adults + children <= 1000;
 const buffetGuests = z.object(buffetGuestFields).strict().refine(validateBuffetGuests, 'Buffet cần từ 1 đến 1000 khách.');
-const buffetPackageInput = z.object({ name: label, adultPrice: vnd.refine(price => price > 0), childPrice: vnd,
+const buffetPackageInput = z.object({ name: label, categoryId: objectId.nullable().optional(), adultPrice: vnd.refine(price => price > 0), childPrice: vnd,
   productIds: z.array(objectId).min(1).max(500).refine(ids => new Set(ids).size === ids.length), enabled: z.boolean() }).strict();
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const guestNameKey = (serviceId: { toString(): string }, name: string) => hash(`${serviceId}:${name}`);
@@ -131,15 +132,22 @@ export class RestaurantController {
     const [tables, areas, sessions, buffetPackages, pendingBookings] = await Promise.all([
       DiningTable.find(scope).sort('name').lean(), DiningArea.find(scope).sort('name').lean(),
       TableSession.find({ ...scope, status: 'OPEN', takeaway: { $ne: true } }).select('tableIds paymentRequestedAt checkoutBillId guestCount buffet buffetProductIds createdAt').lean(),
-      BuffetPackage.find({ ...scope, enabled: true }).select('name adultPrice childPrice').sort('name _id').lean(),
+      BuffetPackage.find({ ...scope, enabled: true }).select('name categoryId adultPrice childPrice').sort('name _id').lean(),
       BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),
     ]);
+    const qrRounds = sessions.length ? await Order.aggregate<{ _id: Types.ObjectId; ids: Types.ObjectId[] }>([
+      { $match: { ...scope, tableSessionId: { $in: sessions.map(session => session._id) },
+        source: 'QR', status: { $in: ['PLACED', 'ACCEPTED'] }, billId: null } },
+      { $group: { _id: '$tableSessionId', ids: { $push: '$_id' } } },
+    ]) : [];
+    const qrBySession = new Map(qrRounds.map(round => [String(round._id), round.ids]));
     const qrOrdering = {
       enabled: branch.tableQrOrdering === true,
       legacy: branch.tableQrOrdering === undefined && tables.length > 0,
       requiresApproval: branch.tableQrRequiresApproval !== false,
     };
-    return { tables, areas, sessions, buffetPackages, pendingBookings, qrOrdering };
+    return { tables, areas, sessions: sessions.map(session => ({ ...session, qrOrderIds: qrBySession.get(String(session._id)) })),
+      buffetPackages, pendingBookings, qrOrdering };
   }
 
   @Get('takeaway-sessions')
@@ -221,6 +229,7 @@ export class RestaurantController {
     return transaction(async session => {
       const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'buffet.manage', session);
       assertRestaurantMode(branch.mode);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       if (await Product.countDocuments({ tenantId: scope.tenantId, status: 'ACTIVE', ...productTypeFilter('FOOD'),
         _id: { $in: input.productIds } }).session(session) !== input.productIds.length) {
         throw new ConflictException('Có món không còn trong thực đơn. Hãy bỏ món đó khỏi gói rồi lưu lại.');

@@ -2,14 +2,13 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import type { ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import { verifyOrigin } from '../middleware/auth';
 import { access, logChange, requireSharedCatalog } from '../middleware/business-access';
 import { found, isDuplicate } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { BranchProductPrice, Category, DishRecipe, Product, ProductVariant, TableSession, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
+import { BranchProductPrice, BuffetPackage, Category, DishRecipe, HotelPackage, HotelRoom, MemberPlan, Product, ProductVariant, TableSession, TicketType, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
 
 import { scopedRoute } from '../routes/branch';
 import { catalog, listWarehouseProduct, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction } from '../services/catalog';
@@ -17,6 +16,7 @@ import { dishRecipeInput, saveDishRecipe } from '../services/dish-recipes';
 import { buffetMenuFilter } from '../services/buffet';
 import { idempotent } from '../services/sales';
 import { optimizeProductImage, productImageLimits, productImagePath, readProductImage } from '../services/product-image';
+import { orderedCategories, validateCategory } from '../services/categories';
 
 const variantSchema = z.object({
   sku: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
@@ -61,10 +61,6 @@ function productBody(req: Request, body: unknown) {
   }
 }
 
-async function validateCategory(tenantId: Types.ObjectId, categoryId: string | null | undefined, session: ClientSession) {
-  if (categoryId) found(await Category.exists({ _id: categoryId, tenantId }).session(session), 'Danh mục không tồn tại.');
-}
-
 @Controller(scopedRoute)
 export class CatalogController {
   private async uploadImage(req: Request, params: { tenantId: string; branchId: string },
@@ -78,7 +74,7 @@ export class CatalogController {
   @Get('categories')
   async categories(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }) {
     const { scope } = await access(req, params.tenantId, params.branchId, 'catalog.read');
-    return Category.find({ tenantId: scope.tenantId }).sort('name').lean();
+    return orderedCategories(scope.tenantId);
   }
 
   @Post('categories')
@@ -86,12 +82,39 @@ export class CatalogController {
     const fields = read(categoryInput, body);
     return transaction(async session => {
       const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
-      const item = await Category.insertOne({ tenantId: scope.tenantId, ...fields }, { session });
+      const last = await Category.findOne({ tenantId: scope.tenantId, position: { $gte: 0 } })
+        .sort('-position').select('position').session(session).lean();
+      const position = last?.position == null ? undefined : last.position + 1;
+      const item = await Category.insertOne({ tenantId: scope.tenantId, ...fields, position }, { session });
       await logChange(scope, actorId, 'CATEGORY_CREATE', item._id, session);
       return item.toObject();
     }).catch(error => {
       if (isDuplicate(error)) throw new ConflictException('Tên danh mục đã được sử dụng.');
       throw error;
+    });
+  }
+
+  @Patch('categories/:id/order')
+  async moveCategory(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }, @Body() body: unknown) {
+    const id = read(objectId, params.id);
+    const { neighborId, direction } = read(z.object({ neighborId: objectId, direction: z.enum(['up', 'down']) }).strict(), body);
+    return transaction(async session => {
+      const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
+      const items = await orderedCategories(scope.tenantId, session);
+      const index = items.findIndex(item => item._id.equals(id));
+      const neighbor = items.findIndex(item => item._id.equals(neighborId));
+      if (index < 0 || neighbor < 0) found(null, 'Danh mục không tồn tại.');
+      const step = direction === 'up' ? -1 : 1;
+      if (neighbor === index - step) return { ok: true };
+      if (neighbor !== index + step) throw new ConflictException('Thứ tự danh mục đã thay đổi. Hãy tải lại rồi thử lại.');
+      const moved = items[index];
+      items[index] = items[neighbor];
+      items[neighbor] = moved;
+      await Category.bulkWrite(items.flatMap((item, position) => item.position === position ? [] : [{
+        updateOne: { filter: { _id: item._id, tenantId: scope.tenantId }, update: { $set: { position } } },
+      }]), { session });
+      await logChange(scope, actorId, 'CATEGORY_REORDER', moved._id, session, { neighborId });
+      return { ok: true };
     });
   }
 
@@ -120,6 +143,13 @@ export class CatalogController {
       const result = await Product.updateMany({ tenantId: scope.tenantId, categoryId: item._id }, { $unset: { categoryId: 1 } }, { session });
       await WarehouseItem.updateMany({ tenantId: scope.tenantId, categoryId: item._id },
         { $unset: { categoryId: 1 }, $inc: { revision: 1 } }, { session });
+      const filter = { tenantId: scope.tenantId, categoryId: item._id };
+      const clearCategory = { $unset: { categoryId: 1 } };
+      await BuffetPackage.updateMany(filter, clearCategory, { session });
+      await HotelPackage.updateMany(filter, clearCategory, { session });
+      await HotelRoom.updateMany(filter, clearCategory, { session });
+      await MemberPlan.updateMany(filter, clearCategory, { session });
+      await TicketType.updateMany(filter, clearCategory, { session });
       await logChange(scope, actorId, 'CATEGORY_DELETE', item._id, session, { productsDetached: result.modifiedCount });
       return { ok: true };
     });
@@ -129,7 +159,7 @@ export class CatalogController {
   async products(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }, @Query() query: unknown) {
     const { scope, membership, branch } = await access(req, params.tenantId, params.branchId, 'catalog.read');
     const input = read(z.object({ q: z.string().trim().max(100).optional(), code: z.string().trim().min(1).max(80).optional(), categoryId: objectId.optional(),
-      page: z.coerce.number().int().min(1).max(10000).optional(), archived: z.enum(['yes']).optional(),
+      page: z.coerce.number().int().min(1).max(10000).optional(), archived: z.enum(['yes']).optional(), categoryOrder: z.literal('1').optional(),
       status: z.enum(['ACTIVE', 'ARCHIVED']).optional(), productType: z.enum(['RETAIL', 'FOOD']).optional(),
       tableSessionId: objectId.optional(), buffetSection: z.enum(['included', 'extra']).default('included') }), query);
     const showCost = ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'].includes(membership.role);

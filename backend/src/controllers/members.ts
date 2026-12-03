@@ -19,12 +19,13 @@ import { isStayDate } from '../services/hotel-stays';
 import { idempotent } from '../services/sales';
 import { requireBusinessAvailable } from '../services/tenants';
 import { productImageLimits, readProductImage } from '../services/product-image';
+import { validateCategory } from '../services/categories';
 
 const memberInput = z.object({ name: label, phone: z.string().trim().regex(/^\+?\d{7,15}$/, 'Số điện thoại không hợp lệ.') }).strict();
 const paymentInput = z.object({ method: z.enum(recordedPaymentMethods), expectedAmount: amount }).strict();
 const enrollmentPayment = paymentInput.extend({ method: paymentInput.shape.method.optional(), expectedAmount: vnd })
   .refine(({ method, expectedAmount }) => Boolean(method) === (expectedAmount > 0), 'Hãy chọn phương thức đã nhận tiền cho gói tính phí.');
-const planInput = z.object({ name: label, kind: z.enum(memberPlanKinds), units: z.number().int().min(1).max(100000),
+const planInput = z.object({ name: label, categoryId: objectId.nullable().optional(), kind: z.enum(memberPlanKinds), units: z.number().int().min(1).max(100000),
   price: vnd.default(0), validityMonths: z.number().int().min(1).max(120).nullable().default(null), active: z.boolean().default(true) })
   .strict().refine(plan => plan.kind !== 'MONTH' || plan.units <= 120, 'Gói tháng tối đa 120 tháng.')
   .refine(plan => plan.kind !== 'DAY' || plan.units <= 3650, 'Gói ngày tối đa 3650 ngày.')
@@ -531,6 +532,7 @@ export class MembersController {
     return transaction(async session => {
       const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'member-plans.manage', session);
       requireFacility(branch.mode);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       if (await MemberPlan.exists({ ...scope, name: input.name, ...(id ? { _id: { $ne: id } } : {}) }).session(session)) {
         throw new ConflictException('Tên gói đã được sử dụng tại chi nhánh.');
       }

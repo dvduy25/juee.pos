@@ -160,7 +160,7 @@ export const CashEntry = model('CashEntry', cashEntries);
 
 export const recordedPaymentMethods = ['CASH', 'TRANSFER'] as const;
 export const memberPlanKinds = ['MONTH', 'DAY', 'VISITS'] as const;
-const memberPlans = new Schema({ tenantId: id, branchId: id, name: text, kind: { ...text, enum: memberPlanKinds },
+const memberPlans = new Schema({ tenantId: id, branchId: id, name: text, categoryId: Schema.Types.ObjectId, kind: { ...text, enum: memberPlanKinds },
   units: { type: Number, required: true, min: 1, validate: Number.isInteger }, price: { ...money, default: 0 },
   validityMonths: { type: Number, min: 1, max: 120, validate: (value: number | null) => value === null || Number.isInteger(value) },
   active: { type: Boolean, default: true },
@@ -222,7 +222,7 @@ export const MemberClass = model('MemberClass', memberClasses);
 export const hotelRoomStates = ['READY', 'CLEANING', 'MAINTENANCE'] as const;
 export const hotelBookingStates = ['RESERVED', 'CHECKED_IN', 'CHECKED_OUT', 'CANCELED', 'NO_SHOW'] as const;
 export const hotelBookingTypes = ['NIGHTLY', 'HOURLY', 'PACKAGE'] as const;
-const hotelRooms = new Schema({ tenantId: id, branchId: id, code: text, category: text,
+const hotelRooms = new Schema({ tenantId: id, branchId: id, code: text, category: text, categoryId: Schema.Types.ObjectId,
   capacity: { ...money, min: 1, max: 100 }, nightlyRate: { ...money, required: false },
   hourlyRate: { ...money, required: false }, hourlyNextRate: { ...money, required: false },
   state: { ...text, enum: hotelRoomStates, default: 'READY' },
@@ -231,7 +231,7 @@ const hotelRooms = new Schema({ tenantId: id, branchId: id, code: text, category
 hotelRooms.index({ tenantId: 1, branchId: 1, code: 1 }, { unique: true });
 export const HotelRoom = model('HotelRoom', hotelRooms);
 
-const hotelPackages = new Schema({ tenantId: id, branchId: id, name: text, price: money,
+const hotelPackages = new Schema({ tenantId: id, branchId: id, name: text, categoryId: Schema.Types.ObjectId, price: money,
   durationHours: { ...money, min: 1, max: 8760 }, active: { type: Boolean, required: true, default: true },
 }, { timestamps: true });
 hotelPackages.index({ tenantId: 1, branchId: 1, name: 1 }, { unique: true });
@@ -253,7 +253,7 @@ hotelBookings.index({ tenantId: 1, branchId: 1, status: 1, updatedAt: -1, _id: -
 hotelBookings.index({ tenantId: 1, branchId: 1, paidAt: -1 });
 export const HotelBooking = model('HotelBooking', hotelBookings);
 
-const ticketTypes = new Schema({ tenantId: id, branchId: id, name: text, price: money,
+const ticketTypes = new Schema({ tenantId: id, branchId: id, name: text, categoryId: Schema.Types.ObjectId, price: money,
   active: { type: Boolean, default: true },
   salesRevision: { type: Number, select: false },
   capacity: { ...money, required: false, min: 1, max: 1000000,
@@ -427,7 +427,7 @@ const notifications = new Schema({
 notifications.index({ tenantIds: 1, publishedAt: -1 });
 export const SystemNotification = model('SystemNotification', notifications);
 
-const category = new Schema({ tenantId: id, name: text, slug: text }, { timestamps: true });
+const category = new Schema({ tenantId: id, name: text, slug: text, position: Number }, { timestamps: true });
 category.index({ tenantId: 1, slug: 1 }, { unique: true });
 export const Category = model('Category', category);
 
@@ -478,7 +478,7 @@ const unavailableProducts = new Schema({ ...branchKey, productId: id }, { timest
 unavailableProducts.index({ tenantId: 1, branchId: 1, productId: 1 }, { unique: true });
 export const UnavailableProduct = model('UnavailableProduct', unavailableProducts);
 
-const buffetPackages = new Schema({ ...branchKey, name: text, adultPrice: money, childPrice: money, productIds: ids,
+const buffetPackages = new Schema({ ...branchKey, name: text, categoryId: Schema.Types.ObjectId, adultPrice: money, childPrice: money, productIds: ids,
   enabled: { type: Boolean, default: true } }, { timestamps: true });
 buffetPackages.index({ tenantId: 1, branchId: 1, name: 1 }, { unique: true });
 export const BuffetPackage = model('BuffetPackage', buffetPackages);

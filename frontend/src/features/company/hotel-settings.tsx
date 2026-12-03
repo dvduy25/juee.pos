@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Panel, State } from '@/components/business-ui';
+import { CategoryField } from '@/components/service-categories';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { amount, currency, submit, value } from '@/lib/format';
 import { roomNextHourRate, roomStates, type HotelPackage, type Room } from '@/lib/hotel';
@@ -47,7 +48,7 @@ function RoomEditor({ room, close }: { room?: Room; close: () => void }) {
   return <BusinessDialog title={room ? `Sửa phòng ${room.code}` : t("Thêm phòng")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       void action.send(room ? `/hotel-rooms/${room.id}` : '/hotel-rooms', {
-        code: value(form, 'code'), category: value(form, 'category'), capacity: amount(form, 'capacity'),
+        code: value(form, 'code'), category: value(form, 'category'), categoryId: value(form, 'categoryId') || null, capacity: amount(form, 'capacity'),
         hourlyRate: value(form, 'hourlyRate') ? amount(form, 'hourlyRate') : null,
         hourlyNextRate: value(form, 'hourlyNextRate') ? amount(form, 'hourlyNextRate') : null,
         nightlyRate: value(form, 'nightlyRate') ? amount(form, 'nightlyRate') : null,
@@ -58,6 +59,7 @@ function RoomEditor({ room, close }: { room?: Room; close: () => void }) {
         <label>{t("Mã phòng")}<input name="code" defaultValue={room?.code} maxLength={30} required/></label>
         <label>{t("Hạng phòng")}<input name="category" defaultValue={room?.category} maxLength={120} required/></label>
       </div>
+      <CategoryField categoryId={room?.categoryId}/>
       <label>{t("Sức chứa")}<input name="capacity" type="number" min={1} max={100} defaultValue={room?.capacity ?? 2} required/></label>
       <div className="columns">
         <MoneyInput label={t("Giá giờ đầu (đ)")} name="hourlyRate" min={0} max={1000000000000} defaultValue={room?.hourlyRate ?? undefined}/>
@@ -79,10 +81,12 @@ function PackageEditor({ plan, close }: { plan?: HotelPackage; close: () => void
   return <BusinessDialog title={plan ? t("Sửa gói lưu trú") : t("Thêm gói lưu trú")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       void action.send(plan ? `/hotel-packages/${plan.id}` : '/hotel-packages', {
-        name: value(form, 'name'), durationHours: amount(form, 'durationHours'), price: amount(form, 'price'), active: form.has('active'),
+        name: value(form, 'name'), categoryId: value(form, 'categoryId') || null,
+        durationHours: amount(form, 'durationHours'), price: amount(form, 'price'), active: form.has('active'),
       }, { method: plan ? 'PATCH' : 'POST' }).then(saved => { if (saved) close(); });
     })}>
       <label>{t("Tên gói")}<input name="name" defaultValue={plan?.name} placeholder={t("Ví dụ: Gói qua đêm")} maxLength={120} required/></label>
+      <CategoryField categoryId={plan?.categoryId}/>
       <div className="columns">
         <label>{t("Thời lượng (giờ)")}<input name="durationHours" type="number" min={1} max={8760} defaultValue={plan?.durationHours} required/></label>
         <MoneyInput label={t("Giá trọn gói (đ)")} name="price" min={0} max={1000000000000} defaultValue={plan?.price} required/>

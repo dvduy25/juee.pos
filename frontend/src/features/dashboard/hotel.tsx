@@ -2,6 +2,7 @@
 
 import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
+import { CategorySections } from '@/components/service-categories';
 import Link from 'next/link';
 import { ArrowRight, BedDouble, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock3, DoorOpen, LogIn, Plus, Printer, Search, Sparkles, UsersRound } from 'lucide-react';
 import { useState } from 'react';
@@ -68,7 +69,7 @@ export function HotelRooms() {
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const rooms = (query.data ?? []).map(room => ({
-    room,
+    room, id: room.id, categoryId: room.categoryId,
     state: room.occupiedBy?.overdue ? 'overdue' : room.occupiedBy ? 'occupied' : room.state !== 'READY' ? room.state.toLowerCase() : room.expectedToday ? 'reserved' : 'ready',
   }));
   const term = search.trim().toLocaleLowerCase('vi-VN');
@@ -108,8 +109,8 @@ export function HotelRooms() {
         <State query={query}/>
         {query.isSuccess && !rooms.length && <p className="hotel-empty">{t("Chi nhánh chưa có phòng.")}</p>}
         {!!rooms.length && !visible.length && <p className="hotel-empty">{t("Không tìm thấy phòng phù hợp.")}</p>}
-        <div className="hotel-room-grid">
-          {visible.map(({ room, state }) => {
+        <CategorySections items={visible} grid="hotel-room-grid" fallback={item => item.room.category}>
+          {({ room, state }) => {
             const guest = room.occupiedBy;
             return <article className="hotel-room-card" data-state={state} key={room.id} aria-label={t("Phòng {0}", room.code)}>
               <header className="hotel-room-header">
@@ -140,8 +141,8 @@ export function HotelRooms() {
                 </>}
               </footer>}
             </article>;
-          })}
-        </div>
+          }}
+        </CategorySections>
       </section>
       <aside className="card hotel-queue" aria-labelledby="hotel-queue-title">
         <header className="hotel-panel-header"><h2 id="hotel-queue-title"><CalendarClock size={18} aria-hidden="true"/> {t("Công việc hôm nay")}</h2></header>

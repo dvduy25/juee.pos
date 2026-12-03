@@ -7,6 +7,7 @@ import { State } from '@/components/business-ui';
 import { useBusiness, useData } from '@/hooks/use-business';
 import { currency, date } from '@/lib/format';
 import { elapsedTime, useOrderClock } from '@/lib/order-timing';
+import { seenQrOrders } from '@/lib/seen-qr-orders';
 import { tableMenuHref, tableState, type KitchenSummary, type TableResponse } from '@/types/business';
 import { branchNames, canView, dashboardHref, managementHref, navigation, sectionTitle, type Section } from './navigation';
 
@@ -51,7 +52,7 @@ export function RetailHome() {
 
 export function RestaurantHome() {
   const { language, t } = useLanguage();
-  const { branch, role, mode } = useBusiness();
+  const { branch, role, mode, root } = useBusiness();
   const cafe = mode === 'CAFE';
   const Icon = cafe ? Coffee : Utensils;
   const canSeeTables = canView('tables', role);
@@ -61,10 +62,12 @@ export function RestaurantHome() {
   const kitchen = useData<KitchenSummary>(`/kitchen/preparation-summary?view=${kitchenView}`, 15000, canSeeKitchen);
   const data = tables.data;
   const sessions = new Map(data?.sessions.map(session => [session.id, session]));
+  const seenQr = seenQrOrders(root);
   const now = useOrderClock(sessions.size > 0);
   const floor = data?.tables.map(table => {
     const session = table.sessionId ? sessions.get(table.sessionId) : undefined;
-    return { table, state: tableState(table, session), duration: session?.createdAt ? elapsedTime(session.createdAt, now, language) : '' };
+    return { table, state: tableState(table, session), newQr: session?.qrOrderIds?.some(id => !seenQr.has(id)),
+      duration: session?.createdAt ? elapsedTime(session.createdAt, now, language) : '' };
   });
   const count = (key: string) => floor?.filter(item => item.state.key === key).length ?? 0;
   const waitingForPayment = count('payment') + count('billed');
@@ -88,9 +91,11 @@ export function RestaurantHome() {
           <span className="table-reserved"><i/> {count('reserved')} {t("bàn đặt trước")}</span>
         </div>
         {!data.tables.length && <p className="muted">{t("Chi nhánh chưa có bàn.")} {role === 'OWNER' && <Link className="plain" href="/dashboard/company?tab=tables">{t("Thêm bàn trong Quản lý doanh nghiệp")}</Link>}</p>}
-        <div className="table-preview-grid">{floor?.slice(0, 12).map(({ table, state, duration }) => <Link href={tableMenuHref(table)} key={table.id}
+        <div className="table-preview-grid">{floor?.slice(0, 12).map(({ table, state, duration, newQr }) => <Link href={tableMenuHref(table)} key={table.id}
             className={`table-${state.key}`}>
-          <LayoutGrid size={17}/><strong>{table.name}</strong><small>{t(state.label)}</small>
+          <LayoutGrid size={17}/><strong>{table.name}{newQr &&
+            <span className="table-booking-dot" role="img" aria-label={t("Có món gọi qua QR")} title={t("Có món gọi qua QR")}/>}</strong>
+          <small>{t(state.label)}</small>
           {duration && <small className="table-card-duration">{duration}</small>}
         </Link>)}</div></>}
       </section>}

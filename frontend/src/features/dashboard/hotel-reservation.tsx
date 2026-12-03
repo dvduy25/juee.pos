@@ -1,6 +1,7 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { CategoryOptions } from '@/components/service-categories';
 import { CalendarClock, Clock3, LogIn, Moon, Package, Users } from 'lucide-react';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
@@ -151,7 +152,7 @@ export function ReserveRoom({ initialRoomId, initialArrival, booking, close, sav
             {plans.data?.length === 0 && <p className="notice">{t("Chưa có combo đang áp dụng.")}</p>}
             <label>Combo<select value={packageId} required onChange={event => setPackageId(event.target.value)}>
               <option value="">{t("Chọn combo")}</option>
-              {plans.data?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.durationHours} {t("giờ ·")} {currency.format(item.price)}</option>)}
+              <CategoryOptions items={plans.data}>{item => `${item.name} · ${item.durationHours} ${t("giờ ·")} ${currency.format(item.price)}`}</CategoryOptions>
             </select></label>
           </>}
           <div className="hotel-form-fields">
@@ -186,8 +187,10 @@ export function ReserveRoom({ initialRoomId, initialArrival, booking, close, sav
               <p className="notice">{t("Phòng đã chọn không phù hợp với thời gian hoặc loại lưu trú này. Hãy chọn phòng khác.")}</p>}
             {!!available.length && <label>{t("Chọn phòng")}<select value={room?.id ?? ''} disabled={inHouse} required onChange={event => setRoom(event.target.value)}>
               <option value="" disabled>{t("Chọn phòng")}</option>
-              {available.map(item => <option key={item.id} value={item.id}>{item.code} · {item.category} · {item.capacity} {t("khách")}
-                {!bundled && ` · ${currency.format(rateFor(item)!)}${hourly ? ' giờ đầu' : '/đêm'}`}</option>)}
+              <CategoryOptions items={available} fallback={item => item.category}>{item =>
+                `${item.code} · ${item.category} · ${item.capacity} ${t("khách")}` +
+                (!bundled ? ` · ${currency.format(rateFor(item)!)}${hourly ? t(' giờ đầu') : t('/đêm')}` : '')}
+              </CategoryOptions>
             </select></label>}
           </fieldset>
         </>}

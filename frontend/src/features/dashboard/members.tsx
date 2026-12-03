@@ -1,6 +1,7 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { CategoryOptions } from '@/components/service-categories';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -376,7 +377,7 @@ function MemberProfile({ member, close, onCreated }: { member?: Member; close: (
           <Link href="/dashboard/company?tab=member-plans">{t("Tạo gói trong Quản lý doanh nghiệp")}</Link>}</p>}
         {!!activePlans.length && <label>{t(planLabel)}<select name="planId" value={planId} onChange={event => setPlanId(event.target.value)} required>
           <option value="" disabled>{t("Chọn gói")}</option>
-          {activePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {planUnits(plan)} · {planPrice(plan)}</option>)}
+          <CategoryOptions items={activePlans}>{plan => `${plan.name} · ${planUnits(plan)} · ${planPrice(plan)}`}</CategoryOptions>
         </select></label>}
         {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField due={price}/></>}
       </>}
@@ -444,7 +445,7 @@ function MemberEnrollment({ member }: { member: Member }) {
     })}>
       <label>{t("Gói hội viên")}<select name="plan" value={selectedPlan?.id ?? ''} onChange={event => setPlanId(event.target.value)} required>
         <option value="">{t("Chọn gói")}</option>
-        {activePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {planUnits(plan)} · {planPrice(plan)}</option>)}
+        <CategoryOptions items={activePlans}>{plan => `${plan.name} · ${planUnits(plan)} · ${planPrice(plan)}`}</CategoryOptions>
       </select></label>
       <small>{t("Cùng gói sẽ nối hạn hoặc cộng lượt. Đổi gói sẽ thay gói hiện tại.")}</small>
       {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField due={price}/></>}

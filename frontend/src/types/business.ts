@@ -17,12 +17,12 @@ export type DiningTable = { id: string; name: string; areaId?: string; sessionId
   reservation?: { guestName: string; phone?: string; guests: number; arrivesAt: string; note?: string } };
 export type BuffetRates = { adultPrice: number; childPrice: number };
 export type Buffet = BuffetRates & { adults: number; children: number; packageName?: string };
-export type BuffetPackage = BuffetRates & { id: string; name: string; productIds: string[]; enabled: boolean };
+export type BuffetPackage = BuffetRates & { id: string; name: string; categoryId?: string | null; productIds: string[]; enabled: boolean };
 export type BuffetSection = 'included' | 'extra';
-export type DiningSession = { id: string; tableIds: string[]; guestCount?: number; createdAt?: string; paymentRequestedAt?: string; checkoutBillId?: string; buffet?: Buffet; buffetProductIds?: string[] };
+export type DiningSession = { id: string; tableIds: string[]; guestCount?: number; createdAt?: string; paymentRequestedAt?: string; checkoutBillId?: string; buffet?: Buffet; buffetProductIds?: string[]; qrOrderIds?: string[] };
 export type TableResponse = { tables: DiningTable[]; areas: { id: string; name: string }[]; pendingBookings?: number;
   qrOrdering?: { enabled: boolean; legacy: boolean; requiresApproval?: boolean };
-  sessions: DiningSession[]; buffetPackages?: Pick<BuffetPackage, 'id' | 'name' | 'adultPrice' | 'childPrice'>[] };
+  sessions: DiningSession[]; buffetPackages?: Pick<BuffetPackage, 'id' | 'name' | 'categoryId' | 'adultPrice' | 'childPrice'>[] };
 export type KitchenSummary = { totalQuantity: number; dishes: { name: string; quantity: number }[] };
 
 export function tableState(table: DiningTable, session?: DiningSession) {

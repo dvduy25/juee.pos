@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type { ClientSession, InferSchemaType } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
+import { validateCategory } from '../services/categories';
 import { access, logChange, type Scope } from '../middleware/business-access';
 import { HotelBooking, HotelPackage, HotelRoom, hotelBookingStates, hotelRoomStates, recordedPaymentMethods } from '../models';
 import { scopedRoute } from '../routes/branch';
@@ -16,13 +17,13 @@ import { pageSchema } from '../validators/sales';
 type Route = { tenantId: string; branchId: string; id: string };
 const roomCode = z.string().trim().min(1).max(30).transform(value => value.toUpperCase());
 const guestCount = z.number().int().min(1).max(100);
-const roomInput = z.object({ code: roomCode, category: label, capacity: guestCount,
+const roomInput = z.object({ code: roomCode, category: label, categoryId: objectId.nullable().optional(), capacity: guestCount,
   nightlyRate: vnd.nullable().optional(), hourlyRate: vnd.nullable().optional(), hourlyNextRate: vnd.nullable().optional() }).strict();
 const stayDate = z.string().refine(isStayDate, 'Ngày lưu trú không hợp lệ.');
 const stayTime = z.string().datetime({ offset: true }).transform(value => new Date(value));
 const stayHours = z.number().int().min(1).max(8760);
 const nightCount = z.number().int().min(1).max(365);
-const packageInput = z.object({ name: label, price: vnd, durationHours: stayHours, active: z.boolean().default(true) }).strict();
+const packageInput = z.object({ name: label, categoryId: objectId.nullable().optional(), price: vnd, durationHours: stayHours, active: z.boolean().default(true) }).strict();
 const guestInput = z.object({ roomId: objectId, guestName: label, phone: z.string().trim().max(30).optional(),
   guestCount, note: z.string().trim().max(500).optional() });
 const arrivalMode = z.enum(['ADVANCE', 'NOW']).optional();
@@ -258,6 +259,7 @@ export class HotelController {
   private savePackage(req: Request, route: Route, input: z.output<typeof packageInput>, id?: string) {
     return transaction(async session => {
       const { scope, actorId } = await hotelAccess(req, route, session, true);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       const plan = found(id ? await HotelPackage.findOneAndUpdate({ ...scope, _id: id }, { $set: input },
         { returnDocument: 'after', session, runValidators: true }) :
         await HotelPackage.insertOne({ ...scope, ...input }, { session }), 'Không tìm thấy gói lưu trú.');
@@ -274,6 +276,7 @@ export class HotelController {
     const input = read(roomInput, body);
     return transaction(async session => {
       const { scope, actorId } = await hotelAccess(req, route, session, true);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       const room = await HotelRoom.insertOne({ ...scope, ...input }, { session });
       await logChange(scope, actorId, 'HOTEL_ROOM_CREATE', room._id, session);
       return room.toObject();
@@ -289,6 +292,7 @@ export class HotelController {
     const input = read(roomInput.extend({ state: z.enum(hotelRoomStates) }), body);
     return transaction(async session => {
       const { scope, actorId } = await hotelAccess(req, route, session, true);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       const room = found(await HotelRoom.findOne({ ...scope, _id: id }).session(session), 'Không tìm thấy phòng.');
       if (input.state !== room.state && await HotelBooking.exists({ ...scope, roomId: room._id, status: 'CHECKED_IN' }).session(session)) {
         throw new ConflictException('Phòng đang có khách. Hãy trả phòng trước khi đổi trạng thái dọn phòng hoặc bảo trì.');

@@ -8,6 +8,7 @@ import { access, logChange, type Scope } from '../middleware/business-access';
 import { AdmissionTicket, TicketRefund, TicketSale, TicketType, recordedPaymentMethods } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { idempotent } from '../services/sales';
+import { validateCategory } from '../services/categories';
 import { ticketEntryQuantities, ticketIssueModes, ticketSalePrice, ticketWindowState } from '../services/ticket-rules';
 import { found, isDuplicate, localFilter, mongoId } from '../utils/db';
 import { qrImage } from '../utils/qr';
@@ -16,7 +17,7 @@ import { pageSchema } from '../validators/sales';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const dateTime = z.string().datetime({ offset: true }).transform(value => new Date(value)).nullable().optional();
-const typeInput = z.object({ name: label, price: vnd, active: z.boolean().default(true),
+const typeInput = z.object({ name: label, categoryId: objectId.nullable().optional(), price: vnd, active: z.boolean().default(true),
   capacity: z.number().int().min(1).max(1000000).nullable().optional(),
   saleStartsAt: dateTime, saleEndsAt: dateTime, admissionStartsAt: dateTime, admissionEndsAt: dateTime,
   earlyPrice: vnd.nullable().optional(), earlyUntil: dateTime }).strict();
@@ -69,6 +70,7 @@ export class TicketsController {
     const input = read(typeInput, body);
     return transaction(async session => {
       const { scope, actorId } = await ticketAccess(req, route, session, true);
+      await validateCategory(scope.tenantId, input.categoryId, session);
       const previous = id ? found(await TicketType.findOne({ ...scope, _id: id }).session(session).lean(), 'Không tìm thấy loại vé.') : undefined;
       const terms = { ...previous, ...input };
       if ((terms.saleStartsAt && terms.saleEndsAt && terms.saleStartsAt >= terms.saleEndsAt) ||

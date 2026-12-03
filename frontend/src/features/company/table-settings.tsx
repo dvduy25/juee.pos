@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { CategoryField } from '@/components/service-categories';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -114,8 +115,9 @@ function BuffetPackageForm({ pack, known, pending, save, previousRates }: {
     });
   }
   return <form onSubmit={event => submit(event, form => save({ name: value(form, 'name'), adultPrice: amount(form, 'adultPrice'),
-    childPrice: amount(form, 'childPrice'), productIds: [...selected.keys()], enabled: form.has('enabled') }))}>
+    categoryId: value(form, 'categoryId') || null, childPrice: amount(form, 'childPrice'), productIds: [...selected.keys()], enabled: form.has('enabled') }))}>
     <label>{t("Tên gói")}<input name="name" defaultValue={pack?.name} maxLength={120} required/></label>
+    <CategoryField categoryId={pack?.categoryId}/>
     <div className="form-grid form-grid-business">
       <MoneyInput label={t("Người lớn (đ/khách)")} name="adultPrice" min={1} max={1000000000000} defaultValue={pack?.adultPrice ?? previousRates?.adultPrice} required/>
       <MoneyInput label={t("Trẻ em (đ/khách)")} name="childPrice" min={0} max={1000000000000} defaultValue={pack?.childPrice ?? previousRates?.childPrice ?? 0} required/>
