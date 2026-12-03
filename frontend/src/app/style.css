@@ -621,6 +621,13 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .branch-pin-map { display: grid; gap: 8px; margin: 12px 0; }
 .branch-pin-map p { margin: 0; }
 .branch-pin-map > button { justify-self: start; }
+.branch-address-search-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.branch-address-search-controls label { flex: 1 1 190px; min-width: 0; }
+.branch-address-search-controls .plain { min-height: 40px; border: 1px solid var(--line); }
+.branch-address-search .error, .branch-address-search .muted { margin-top: 8px; }
+.branch-address-results { display: grid; gap: 4px; max-height: 180px; margin: 8px 0 0; padding: 4px; overflow: auto; list-style: none;
+  border: 1px solid var(--line); border-radius: 9px; }
+.branch-address-results .plain { width: 100%; min-height: 40px; justify-content: start; text-align: start; color: var(--ink); overflow-wrap: anywhere; }
 .branch-pin-map-frame { position: relative; isolation: isolate; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
 .branch-location-map { width: 100%; height: clamp(220px, 36dvh, 340px); }
 .branch-pin-crosshair { position: absolute; z-index: 1001; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
@@ -930,18 +937,20 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
 .kitchen-queue button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 43px; padding: 8px 13px;
   color: var(--muted); border-radius: 8px; font-weight: 680; }
 .kitchen-queue button:is(:hover, [aria-pressed="true"]) { background: var(--tint); color: var(--accent); }
-.kitchen-summary.card { padding: 0; }
-.kitchen-summary > summary { display: flex; align-items: center; gap: 10px; padding: 12px clamp(12px, 2vw, 18px); cursor: pointer; list-style: none; }
-.kitchen-summary > summary::-webkit-details-marker { display: none; }
+.kitchen-summary.card { display: flex; align-items: center; gap: 10px; padding: 12px clamp(12px, 2vw, 18px); color: var(--ink); text-align: start; }
+.kitchen-summary.card:hover { border-color: var(--accent); background: var(--tint); }
 .kitchen-summary-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px; color: var(--accent); background: var(--tint); }
 .kitchen-summary-label { flex: 1; }
 .kitchen-summary-label > strong { font-size: 15px; }
 .kitchen-summary-total { color: var(--kitchen-waiting); font-weight: 640; text-align: end; }
 .kitchen-summary-total strong { font-size: 19px; font-variant-numeric: tabular-nums; }
-.kitchen-summary-chevron { flex-shrink: 0; color: var(--muted); }
-.kitchen-summary[open] .kitchen-summary-chevron { rotate: 180deg; }
-.kitchen-summary > :is(.table-wrap, p, .skeleton) { margin: 0 16px 12px; }
-.kitchen-summary tr > :last-child { width: 1%; white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; }
+.kitchen-summary-action { flex-shrink: 0; color: var(--accent); }
+.business-dialog.kitchen-summary-dialog { width: min(calc(100% - 24px), 640px); }
+.kitchen-summary-dialog-total { margin: 0 0 10px; color: var(--kitchen-waiting); }
+.kitchen-summary-table { max-height: min(60dvh, 520px); overflow-y: auto; overscroll-behavior: contain; }
+.kitchen-summary-table thead th { position: sticky; top: 0; }
+.kitchen-summary-table tbody th { white-space: normal; overflow-wrap: anywhere; background: var(--panel); color: var(--ink); }
+.kitchen-summary-table tr > :last-child { width: 1%; text-align: end; font-variant-numeric: tabular-nums; }
 .kitchen-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr)); align-items: start; gap: 14px; }
 .kitchen-ticket { min-width: 0; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
   border-top: 4px solid #cf8c39; border-radius: 14px; overflow-wrap: anywhere; box-shadow: 0 5px 13px #1822300d; }

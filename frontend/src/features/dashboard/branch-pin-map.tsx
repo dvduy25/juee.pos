@@ -4,6 +4,7 @@ import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
 import { circle, circleMarker, latLng, map, tileLayer, type LatLng, type Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { BranchAddressSearch } from './branch-address-search';
 
 type Pin = { latitude: number; longitude: number };
 const streetZoom = 16;
@@ -60,6 +61,10 @@ export default function BranchPinMap({ pin, radius, onChoose }: { pin?: Pin; rad
   }, [latitude, longitude, radius]);
 
   return <section className="branch-pin-map" aria-label={t('Bản đồ chọn vị trí chi nhánh')}>
+    <BranchAddressSearch onSelect={point => {
+      instance.current?.setView(latLng(point.latitude, point.longitude), 17);
+      onChoose(point);
+    }}/>
     <p className="muted">{t('Phóng to đến cửa hàng, rồi chạm đúng vị trí để đặt ghim.')}</p>
     <div className="branch-pin-map-frame">
       <div className="branch-location-map" ref={container}/>

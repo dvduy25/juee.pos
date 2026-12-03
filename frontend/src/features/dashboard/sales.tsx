@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNo
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { createPortal, flushSync } from 'react-dom';
-import { Armchair, ArrowUpRight, CalendarDays, Check, CheckCheck, ChevronDown, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Plus, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
+import { Armchair, ArrowUpRight, CalendarDays, Check, CheckCheck, CircleAlert, ClipboardList, Clock, CookingPot, History, Pencil, Plus, Printer, ReceiptText, ShoppingBag, StickyNote, Users } from 'lucide-react';
 import { eventStream } from '@/services/api-client';
 import Link from 'next/link';
 import { amount, currency, date, printReceipt, submit, value } from '@/lib/format';
@@ -839,6 +839,7 @@ export function Kitchen() {
   const view = ['WAITER', 'CASHIER'].includes(role) ? 'service' : 'kitchen';
   const [queue, setQueue] = useState<'active' | 'history'>('active');
   const [page, setPage] = useState(1);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [paper, setPaper] = useState('80');
   const [printing, setPrinting] = useState<Ticket>();
   const tickets = useData<Ticket[]>(`/kitchen/tickets?page=${page}&view=${view}&queue=${queue}`, 10000);
@@ -863,23 +864,28 @@ export function Kitchen() {
         <History size={18} aria-hidden="true"/> {t("Lịch sử 24 giờ")}
       </button>
     </div>
-    <details className="card kitchen-summary">
-      <summary>
-        <span className="kitchen-summary-icon"><ClipboardList size={20} aria-hidden="true"/></span>
-        <span className="kitchen-summary-label"><strong>{t("Tổng hợp món chờ")}</strong>
-          <small>{summary.data ? t("{0} món", portionCount.format(summary.data.dishes.length)) :
-            summary.isError ? t("Chưa tải được") : t("Đang tải…")}</small></span>
-        {summary.data && <span className="kitchen-summary-total"><strong>{portionCount.format(summary.data.totalQuantity)}</strong> {t("phần chưa ra")}</span>}
-        <ChevronDown className="kitchen-summary-chevron" size={18} aria-hidden="true"/>
-      </summary>
+    <button className="card kitchen-summary" type="button" aria-haspopup="dialog" onClick={() => setSummaryOpen(true)}>
+      <span className="kitchen-summary-icon"><ClipboardList size={20} aria-hidden="true"/></span>
+      <span className="kitchen-summary-label"><strong>{t("Tổng hợp món chờ")}</strong>
+        <small>{summary.data ? t("{0} món", portionCount.format(summary.data.dishes.length)) :
+          summary.isError ? t("Chưa tải được") : t("Đang tải…")}</small></span>
+      {summary.data && <span className="kitchen-summary-total"><strong>{portionCount.format(summary.data.totalQuantity)}</strong> {t("phần chưa ra")}</span>}
+      <ArrowUpRight className="kitchen-summary-action" size={18} aria-hidden="true"/>
+    </button>
+    {summaryOpen && <BusinessDialog title={t("Tổng hợp món chờ")} close={() => setSummaryOpen(false)} className="kitchen-summary-dialog no-print">
       <State query={summary}/>
       {summary.data?.dishes.length === 0 && <p className="muted">{t("Hiện không còn phần nào chờ ra.")}</p>}
-      {!!summary.data?.dishes.length && <div className="table-wrap"><table>
-        <thead><tr><th scope="col">{t("Món")}</th><th scope="col">{t("Số phần chưa ra")}</th></tr></thead>
-        <tbody>{summary.data.dishes.map(dish => <tr key={dish.name}><th scope="row">{dish.name}</th>
-          <td>{portionCount.format(dish.quantity)}</td></tr>)}</tbody>
-      </table></div>}
-    </details>
+      {!!summary.data?.dishes.length && <>
+        <p className="kitchen-summary-dialog-total"><strong>{portionCount.format(summary.data.totalQuantity)}</strong> {t("phần chưa ra")}</p>
+        <div className="table-wrap kitchen-summary-table" tabIndex={0}>
+          <table aria-label={t("Tổng hợp món chờ")}>
+            <thead><tr><th scope="col">{t("Món")}</th><th scope="col">{t("Số phần chưa ra")}</th></tr></thead>
+            <tbody>{summary.data.dishes.map(dish => <tr key={dish.name}><th scope="row">{dish.name}</th>
+              <td>{portionCount.format(dish.quantity)}</td></tr>)}</tbody>
+          </table>
+        </div>
+      </>}
+    </BusinessDialog>}
     <State query={tickets}/>{action.feedback}
     {tickets.data?.length === 0 && <div className="card kitchen-empty">
       <CheckCheck size={29} aria-hidden="true"/>
