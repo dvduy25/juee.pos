@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, CalendarDays, Copy, Link2, Phone } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Link2, Phone } from 'lucide-react';
 import { Pager, State } from '@/components/business-ui';
 import { useBusiness } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
@@ -21,11 +21,7 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
   const client = useQueryClient();
   const [status, setStatus] = useState<Status>('PENDING');
   const [page, setPage] = useState(1);
-  const [origin, setOrigin] = useState('');
-  const [copyMessage, setCopyMessage] = useState('');
   const [tableChoices, setTableChoices] = useState<Record<string, string>>({});
-  const linkField = useRef<HTMLInputElement>(null);
-  useEffect(() => setOrigin(window.location.origin), []);
   const path = root + '/booking-requests';
   const queryKey = ['booking-requests', tenantId, branch.id];
   const desk = deskTables !== undefined;
@@ -33,7 +29,6 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
   const queue = useQuery({ queryKey: [...queryKey, desk, status, page],
     queryFn: () => api<BookingQueue>(`${path}?status=${status}&page=${page}${desk ? '&desk=1' : ''}`), refetchInterval: status === 'PENDING' ? 6000 : false });
   const bookingPath = queue.data?.bookingPath ?? `/dat-truoc/${tenantId}/${branch.id}`;
-  const link = origin + bookingPath;
   const update = useMutation({
     mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'>; tableId?: string } }) =>
       api(path + '/' + target + deskParam, 'PATCH', body),
@@ -49,40 +44,21 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
   });
 
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopyMessage("Đã sao chép link đặt trước.");
-    } catch {
-      linkField.current?.focus();
-      linkField.current?.select();
-      setCopyMessage("Hãy sao chép link đã được chọn.");
-    }
-  }
-
   return <div className="booking-admin">
     <section className="card booking-link">
-      <div>
-        <h2><Link2 size={19} aria-hidden="true"/>{t("Link đặt trước của chi nhánh")}</h2>
-        <p className="muted">{t(queue.data?.enabled === false ? "Bật nhận đặt trước để khách dùng link này." : "Gửi link này cho khách để nhận yêu cầu đặt trước.")}</p>
-      </div>
-      {queue.isSuccess && <>
-        <div className="actions">
-          <span className="badge">{t(queue.data.enabled ? "Đang nhận đặt trước" : "Đã tắt đặt trước")}</span>
-          {role === 'OWNER' && <button type="button" className="plain" disabled={update.isPending} onClick={() => {
-            setCopyMessage('');
-            update.mutate({ target: 'settings', body: { enabled: !queue.data.enabled } });
-          }}>{t(queue.data.enabled ? "Tắt nhận đặt trước" : "Bật nhận đặt trước")}</button>}
-        </div>
-        {origin && <div className="booking-link-controls">
-          <input aria-label={t("Link đặt trước của chi nhánh")} value={link} readOnly ref={linkField}/>
-          {queue.data.enabled && <>
-            <button className="button" type="button" onClick={() => void copyLink()}><Copy size={16} aria-hidden="true"/>{t("Sao chép link")}</button>
-            <a className="plain" href={link} target="_blank" rel="noreferrer">{t("Mở trang của khách")} <ArrowUpRight size={16} aria-hidden="true"/></a>
-            {copyMessage && <small role="status">{t(copyMessage)}</small>}
-          </>}
-        </div>}
-      </>}
+      <h2><Link2 size={19} aria-hidden="true"/>{t("Link đặt trước của chi nhánh")}</h2>
+      {queue.isSuccess && <div className="booking-link-controls">
+        {role === 'OWNER' && <label className="option-switch">
+          <span>{t("Nhận đặt trước")}</span>
+          <input type="checkbox" role="switch" checked={queue.data.enabled} disabled={update.isPending}
+            onChange={event => update.mutate({ target: 'settings', body: { enabled: event.currentTarget.checked } })}/>
+          <span className="option-switch-track" aria-hidden="true"/>
+        </label>}
+        <a className="plain" href={bookingPath} target="_blank" rel="noreferrer">
+          {t("Mở trang đặt trước")} <ArrowUpRight size={16} aria-hidden="true"/>
+        </a>
+      </div>}
+      {update.error && update.variables?.target === 'settings' && <p className="error" role="alert">{t(update.error.message)}</p>}
     </section>
     {!desk && role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}
       onChange={() => client.invalidateQueries({ queryKey })}/>}
@@ -94,7 +70,7 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
           {t(statuses[value])}
         </button>)}
       </div>
-      {update.error && <p className="error" role="alert">{t(update.error.message)}</p>}
+      {update.error && update.variables?.target !== 'settings' && <p className="error" role="alert">{t(update.error.message)}</p>}
       <State query={queue}/>
       {queue.isSuccess && !queue.data.items.length && <p className="muted">{t("Chưa có yêu cầu đặt trước ở trạng thái này.")}</p>}
       {queue.data?.items.map(item => <article className="booking-queue-entry" key={item.id}>

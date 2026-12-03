@@ -125,13 +125,12 @@ small { display: block; color: var(--muted); }
 .booking-unavailable { max-width: 460px; margin: 42px auto 0; display: grid; gap: 14px; justify-items: start; }
 .booking-unavailable .skeleton { width: 100%; }
 .booking-admin, .booking-link, .booking-cover-settings, .booking-queue { display: grid; gap: 14px; }
-.booking-link h2, .booking-cover-settings h2, .booking-queue h2 { margin-bottom: 4px; }
+.booking-link.card h2 { margin: 0; }
+.booking-cover-settings h2, .booking-queue h2 { margin-bottom: 4px; }
 .booking-cover-settings form { justify-items: start; }
 .booking-cover-settings form label { width: min(100%, 460px); }
 .booking-cover-preview { width: min(100%, 300px); max-height: 180px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; }
 .booking-link-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.booking-link-controls input { flex: 1 1 230px; min-width: 0; }
-.booking-link-controls small { flex-basis: 100%; }
 .booking-queue-entry { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px;
   padding-block: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .booking-queue-entry .actions { flex-wrap: wrap; }

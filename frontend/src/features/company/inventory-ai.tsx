@@ -2,8 +2,8 @@
 
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, Camera, CheckCircle2, ChevronDown, FileImage, FileText, Images, Info, KeyRound, LoaderCircle, MapPin,
-  ScanLine, X } from 'lucide-react';
+import { Aperture, ArrowDown, ArrowUpRight, BookOpen, Camera, CheckCircle2, ChevronDown, FileImage, FileText, Images, Info, KeyRound,
+  LoaderCircle, MapPin, ScanLine, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -53,19 +53,21 @@ export function InventoryAi() {
   const settings = useData<AiSettings>('/warehouse/ai/settings');
   const config = settings.data;
   return <div className="inventory-ai">
-    <section className="card ai-connection ai-settings">
-      <header className="ai-connection-head">
-        <span className="ai-icon"><KeyRound size={19} aria-hidden="true"/></span>
+    <section className="card ai-settings">
+      <header className="ai-settings-head">
+        <span className="ai-settings-mark"><KeyRound size={25} aria-hidden="true"/></span>
         <div>
           <h2>{t("Khóa API của doanh nghiệp")}</h2>
-          {config && <p className="ai-connection-state" data-ready={config.configured}>
-            {config.configured ? <><CheckCircle2 size={14} aria-hidden="true"/>{t("Đang dùng")} {providerLabels[config.provider ?? 'openai']}</> : t("Chưa cài khóa API")}
-          </p>}
+          <p>{t("Kết nối OpenAI hoặc Gemini để đọc chứng từ và thực đơn.")}</p>
         </div>
+        {config && <span className="ai-settings-state" data-ready={config.configured}>
+          {config.configured ? <><CheckCircle2 size={15} aria-hidden="true"/>{t("Đang dùng {0}", providerLabels[config.provider ?? 'openai'])}</> :
+            t("Chưa cài khóa API")}
+        </span>}
       </header>
       <State query={settings}/>
       {config && (role === 'OWNER' ? <ProviderSettings key={branch.id} settings={config}/> :
-        <p className="muted">{t("Chủ doanh nghiệp cần lưu khóa API để bật tính năng đọc chứng từ.")}</p>)}
+        <p className="muted ai-settings-note">{t("Chỉ chủ doanh nghiệp mới có thể cập nhật khóa API.")}</p>)}
     </section>
   </div>;
 }
@@ -93,14 +95,18 @@ export function AiDocumentImport({ kind }: { kind: AiDocumentKind }) {
 function ProviderSettings({ settings }: { settings: AiSettings }) {
   const { t } = useLanguage();
   const action = useAction();
+  const guideId = useId();
   const [provider, setProvider] = useState<AiProvider>(settings.provider ?? 'openai');
   const saved = settings.available?.[provider] ?? settings.configured;
   const active = settings.configured && (settings.provider ?? 'openai') === provider;
   const name = providerLabels[provider];
-  const submitLabel = active ? t("Thay khóa") : t("Sử dụng {0}", name);
+  const submitLabel = active ? t("Thay khóa") : saved ? t("Sử dụng {0}", name) : t("Lưu và dùng {0}", name);
   const path = '/warehouse/ai/settings';
+  const gemini = provider === 'gemini';
+  const guideSite = gemini ? 'Google AI Studio' : 'OpenAI Platform';
+  const guideUrl = gemini ? 'https://aistudio.google.com/apikey' : 'https://platform.openai.com/api-keys';
 
-  return <>
+  return <div className="ai-settings-layout">
     <form className="ai-key-form" onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -114,26 +120,22 @@ function ProviderSettings({ settings }: { settings: AiSettings }) {
           {(['openai', 'gemini'] as const).filter(option => option === 'openai' || !!settings.available).map(option => {
             const available = settings.available?.[option] ?? settings.configured;
             const inUse = settings.configured && (settings.provider ?? 'openai') === option;
-            return <label className="ai-choice ai-provider-option" key={option}>
-              <input type="radio" name="ai-provider" value={option} checked={provider === option} onChange={() => setProvider(option)}/>
-              <span>{providerLabels[option]}</span><small>{inUse ? t("Đang dùng") : available ? t("Đã lưu khóa") : t("Chưa có khóa")}</small>
+            const ProviderIcon = option === 'gemini' ? Sparkles : Aperture;
+            return <label className="ai-choice ai-provider-option" data-provider={option} key={option}>
+              <input type="radio" name="ai-provider" value={option} checked={provider === option} onChange={() => {
+                setProvider(option);
+                action.clearFeedback();
+              }}/>
+              <span className="ai-provider-symbol"><ProviderIcon size={20} aria-hidden="true"/></span>
+              <span className="ai-provider-copy">
+                <strong>{providerLabels[option]}</strong>
+                <small>{inUse ? t("Đang dùng") : available ? t("Đã lưu khóa") : t("Chưa có khóa")}</small>
+              </span>
+              <span className="ai-provider-indicator" aria-hidden="true"/>
             </label>;
           })}
         </div>
       </fieldset>
-      <details className="ai-key-guide" open={!saved}>
-        <summary>{t("Cách lấy khóa API")} {name}</summary>
-        <ol>
-          {provider === 'gemini' ? <>
-            <li>{t("Mở")} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">{t("trang API Keys của Google AI Studio")}</a> {t("và đăng nhập Google.")}</li>
-            <li>{t("Bấm")} <strong>Create API key</strong>{t(", chọn dự án rồi sao chép toàn bộ khóa bằng")} <strong>Copy key</strong>.</li>
-          </> : <>
-            <li>{t("Mở")} <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">{t("trang API Keys của OpenAI")}</a> {t("và đăng nhập.")}</li>
-            <li>{t("Bấm")} <strong>Create new secret key</strong>{t(", chọn dự án rồi sao chép khóa ngay khi được hiển thị.")}</li>
-          </>}
-          <li>{t("Quay lại JUEE POS, dán khóa vào ô")} <strong>{t("Khóa API")} {name}</strong> {t("và bấm")} <strong>{submitLabel}</strong>.</li>
-        </ol>
-      </details>
       <label>{t("Khóa API")} {name}<input key={provider} name="apiKey" type="password" autoComplete="off" spellCheck={false}
         maxLength={305} placeholder={saved ? t("Đã lưu khóa") : t("Dán khóa API")} required={!saved || active} disabled={action.pending}/></label>
       <div className="ai-key-actions">
@@ -143,9 +145,22 @@ function ProviderSettings({ settings }: { settings: AiSettings }) {
             { method: 'DELETE', message: t("Đã xóa khóa API {0}.", name) });
         }}>{t("Xóa khóa")}</button>}
       </div>
+      {action.feedback}
     </form>
-    {action.feedback}
-  </>;
+    <aside className="ai-key-guide" aria-labelledby={guideId}>
+      <h3 id={guideId}><BookOpen size={18} aria-hidden="true"/> {t("Cách lấy khóa API")} {name}</h3>
+      <ol>
+        <li>{t("Đăng nhập vào {0}.", guideSite)}</li>
+        {gemini
+          ? <li>{t("Bấm")} <strong>Create API key</strong>{t(", chọn dự án rồi sao chép toàn bộ khóa bằng")} <strong>Copy key</strong>.</li>
+          : <li>{t("Bấm")} <strong>Create new secret key</strong>{t(", chọn dự án rồi sao chép khóa ngay khi được hiển thị.")}</li>}
+        <li>{t("Dán khóa vào JUEE POS rồi bấm {0}.", submitLabel)}</li>
+      </ol>
+      <a className="plain ai-guide-link" href={guideUrl} target="_blank" rel="noreferrer">
+        {t("Mở {0}", guideSite)} <ArrowUpRight size={16} aria-hidden="true"/>
+      </a>
+    </aside>
+  </div>;
 }
 
 function InvoiceAssistant({ kind, provider }: { kind: AiDocumentKind; provider?: AiProvider }) {
