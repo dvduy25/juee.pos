@@ -10,6 +10,7 @@ import { BusinessDialog } from '@/components/business-dialog';
 import { LanguageSwitch } from '@/components/language-switch';
 import { FullscreenButton } from '@/components/fullscreen-button';
 import { BuffetCharge } from '@/components/buffet-charge';
+import { PaymentSuccess } from '@/components/payment-success';
 import { salePrice } from '@/lib/sale-price';
 import { itemTiming, useOrderClock, type Preparation } from '@/lib/order-timing';
 import { currentPosition, watchLocation, type DevicePosition } from '@/lib/location';
@@ -514,8 +515,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       </div>)}
         {tablePayment && (orders.length > 0 || tablePayment.buffet) && <div className="guest-payment">
           {tablePayment.buffet && <BuffetCharge buffet={tablePayment.buffet}/>}
-          <div className="list-row">{t("Còn phải thu")} <strong>{currency.format(tablePayment.due)}</strong></div>
-          {tablePayment.status === 'PAID' && <p className="success" role="status">{t("Bàn đã thanh toán.")}</p>}
+          {tablePayment.status === 'PAID' ? <PaymentSuccess/> :
+            <div className="list-row">{t("Còn phải thu")} <strong>{currency.format(tablePayment.due)}</strong></div>}
           {tablePayment.status === 'VOID' && <p className="notice">{t("Hóa đơn đã hủy.")}</p>}
           {!tablePayment.status && !tablePayment.requested && (tablePayment.buffet || orders.some(order => ['PLACED', 'ACCEPTED'].includes(order.status))) &&
             <button type="button" className="button" disabled={busy || !!cart.length} onClick={() => void pay(true)}>{t("Yêu cầu tính tiền")}</button>}

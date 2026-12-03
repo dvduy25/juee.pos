@@ -12,6 +12,7 @@ import { amount, currency, printReceipt, submit } from '@/lib/format';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { BarcodeCamera } from '@/components/barcode-camera';
 import { BusinessDialog } from '@/components/business-dialog';
+import { PaymentSuccess } from '@/components/payment-success';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 
 import { foodVariantLabel, retailVariantName, type Category, type Variant, type Product } from '@/types/catalog';
@@ -449,6 +450,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
       <div ref={menu} className="order-menu" role="region" aria-label={t("Danh sách sản phẩm")} tabIndex={0}>{catalog}</div>
       <div className="pos-counter-side">{cartPanel}
         {receipt && <Panel title={t("Hóa đơn vừa thanh toán")} className="print-receipt">
+          {receipt.bill.status === 'PAID' && <PaymentSuccess/>}
           <p>{t("Mã hóa đơn")} {receipt.bill.id}</p>
           {receipt.order.items.map(item => <div className="list-row" key={item.id}>{item.name} × {item.quantity} <strong>{currency.format(item.quantity * item.unitPrice)}</strong></div>)}
           {!!receipt.order.discountAmount && <p>{receipt.order.promotionName ?? 'Giảm giá'} · {currency.format(receipt.order.discountAmount)}</p>}

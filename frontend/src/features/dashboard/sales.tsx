@@ -20,6 +20,7 @@ import { RetailOrderEditor, type RetailOrderForEdit } from './retail-order-edito
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 import { dashboardHref } from './navigation';
 import { MoneyInput } from '@/components/money-input';
+import { PaymentSuccess } from '@/components/payment-success';
 import { CashTender } from './cash-tender';
 import { PaymentQr, type TransferIntent } from './payment-qr';
 
@@ -332,6 +333,7 @@ export function BillDetail({ id, tableSessionId, guestCount, visible = true, man
       <div className="bill-meta"><span className={`badge bill-status-${bill.status.toLowerCase()}`}>{t(billStatus[bill.status])}</span>
         {takeaway && <span className="badge">{t("Mang về")}</span>}
         <time dateTime={bill.createdAt}>{date(bill.createdAt)}</time></div>
+      {bill.status === 'PAID' && !tableSessionId && <PaymentSuccess/>}
       <dl className="bill-amounts">
         <div><dt>{t("Tổng hóa đơn")}</dt><dd>{currency.format(bill.totalAmount)}</dd></div>
         <div><dt>{t("Đã thu ròng")}</dt><dd>{currency.format(bill.paidAmount)}</dd></div>
@@ -669,8 +671,8 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
       </>}
     </div>
     {cart && <footer className="table-cart-footer">
-      <div><small>{checkoutBill?.status === 'PAID' ? t("Đã thu đủ") : t("Còn phải thu")}</small>
-        <strong>{currency.format(checkoutBill?.status === 'PAID' ? checkoutBill.paidAmount : cart.due)}</strong></div>
+      {checkoutBill?.status === 'PAID' ? <><PaymentSuccess/><strong>{currency.format(checkoutBill.paidAmount)}</strong></> :
+        <div><small>{t("Còn phải thu")}</small><strong>{currency.format(cart.due)}</strong></div>}
       {collect && (showCheckout || openBills.length > 0) && <button type="button" className="button" onClick={() => {
         checkout.current?.scrollIntoView({ block: 'start' });
         checkout.current?.focus({ preventScroll: true });
