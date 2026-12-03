@@ -594,6 +594,15 @@ function TableDirectory() {
           {t("Gọi món QR cho tất cả bàn")}
         </label>
         {query.data.qrOrdering.legacy && <small className="muted">{t("Bật công tắc để áp dụng cho cả bàn chưa mở lượt.")}</small>}
+        {!staffMode && (role === 'OWNER' || role === 'MANAGER') && <label className="check table-qr-switch">
+          <input type="checkbox" role="switch" checked={query.data.qrOrdering.requiresApproval !== false} disabled={action.pending}
+            onChange={event => {
+              const required = event.currentTarget.checked;
+              void action.send('/tables/qr-approval', { required }, { method: 'PATCH',
+                message: required ? 'Món QR sẽ chờ nhân viên duyệt.' : 'Món QR sẽ được gửi thẳng tới bếp.' });
+            }}/>
+          {t("Duyệt món QR trước khi gửi bếp")}
+        </label>}
       </div>}
     </div>
     {query.data?.qrOrdering?.enabled && !branch.location && <div className="notice" role="status">

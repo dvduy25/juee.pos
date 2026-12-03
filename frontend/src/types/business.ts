@@ -21,7 +21,7 @@ export type BuffetPackage = BuffetRates & { id: string; name: string; productIds
 export type BuffetSection = 'included' | 'extra';
 export type DiningSession = { id: string; tableIds: string[]; guestCount?: number; createdAt?: string; paymentRequestedAt?: string; checkoutBillId?: string; buffet?: Buffet; buffetProductIds?: string[] };
 export type TableResponse = { tables: DiningTable[]; areas: { id: string; name: string }[]; pendingBookings?: number;
-  qrOrdering?: { enabled: boolean; legacy: boolean };
+  qrOrdering?: { enabled: boolean; legacy: boolean; requiresApproval?: boolean };
   sessions: DiningSession[]; buffetPackages?: Pick<BuffetPackage, 'id' | 'name' | 'adultPrice' | 'childPrice'>[] };
 export type KitchenSummary = { totalQuantity: number; dishes: { name: string; quantity: number }[] };
 

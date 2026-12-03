@@ -20,6 +20,8 @@ type LayoutProps = WorkspaceLayoutProps & {
   modePicker?: ReactNode;
   navigation: ReactNode;
   workMode?: ReactNode;
+  alertControl?: ReactNode;
+  activityNotice?: ReactNode;
   accountSecurityHref?: string;
 };
 

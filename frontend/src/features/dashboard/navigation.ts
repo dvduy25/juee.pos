@@ -46,18 +46,18 @@ const foodMenus: Group[] = [
   { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] }, common,
 ];
 const facilityMenus: Group[] = [
-  { label: 'Tiếp đón', sections: ['overview', 'members', 'member-classes', 'member-visits', 'payments'] }, serviceCounter, common,
+  { label: 'Tiếp đón', sections: ['overview', 'members', 'member-classes', 'member-visits', 'table-bookings', 'payments'] }, serviceCounter, common,
 ];
 export const menus: Record<WorkspaceMode, Group[]> = {
   RETAIL: [
-    { label: 'Bán tại cửa hàng', sections: ['overview', ...counterSections] }, common,
+    { label: 'Bán tại cửa hàng', sections: ['overview', ...counterSections, 'table-bookings'] }, common,
   ],
   RESTAURANT: foodMenus, CAFE: foodMenus, GYM: facilityMenus, POOL: facilityMenus,
   HOTEL: [
-    { label: 'Lễ tân', sections: ['hotel-rooms', 'hotel-bookings', 'hotel-calendar', 'payments'] }, serviceCounter, common,
+    { label: 'Lễ tân', sections: ['hotel-rooms', 'hotel-bookings', 'hotel-calendar', 'table-bookings', 'payments'] }, serviceCounter, common,
   ],
   TICKETS: [
-    { label: 'Thu vé', sections: ['ticket-sales', 'ticket-admissions', 'payments'] }, serviceCounter, common,
+    { label: 'Thu vé', sections: ['ticket-sales', 'ticket-admissions', 'table-bookings', 'payments'] }, serviceCounter, common,
   ],
 };
 
@@ -67,6 +67,7 @@ export function sectionTitle(section: Section, mode: WorkspaceMode) {
   if (usesMemberships(mode) && section === 'overview') return 'Check-in';
   if (usesTables(mode) && section === 'products') return 'Thực đơn';
   if (usesTables(mode) && section === 'pos') return 'Gọi món';
+  if (section === 'table-bookings' && !usesTables(mode)) return mode === 'TICKETS' ? 'Đặt vé trước' : 'Đặt trước';
   if (usesServiceCounter(mode)) {
     if (section === 'pos') return 'Bán đồ tại quầy';
     if (section === 'orders') return 'Đơn bán hàng';

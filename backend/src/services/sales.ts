@@ -46,7 +46,7 @@ export async function idempotent<T>(scope: Scope, operation: string, rawKey: unk
 type OrderInput = {
   items: z.output<typeof lines>; discountAmount?: number; source: 'POS' | 'QR'; productType?: 'RETAIL' | 'FOOD';
   actorId?: string; tableSessionId?: Types.ObjectId; guestSessionId?: Types.ObjectId; tableName?: string; takeaway?: true;
-  customerId?: string; promotionCode?: string; promotionId?: string; expectedTotal?: number; localRetail?: boolean;
+  customerId?: string; promotionCode?: string; promotionId?: string; expectedTotal?: number; localRetail?: boolean; autoAccept?: boolean;
 };
 
 export async function prepareOrderItems(scope: Scope, input: Pick<OrderInput, 'items' | 'source' | 'productType' | 'tableSessionId' | 'takeaway' | 'localRetail'>, session: ClientSession) {
@@ -168,7 +168,7 @@ export async function placeOrder(scope: Scope, input: OrderInput, session: Clien
   const { source, actorId, tableSessionId, guestSessionId, tableName, customerId, takeaway } = input;
   const order = await new Order({ ...scope, items, source, actorId, tableSessionId, guestSessionId, tableName, customerId, takeaway,
     subtotal, ...totals, retail, promotionCode: pricing?.promotion?.code, promotionName: pricing?.promotion?.name,
-    promotionId: pricing?.promotion?._id, status: source === 'POS' ? 'ACCEPTED' : 'PLACED' }).save({ session });
+    promotionId: pricing?.promotion?._id, status: source === 'POS' || input.autoAccept ? 'ACCEPTED' : 'PLACED' }).save({ session });
   await issueOrderStock(scope, prepared, order._id, actorId, session);
   await recordEvent(scope, 'order.created', order._id, session);
   return order;
@@ -325,6 +325,7 @@ export async function sendToKitchen(scope: Scope, order: InstanceType<typeof Ord
     modifiers: item.modifiers.map(modifier => modifier.name), status: 'NEW' as const,
   })) }, { session });
   await recordEvent(scope, 'order.accepted', order._id, session);
+  if (order.source === 'QR') await recordEvent(scope, 'order.qr.kitchen', order._id, session);
 }
 
 async function completeOrders(scope: Scope, orderIds: Types.ObjectId[], session: ClientSession) {

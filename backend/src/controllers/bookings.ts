@@ -58,8 +58,8 @@ async function publicBranch(scope: Scope, session?: ClientSession) {
   const branch = session
     ? await Branch.findOneAndUpdate(branchFilter, { $set: { writeToken: randomUUID() } }, { session, timestamps: false }).select('name mode').lean()
     : await Branch.findOne(branchFilter).select('name mode bookingCoverVersion').lean();
-  const paused = !branch && await Branch.findOne({ ...branchKey, onlineBookingEnabled: false, onlineBookingPaused: true })
-    .select('mode').session(session ?? null).lean();
+  const paused = branch ? null : await Branch.findOne({ ...branchKey, onlineBookingEnabled: false, onlineBookingPaused: true })
+    .select('mode onlineBookingPauseReason').session(session ?? null).lean();
   if (!branch && !paused) throw new NotFoundException(unavailable);
   const tenant = await Tenant.findOne({ _id: scope.tenantId, locked: { $ne: true } }).select('name').session(session ?? null).lean();
   const subscription = await Subscription.findOne({ tenantId: scope.tenantId }).select('status').session(session ?? null).lean();
@@ -67,7 +67,8 @@ async function publicBranch(scope: Scope, session?: ClientSession) {
     throw new NotFoundException(unavailable);
   }
   if (!branch) throw new NotFoundException({ code: 'BOOKING_PAUSED',
-    message: paused && paused.mode === 'TICKETS' ? 'Đã dừng bán vé' : 'Đã dừng nhận khách' });
+    message: paused?.mode === 'TICKETS' ? 'Đã dừng bán vé' :
+      paused?.onlineBookingPauseReason === 'FULL' ? 'Đã hết bàn' : 'Đã dừng nhận khách' });
   return { storeName: tenant.name, branchName: branch.name, mode: branch.mode,
     coverUrl: bookingCoverPath(scope, branch.bookingCoverVersion) };
 }
@@ -143,6 +144,7 @@ export class PublicBookingsController {
       const booking = await BookingRequest.insertOne({ ...scope, ...details,
         option: option ? { optionId: option._id, name: option.name } : undefined,
         endsAt: mode === 'HOTEL' ? new Date(endsAt) : undefined }, { session });
+      await recordEvent(scope, 'booking.created', booking._id, session);
       return { id: booking.id };
     });
   }
@@ -153,8 +155,7 @@ export class BookingRequestsController {
   @Get('pending')
   @Header('Cache-Control', 'no-store')
   async pending(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string) {
-    const { scope, branch } = await access(req, tenantId, branchId, 'bookings.serve');
-    assertRestaurantMode(branch.mode);
+    const { scope } = await access(req, tenantId, branchId, 'bookings.serve');
     return { count: await BookingRequest.countDocuments({ ...scope, status: 'PENDING' }) };
   }
 
@@ -162,7 +163,6 @@ export class BookingRequestsController {
   async list(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Query() query: unknown) {
     const { status, page, desk } = read(queueQuery, query);
     const { scope, tenant, branch } = await access(req, tenantId, branchId, desk ? 'bookings.serve' : 'bookings.manage');
-    if (desk) assertRestaurantMode(branch.mode);
     const items = await BookingRequest.find({ ...scope, status })
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1)
       .select('guestName phone startsAt endsAt partySize note option createdAt tableId').lean();
@@ -174,11 +174,14 @@ export class BookingRequestsController {
   @Patch('settings')
   async settings(@Req() req: Request, @Param('tenantId') tenantId: string, @Param('branchId') branchId: string, @Body() body: unknown) {
     verifyOrigin(req);
-    const { enabled } = read(z.object({ enabled: z.boolean() }).strict(), body);
+    const { enabled, reason } = read(z.object({ enabled: z.boolean(), reason: z.literal('FULL').optional() })
+      .strict().refine(input => !input.enabled || !input.reason), body);
     return transaction(async session => {
-      const { scope } = await access(req, tenantId, branchId, 'bookings.configure', session);
+      const { scope, branch } = await access(req, tenantId, branchId, 'bookings.configure', session);
+      if (reason) assertRestaurantMode(branch.mode);
       await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId },
-        { $set: { onlineBookingEnabled: enabled, onlineBookingPaused: !enabled } }, { session });
+        { $set: { onlineBookingEnabled: enabled, onlineBookingPaused: !enabled, ...(reason && { onlineBookingPauseReason: reason }) },
+          ...(!reason && { $unset: { onlineBookingPauseReason: 1 } }) }, { session });
       return { enabled };
     });
   }
@@ -224,7 +227,7 @@ export class BookingRequestsController {
     const desk = req.query.desk === '1';
     return transaction(async session => {
       const { scope, branch, actorId } = await access(req, tenantId, branchId, desk ? 'bookings.serve' : 'bookings.manage', session);
-      if (desk || tableId) assertRestaurantMode(branch.mode);
+      if (tableId) assertRestaurantMode(branch.mode);
       const booking = await BookingRequest.findOneAndUpdate({ ...scope, _id: read(objectId, id), status: 'PENDING' },
         { $set: { status, reviewedBy: actorId, ...(tableId ? { tableId } : {}) } },
         { session, returnDocument: 'after' }).select('status guestName phone partySize startsAt note tableId').lean();

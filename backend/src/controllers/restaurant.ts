@@ -11,7 +11,7 @@ import { found, mongoId } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
 import { Bill, BookingRequest, BuffetPackage, Category, DiningArea, DiningTable, GuestSession, KitchenTicket, Order, Product, TableSession, Tenant, Branch, OutboxEvent } from '../models';
-import { finishPaidTable, idempotent, makeBill, orderKitchen, placeOrder, releaseTables, transferQr } from '../services/sales';
+import { finishPaidTable, idempotent, makeBill, orderKitchen, placeOrder, releaseTables, sendToKitchen, transferQr } from '../services/sales';
 import { amount, discountCode, lineSchema, pageSchema } from '../validators/sales';
 import { guestLocation, requireGuestLocation } from '../validators/order-location';
 import { buffetAmount, requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../services/table-checkout';
@@ -137,6 +137,7 @@ export class RestaurantController {
     const qrOrdering = {
       enabled: branch.tableQrOrdering === true,
       legacy: branch.tableQrOrdering === undefined && tables.length > 0,
+      requiresApproval: branch.tableQrRequiresApproval !== false,
     };
     return { tables, areas, sessions, buffetPackages, pendingBookings, qrOrdering };
   }
@@ -371,6 +372,18 @@ export class RestaurantController {
       await logChange(scope, actorId, 'TABLE_QR_ORDERING', branch._id, session, { enabled });
       await recordEvent(scope, 'table.updated', branch._id, session);
       return { enabled };
+    });
+  }
+
+  @Patch('tables/qr-approval')
+  async setQrApproval(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    const { required } = read(z.object({ required: z.boolean() }).strict(), body);
+    return transaction(async session => {
+      const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'tables.configure', session);
+      assertRestaurantMode(branch.mode);
+      await Branch.updateOne({ tenantId: scope.tenantId, _id: scope.branchId }, { $set: { tableQrRequiresApproval: required } }, { session });
+      await logChange(scope, actorId, 'TABLE_QR_APPROVAL', branch._id, session, { required });
+      return { required };
     });
   }
 
@@ -828,7 +841,10 @@ export class GuestController {
       if (!guest.nameKey) throw new UnauthorizedException(missingGuestName);
       const table = found(await DiningTable.findOne({ ...scope, _id: { $in: tableSession.tableIds }, sessionId: tableSession._id })
         .sort('_id').session(session).lean());
-      const order = await placeOrder(scope, { items, source: 'QR', tableSessionId: tableSession._id, guestSessionId: guest._id, tableName: table.name }, session);
+      const order = await placeOrder(scope, { items, source: 'QR', tableSessionId: tableSession._id, guestSessionId: guest._id, tableName: table.name,
+        autoAccept: branch.tableQrRequiresApproval === false }, session);
+      if (order.status === 'ACCEPTED') await sendToKitchen(scope, order, session);
+      await recordEvent(scope, 'order.qr.created', tableSession._id, session);
       // A guest token issued before names were set at join can still claim an unnamed service.
       if (!tableSession.qrGuestNameKey) await TableSession.updateOne({ ...scope, _id: tableSession._id },
         { $set: { qrGuestNameKey: guest.nameKey } }, { session });

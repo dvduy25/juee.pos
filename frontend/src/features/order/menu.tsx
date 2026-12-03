@@ -339,14 +339,15 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       const signature = JSON.stringify([connected.token, items]);
       if (retry.current?.signature !== signature) retry.current = { signature, key: requestKey() };
       const headers = { Authorization: `Guest ${connected.token}`, 'Idempotency-Key': retry.current.key };
-      await api('/guest/orders', 'POST', { items, position }, headers);
+      const sent = await api<Pick<SavedOrder, 'status'>>('/guest/orders', 'POST', { items, position }, headers);
       const [current, status] = await Promise.all([
         api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers).catch(() => undefined),
         api<TablePayment>('/guest/table-payment', 'GET', undefined, headers).catch(() => undefined),
       ]);
       if (current) setOrders(current);
       if (status) setTablePayment(status);
-      retry.current = undefined; setCart([]); setNotice('Đã gửi món. Nhân viên sẽ xác nhận đơn.');
+      retry.current = undefined; setCart([]);
+      setNotice(sent.status === 'ACCEPTED' ? 'Đã gửi món tới bếp.' : 'Đã gửi món. Nhân viên sẽ xác nhận đơn.');
       setReload(count => count + 1);
     } catch (cause) {
       if (locationRejected(cause)) { setLocationAllowed(false); setLocationError(cause.message); }

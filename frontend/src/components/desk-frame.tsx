@@ -20,6 +20,8 @@ type FrameProps = Pick<WorkspaceLayoutProps, 'user' | 'dark' | 'onThemeChange' |
   picker?: ReactNode;
   toolbar?: ReactNode;
   workMode?: ReactNode;
+  alertControl?: ReactNode;
+  activityNotice?: ReactNode;
   accountSecurityHref?: string;
 };
 
@@ -40,7 +42,7 @@ function DeskHeadingMotion({ content }: { content: RefObject<HTMLElement | null>
 }
 
 export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children, theme, brandHref, area, heading,
-  navigation, footer, picker, toolbar, workMode, accountSecurityHref }: FrameProps) {
+  navigation, footer, picker, toolbar, workMode, alertControl, activityNotice, accountSecurityHref }: FrameProps) {
   const { t } = useLanguage();
   const drawer = useRef<HTMLDialogElement>(null);
   const account = useRef<HTMLDetailsElement>(null);
@@ -60,6 +62,7 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
         <div className="desk-where">{picker || heading}</div>
         <div className="desk-account" data-fullscreen-actions>
           {workMode}
+          {alertControl}
           <LanguageSwitch/>
           <FullscreenButton className="desk-icon"/>
           <button className="desk-icon" type="button" aria-label={t("Giao diện tối")} aria-pressed={dark}
@@ -83,6 +86,7 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
       </header>
       {toolbar && <div className="desk-toolbar">{toolbar}</div>}
       <main ref={content} className="desk-content">{error && <p className="error" role="alert">{t(error)}</p>}{children}</main>
+      {activityNotice}
       <Suspense fallback={null}><DeskHeadingMotion content={content}/></Suspense>
     </div>
     <dialog className="desk-drawer" ref={drawer} aria-label={area}

@@ -1,14 +1,16 @@
 'use client';
 
 import { State } from '@/components/business-ui';
-import { useData } from '@/hooks/use-business';
-import type { TableResponse } from '@/types/business';
+import { useBusiness, useData } from '@/hooks/use-business';
+import { usesTables, type TableResponse } from '@/types/business';
 import { BookingRequests } from '../company/booking-requests';
 
 export function TableBookings() {
-  const tables = useData<TableResponse>('/tables', 6000);
+  const { branch } = useBusiness();
+  const dining = usesTables(branch.mode);
+  const tables = useData<TableResponse>('/tables', 6000, dining);
   return <>
-    <State query={tables}/>
-    <BookingRequests deskTables={tables.data?.tables ?? []} onReview={() => void tables.refetch()}/>
+    {dining && <State query={tables}/>}
+    <BookingRequests desk deskTables={dining ? tables.data?.tables ?? [] : undefined} onReview={dining ? () => void tables.refetch() : undefined}/>
   </>;
 }

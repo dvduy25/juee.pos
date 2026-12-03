@@ -1,14 +1,31 @@
-import { Controller, Get, Headers, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Param, Query, Req, Res } from '@nestjs/common';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
+import { Types } from 'mongoose';
 import { access, assertRestaurantMode } from '../middleware/business-access';
 import { mongoId } from '../utils/db';
 import { objectId, read } from '../validators/common';
-import { OutboxEvent } from '../models';
+import { BookingRequest, OutboxEvent } from '../models';
 import { scopedRoute } from '../routes/branch';
 
 @Controller(scopedRoute)
 export class RealtimeController {
+  @Get('customer-activity')
+  @Header('Cache-Control', 'no-store')
+  async customerActivity(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query('view') rawView?: string) {
+    const view = read(z.enum(['kitchen', 'service']).default('service'), rawView);
+    const kitchen = view === 'kitchen';
+    const { scope, branch } = await access(req, route.tenantId, route.branchId, kitchen ? 'kitchen.work' : 'bookings.serve');
+    if (kitchen) assertRestaurantMode(branch.mode);
+    const earliest = Types.ObjectId.createFromTime(Math.floor((Date.now() - 30 * 60_000) / 1000));
+    const types = kitchen ? ['order.qr.kitchen'] : ['booking.created', 'order.qr.created'];
+    const [events, pendingBookings] = await Promise.all([
+      OutboxEvent.find({ ...scope, _id: { $gt: earliest }, type: { $in: types } }).select('type resourceId').sort('-_id').limit(50).lean(),
+      kitchen ? 0 : BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),
+    ]);
+    return { events, pendingBookings };
+  }
+
   @Get('kitchen/stream')
   async kitchen(
     @Req() req: Request, @Res() res: Response,

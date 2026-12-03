@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CalendarDays, Copy, Link2, Phone } from 'lucide-react';
 import { Pager, State } from '@/components/business-ui';
+import { BusinessDialog } from '@/components/business-dialog';
 import { useBusiness } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
 import { api } from '@/services/api-client';
@@ -62,33 +63,34 @@ function BookingLinkSettings({ bookingPath, enabled, toggle, pending }: {
   </section>;
 }
 
-export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningTable[]; onReview?: () => void } = {}) {
+export function BookingRequests({ desk = false, deskTables, onReview }: { desk?: boolean; deskTables?: DiningTable[]; onReview?: () => void } = {}) {
   const { branch, role, root, tenantId } = useBusiness();
   const { language, t } = useLanguage();
   const client = useQueryClient();
   const [status, setStatus] = useState<Status>('PENDING');
   const [page, setPage] = useState(1);
+  const [pauseOpen, setPauseOpen] = useState(false);
   const [tableChoices, setTableChoices] = useState<Record<string, string>>({});
   const path = root + '/booking-requests';
   const queryKey = ['booking-requests', tenantId, branch.id];
-  const desk = deskTables !== undefined;
   const deskParam = desk ? '?desk=1' : '';
   const queue = useQuery({ queryKey: [...queryKey, desk, status, page],
     queryFn: () => api<BookingQueue>(`${path}?status=${status}&page=${page}${desk ? '&desk=1' : ''}`), refetchInterval: status === 'PENDING' ? 6000 : false });
   const bookingPath = queue.data?.bookingPath ?? `/dat-truoc/${tenantId}/${branch.id}`;
   const update = useMutation({
-    mutationFn: ({ target, body }: { target: string; body: { enabled: boolean } | { status: Exclude<Status, 'PENDING'>; tableId?: string } }) =>
+    mutationFn: ({ target, body }: { target: string; body: { enabled: boolean; reason?: 'FULL' } | { status: Exclude<Status, 'PENDING'>; tableId?: string } }) =>
       api(path + '/' + target + deskParam, 'PATCH', body),
     onSuccess: () => onReview?.(),
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey }),
         client.invalidateQueries({ queryKey: ['business', root, '/booking-requests/pending'] }),
+        client.invalidateQueries({ queryKey: ['business', root, '/customer-activity'] }),
       ]);
     },
   });
   const settingsError = update.error && update.variables?.target === 'settings';
-  const setEnabled = (enabled: boolean) => update.mutate({ target: 'settings', body: { enabled } });
+  const setEnabled = (enabled: boolean, reason?: 'FULL') => update.mutate({ target: 'settings', body: { enabled, reason } });
   const time = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'vi-VN', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
   });
@@ -97,9 +99,12 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
     {desk && queue.isSuccess && <section className="card booking-link" aria-label={t("Link đặt trước của chi nhánh")}>
       <div className="booking-link-controls">
         {role === 'OWNER' && <label className="option-switch">
-          <span>{t("Nhận đặt trước")}</span>
-          <input type="checkbox" role="switch" checked={queue.data.enabled} disabled={update.isPending}
-            onChange={event => setEnabled(event.currentTarget.checked)}/>
+          <span>{t(branch.mode === 'TICKETS' ? "Tạm dừng bán vé" : "Tạm dừng đặt trước")}</span>
+          <input type="checkbox" role="switch" checked={!queue.data.enabled} disabled={update.isPending}
+            onChange={event => {
+              if (event.currentTarget.checked && deskTables) setPauseOpen(true);
+              else setEnabled(!event.currentTarget.checked);
+            }}/>
           <span className="option-switch-track" aria-hidden="true"/>
         </label>}
         <a className="plain" href={bookingPath} target="_blank" rel="noreferrer">
@@ -108,6 +113,13 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
       </div>
       {settingsError && update.error && <p className="error" role="alert">{t(update.error.message)}</p>}
     </section>}
+    {pauseOpen && <BusinessDialog title={t("Tạm dừng đặt trước")} close={() => setPauseOpen(false)}>
+      <p className="muted">{t("Chọn thông báo hiển thị trên trang đặt trước của khách.")}</p>
+      <div className="actions">
+        <button className="plain" type="button" onClick={() => { setPauseOpen(false); setEnabled(false); }}>{t("Đã dừng nhận khách")}</button>
+        <button className="button" type="button" onClick={() => { setPauseOpen(false); setEnabled(false, 'FULL'); }}>{t("Đã hết bàn")}</button>
+      </div>
+    </BusinessDialog>}
     {!desk && <BookingLinkSettings bookingPath={bookingPath} enabled={queue.data?.enabled} pending={update.isPending}
       toggle={role === 'OWNER' && queue.data ? () => setEnabled(!queue.data.enabled) : undefined}/>}
     {!desk && role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}

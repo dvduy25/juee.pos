@@ -7,7 +7,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, useTransition, type ComponentType, type ReactNode } from 'react';
 import { Building2, ChevronDown, Store, Utensils } from 'lucide-react';
 import { workspaceBranches, workspaceTenants } from '@/services/workspace-start';
-import { api } from '@/services/api-client';
 import { PageLoading } from '@/components/page-loading';
 import { Workspace, type BranchSelection, type WorkspaceLayoutProps } from '@/components/workspace';
 import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use-business';
@@ -31,6 +30,7 @@ import { StoreSubscription } from './store-subscription';
 import { WorkModeControl } from './work-mode';
 import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
+import { useCustomerActivity } from './customer-activity';
 
 const views: Partial<Record<Section, ComponentType>> = {
   pos: Pos, takeaway: Takeaway, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
@@ -39,10 +39,11 @@ const views: Partial<Record<Section, ComponentType>> = {
   'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
 };
 function employeeSections(mode: WorkspaceMode): Section[] {
-  if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counterSections];
-  if (mode === 'HOTEL') return ['overview', 'hotel-rooms', 'hotel-bookings', 'hotel-calendar', ...counterSections];
-  if (mode === 'TICKETS') return ['overview', 'ticket-sales', 'ticket-admissions', ...counterSections];
-  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] : counterSections;
+  const counter: Section[] = [...counterSections, 'table-bookings'];
+  if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counter];
+  if (mode === 'HOTEL') return ['overview', 'hotel-rooms', 'hotel-bookings', 'hotel-calendar', ...counter];
+  if (mode === 'TICKETS') return ['overview', 'ticket-sales', 'ticket-admissions', ...counter];
+  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] : counter;
 }
 
 function employeeDescription(mode: WorkspaceMode) {
@@ -91,12 +92,9 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const mode = branch?.mode === 'HYBRID' ? directMode ?? preferred : branch?.mode;
   const active = subscriptionActive(member?.subscription);
   const bookingRoot = tenantId && branch ? `/tenants/${tenantId}/branches/${branch.id}` : '';
-  const bookings = useQuery({
-    queryKey: ['business', bookingRoot, '/booking-requests/pending'],
-    queryFn: () => api<{ count: number }>(`${bookingRoot}/booking-requests/pending`),
-    enabled: !!(active && bookingRoot && mode && usesTables(mode) && member && canView('table-bookings', member.role, mode)),
-    refetchInterval: 6000,
-  });
+  const activityView = member?.role === 'KITCHEN' ? 'kitchen' : 'service';
+  const canReceiveActivity = !!(member && mode && (activityView === 'kitchen' ? usesTables(mode) : canView('table-bookings', member.role, mode)));
+  const activity = useCustomerActivity(bookingRoot, activityView, !security && active && !!bookingRoot && canReceiveActivity);
   const error = tenants.error ?? (!security && !choosing ? branches.error : null);
   const loading = tenants.isPending || (!security && !choosing && !!tenantId && branches.isPending) ||
     (branch?.mode === 'HYBRID' && !mode);
@@ -150,10 +148,10 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
       <p>{t(group.label)}</p><div>{visible.map(key => {
         const Icon = navigation[key].icon;
         const title = sectionTitle(key, mode);
-        const pending = key === 'table-bookings' ? bookings.data?.count ?? 0 : 0;
+        const pending = key === 'table-bookings' ? activity.pendingBookings : 0;
         return <Link key={key} href={dashboardHref(key)} title={t(title)}
           className={key === 'table-bookings' ? 'table-bookings-nav' : undefined}
-          aria-label={pending > 0 ? t("Khách đặt bàn · {0} yêu cầu đang chờ", pending) : undefined}
+          aria-label={pending > 0 ? t("{0} · {1} yêu cầu đang chờ", t(title), pending) : undefined}
           aria-current={section === key ? 'page' : undefined}
           onClick={() => {
             if ((mode === 'RETAIL' || mode === 'RESTAURANT') && branch.mode === 'HYBRID' && mode !== preferred) chooseHybridMode(mode);
@@ -217,7 +215,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
     onBack={member && (() => setCreating(false))} onCreate={(tenantId, branchId) => { changeBranch({ tenantId, branchId }); setCreating(false); }}/>;
   return <Layout {...props} mode={mode} tenant={member?.tenant.name} branch={branch?.name} role={member?.role} picker={picker} modePicker={modePicker} navigation={nav}
     branchMode={branch?.mode} active={active} onCreateBusiness={company && member?.role === 'OWNER' && active && branch ? () => setCreating(true) : undefined}
-    accountSecurityHref={accountSecurityHref}
+    accountSecurityHref={accountSecurityHref} alertControl={activity.control} activityNotice={activity.notice}
     workMode={!company && mode && canSwitch && <WorkModeControl key={String(staffMode)} staffMode={staffMode} tenantId={tenantId} branchId={branch?.id}
       description={employeeDescription(mode)} hasPassword={props.user.hasPassword !== false}
       onChange={scope => startSwitch(() => {
@@ -295,7 +293,7 @@ export function BusinessDashboard({ section = 'overview', bill, takeawayOrdering
   return <div className="service-workspace">
     {!hotelDesk && key !== 'kitchen' && <div className="desk-page-title">
       <h1>{t(key === 'takeaway' && takeawayOrdering ? 'Gọi món' : sectionTitle(key, mode))}</h1>
-      {key === 'table-bookings' && <Link className="plain" href={dashboardHref('tables')}>{t("Về sơ đồ bàn")}</Link>}
+      {key === 'table-bookings' && usesTables(branch.mode) && <Link className="plain" href={dashboardHref('tables')}>{t("Về sơ đồ bàn")}</Link>}
     </div>}
     {key === 'payments' ? <PaymentDesk key={`${branch.id}:${bill ?? ''}`} initialBill={bill}/> : <View/>}
   </div>;

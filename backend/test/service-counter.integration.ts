@@ -13,7 +13,7 @@ import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
 import { validVnpaySignature, vnpaySignature } from '../src/services/vnpay-protocol';
 
-test('service branches sell warehouse goods from reception and account for them separately', { timeout: 45000 }, async () => {
+test('service branches sell warehouse goods from reception and account for them separately', { timeout: 90000 }, async () => {
   const rawUri = process.env.TEST_DATABASE_URL;
   assert.ok(rawUri, 'Set TEST_DATABASE_URL to an isolated MongoDB replica set.');
   const uri = new URL(rawUri);
@@ -35,12 +35,26 @@ test('service branches sell warehouse goods from reception and account for them 
 
   const userIds: string[] = [];
   const tenantIds: string[] = [legacySite.id];
-  const request = (route: string, method = 'GET', body?: unknown, token?: string, key = randomUUID()) =>
-    fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
+  let requestCount = 0;
+  let firstRequestAt = Date.now();
+  let nextWindow: Promise<void> | undefined;
+  const request = async (route: string, method = 'GET', body?: unknown, token?: string, key = randomUUID()) => {
+    // Keep this scenario below the regular per-minute API limit.
+    if (requestCount >= 298) {
+      nextWindow ??= setTimeout(Math.max(0, firstRequestAt + 63_000 - Date.now())).then(() => {
+        firstRequestAt = Date.now();
+        requestCount = 0;
+        nextWindow = undefined;
+      });
+      await nextWindow;
+    }
+    requestCount++;
+    return fetch(`http://127.0.0.1:${port}/api/v1${route}`, {
       method, body: body instanceof FormData ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
       headers: { Origin: origin, ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         'Idempotency-Key': key, ...(token && { Authorization: token.startsWith('Guest ') ? token : `Bearer ${token}` }) },
     });
+  };
   const expectJson = async (response: Response, status = 201) => {
     assert.equal(response.status, status, await response.clone().text());
     return response.json();
@@ -180,9 +194,11 @@ test('service branches sell warehouse goods from reception and account for them 
       await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: free.id }, owner), 200);
       const board = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
       assert.equal(board.pendingBookings, 0);
-      assert.deepEqual(board.qrOrdering, { enabled: false, legacy: true });
+      assert.deepEqual(board.qrOrdering, { enabled: false, legacy: true, requiresApproval: true });
       assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 0);
       assert.equal(board.tables.find((table: { id: string }) => table.id === free.id).reservation.guests, 3);
+      await expectJson(await request(`${queue}/settings?desk=1`, 'PATCH', { enabled: false, reason: 'FULL' }, owner), 200);
+      assert.equal((await expectJson(await request(`/bookings/${site.id}/${site.branches[0].id}`), 404)).message, 'Đã hết bàn');
       const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
       const automaticToken = new URL(automatic.qr.url).pathname.split('/').pop();
       const autoMenu = `/guest/menu/${site.id}/${automaticToken}`;
@@ -206,7 +222,7 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal((await expectJson(await request(menuFor(free)), 200)).orderState, 'RESERVED');
       assert.equal((await expectJson(await request(menuFor(outside)), 200)).orderState, 'WAITING');
       assert.deepEqual((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).qrOrdering,
-        { enabled: true, legacy: false });
+        { enabled: true, legacy: false, requiresApproval: true });
       const updatedPin = { ...location, latitude: location.latitude + 0.003, radiusMeters: 80 };
       assert.deepEqual((await expectJson(await request(root, 'PATCH', { location: updatedPin }, owner), 200)).location, updatedPin);
       const qrPosition = () => ({ ...position(), latitude: updatedPin.latitude });
@@ -230,7 +246,16 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal(joinedAgain.serviceId, joined.serviceId);
       const qrItems = [{ variantId: newDish.variants[0].id, quantity: 1 }];
       await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: position() }, `Guest ${joined.token}`), 403);
-      await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() }, `Guest ${joinedAgain.token}`));
+      const queued = await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() }, `Guest ${joinedAgain.token}`));
+      assert.equal(queued.status, 'PLACED');
+      assert.equal(await KitchenTicket.countDocuments({ orderId: queued.id }), 0);
+      const deskActivity = await expectJson(await request(`${root}/customer-activity`, 'GET', undefined, owner), 200);
+      assert.equal(deskActivity.pendingBookings, 0);
+      assert.ok(deskActivity.events.some((item: { type: string; resourceId: string }) =>
+        item.type === 'booking.created' && item.resourceId === booking.id));
+      assert.ok(deskActivity.events.some((item: { type: string; resourceId: string }) =>
+        item.type === 'order.qr.created' && item.resourceId === joined.serviceId));
+      await expectJson(await request(`${root}/tables/qr-approval`, 'PATCH', { required: false }, owner), 200);
       await expectJson(await request(autoSwitch, 'PATCH', { enabled: false }, owner), 200);
       const disabled = await expectJson(await request(autoMenu), 200);
       assert.equal(disabled.orderState, 'DISABLED');
@@ -245,7 +270,15 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal((await expectJson(await request(menuFor(newTable)), 200)).orderState, 'READY');
       const rejoined = await expectJson(await request(autoJoin, 'POST', { name: 'khách an', position: qrPosition() }));
       assert.equal(rejoined.serviceId, joined.serviceId);
-      await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() }, `Guest ${rejoined.token}`));
+      const directKey = randomUUID();
+      const direct = await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() }, `Guest ${rejoined.token}`, directKey));
+      assert.equal(direct.status, 'ACCEPTED');
+      assert.deepEqual(await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() },
+        `Guest ${rejoined.token}`, directKey)), direct);
+      assert.equal(await KitchenTicket.countDocuments({ orderId: direct.id }), 1);
+      const kitchenActivity = await expectJson(await request(`${root}/customer-activity?view=kitchen`, 'GET', undefined, owner), 200);
+      assert.deepEqual(kitchenActivity.events.map((item: { type: string; resourceId: string }) => [item.type, item.resourceId]),
+        [['order.qr.kitchen', direct.id]]);
       const newJoin = menuFor(newTable).replace('/guest/menu/', '/guest/sessions/');
       const firstVisit = await expectJson(await request(newJoin, 'POST', { name: 'Tên lượt đầu', position: qrPosition() }));
       await expectJson(await request(`${root}/table-sessions/${firstVisit.serviceId}/close`, 'POST', undefined, owner));
@@ -496,14 +529,14 @@ test('service branches sell warehouse goods from reception and account for them 
         const booking = await expectJson(await request(publicLink, 'POST', withPackage, undefined, key));
         assert.deepEqual(await expectJson(await request(oldLink, 'POST', withPackage, undefined, key)), booking);
         assert.deepEqual(Object.keys(booking), ['id']);
-        const pending = await expectJson(await request(queuePath, 'GET', undefined, delegated), 200);
+        const pending = await expectJson(await request(`${queuePath}?desk=1`, 'GET', undefined, delegated), 200);
         assert.equal(pending.bookingPath, '/dat-truoc/quay-hotel/quay-chinh');
         assert.deepEqual(pending.items.map((item: { id: string }) => item.id), [booking.id]);
         assert.equal(pending.items[0].phone, '+84901234567');
         assert.deepEqual(pending.items[0].option, { optionId: hotelPackage.id, name: hotelPackage.name });
         assert.equal(Date.parse(pending.items[0].endsAt) - Date.parse(submission.startsAt), 6 * 3_600_000);
         const reviewPath = `${queuePath}/${booking.id}`;
-        await expectJson(await request(reviewPath, 'PATCH', { status: 'CONFIRMED' }, delegated), 200);
+        await expectJson(await request(`${reviewPath}?desk=1`, 'PATCH', { status: 'CONFIRMED' }, delegated), 200);
         assert.equal((await request(reviewPath, 'PATCH', { status: 'DECLINED' }, manager)).status, 409);
         await expectJson(await request(`/tenants/${site.id}`, 'PATCH', { name: 'Khách sạn đã đổi tên' }, manager), 200);
         assert.equal((await expectJson(await request(publicLink), 200)).storeName, 'Khách sạn đã đổi tên');
@@ -532,7 +565,9 @@ test('service branches sell warehouse goods from reception and account for them 
         const booked = await expectJson(await request(publicLink, 'POST', { ...requestData, optionId: ticketType.id }));
         const selection = (await BookingRequest.findById(booked.id).lean().orFail()).option;
         assert.equal(selection?.optionId.toString(), ticketType.id);
-        await Branch.updateOne({ _id: branchId }, { onlineBookingEnabled: false, onlineBookingPaused: true });
+        const ticketDesk = await expectJson(await request(`${root}/booking-requests?desk=1`, 'GET', undefined, manager), 200);
+        assert.equal(ticketDesk.items[0].option.name, ticketType.name);
+        await expectJson(await request(`${root}/booking-requests/settings?desk=1`, 'PATCH', { enabled: false }, manager), 200);
         assert.equal((await expectJson(await request(publicLink), 404)).message, 'Đã dừng bán vé');
         const ticket = await TicketSale.create({ ...scope, actorId, typeId: new mongoose.Types.ObjectId(), typeName: 'Vé vào cửa',
           buyerName: 'Khách mua vé', buyerPhone: '0900000002', unitPrice: 50000, quantity: 2, amount: 100000,
