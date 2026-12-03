@@ -807,9 +807,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .table-floor { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 14px; }
 .table-card { display: grid; align-content: start; justify-items: start; gap: 8px; min-height: 176px; padding: 15px;
   border: 1px solid var(--line); border-radius: 11px; background: var(--surface); overflow-wrap: anywhere; }
-.table-tile { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
-.table-tile > .table-card { border-radius: 11px 11px 0 0; }
-.table-tile-footer { padding: 9px 12px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 11px 11px; background: var(--surface); font-size: 13px; }
+.branch-qr-control { margin-inline-start: auto; display: grid; gap: 3px; padding: 5px 10px; }
 .table-qr-switch { cursor: pointer; }
 .table-qr-switch input { appearance: none; flex: 0 0 34px; width: 34px; height: 20px; border: 0; border-radius: 20px;
   padding: 2px; background: var(--muted); cursor: pointer; }
@@ -985,6 +983,7 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
 @media(max-width: 620px) {
   .counter-workspace .pos-catalog .product-grid, .table-floor { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .table-card { min-height: 156px; padding: 11px; }
+  .branch-qr-control { width: 100%; margin-inline-start: 0; }
   .table-card > span > strong { font-size: 18px; }
 }
 @media(max-width: 850px) {

@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Calculator, CalendarDays, ClipboardX, Dumbbell, Fingerprint, IdCard, LayoutDashboard, LayoutGrid, Package, ReceiptText, Settings, Shield, ShoppingBag, Store, Tags, Ticket, Users, Utensils, Wallet, Warehouse } from 'lucide-react';
+import { BarChart3, BedDouble, Calculator, CalendarDays, ClipboardX, CreditCard, Dumbbell, Fingerprint, IdCard, LayoutDashboard, LayoutGrid, Package, ReceiptText, Settings, Shield, ShoppingBag, Store, Tags, Ticket, Users, Utensils, Wallet, Warehouse } from 'lucide-react';
 import { usesMemberships, usesRetail, usesTables, type Branch } from '@/types/business';
 
 const groups = [
@@ -34,6 +34,7 @@ const groups = [
     { id: 'reports', label: 'Báo cáo', Icon: BarChart3 },
     { id: 'cashbook', label: 'Sổ quỹ', Icon: Wallet },
     { id: 'transactions', label: 'Giao dịch', Icon: ReceiptText },
+    { id: 'vnpay', label: 'Cấu hình VNPAY', Icon: CreditCard },
     { id: 'cancellations', label: 'Lịch sử hủy', Icon: ClipboardX },
     { id: 'accounting', label: 'Thuế và kế toán', Icon: Calculator },
     { id: 'tax-declarations', label: 'Kê khai thuế', Icon: ReceiptText },
@@ -60,6 +61,7 @@ export function companyNavigation(mode?: Branch['mode'], active = true, role = '
     transactions: retail || food, cancellations: true, accounting: true, subscription: true, security: true,
     'warehouse-ai': role === 'OWNER' || role === 'MANAGER',
     'tax-declarations': role === 'OWNER',
+    vnpay: role === 'OWNER',
     'owner-performance': role === 'OWNER',
   };
   return groups.map(group => ({ label: group.label, items: group.items.filter(({ id }) =>

@@ -30,6 +30,7 @@ function TabLoading() {
 }
 const Reports = dynamic(() => import('@/features/dashboard/reports').then(module => module.Reports), { loading: TabLoading });
 const BookingRequests = dynamic(() => import('./booking-requests').then(module => module.BookingRequests), { loading: TabLoading });
+const VnpaySettings = dynamic(() => import('@/features/dashboard/vnpay-settings').then(module => module.VnpaySettings), { loading: TabLoading });
 const OwnerPerformance = dynamic(() => import('./owner-performance').then(module => module.OwnerPerformance), { loading: TabLoading });
 const Catalog = dynamic(() => import('./catalog').then(module => module.Catalog), { loading: TabLoading });
 const Categories = dynamic(() => import('./catalog').then(module => module.Categories), { loading: TabLoading });
@@ -61,9 +62,10 @@ function AiImport({ kind }: { kind: AiDocumentKind }) {
 
 export function CompanyDashboard({ requested }: { requested?: string }) {
   const { t } = useLanguage();
-  const { company, role, staffMode, branches, branch } = useBusiness();
+  const { company, role, staffMode, branches, branch, root } = useBusiness();
   if (!company || staffMode) return <p className="error" role="alert">{t("Hãy dùng tài khoản chủ doanh nghiệp hoặc quản lý được giao chi nhánh.")}</p>;
   if (requested === 'owner-performance' && role !== 'OWNER') return <p className="error" role="alert">{t("Chỉ chủ doanh nghiệp được xem báo cáo tổng hợp.")}</p>;
+  if (requested === 'vnpay' && role !== 'OWNER') return <p className="error" role="alert">{t("Chỉ chủ doanh nghiệp được cấu hình VNPAY.")}</p>;
   const { id: current, label } = companySection(requested, branch.mode, true, role);
   const canImport = role === 'OWNER' || role === 'MANAGER';
   const aiKind = current === 'products' ? 'retail' : current === 'menu' ? 'menu' : current === 'purchases' ? 'receive' :
@@ -88,6 +90,7 @@ export function CompanyDashboard({ requested }: { requested?: string }) {
     {current === 'hotel-settings' && <HotelSettings key={branch.id}/>}
     {current === 'ticket-types' && <TicketTypes/>}
     {current === 'transactions' && <TransactionManagement/>}
+    {current === 'vnpay' && <VnpaySettings key={branch.id} path={root + '/vnpay'} branch={branch.name}/>}
     {current === 'cancellations' && <CancellationHistory key={branch.id}/>}
     {current === 'owner-performance' && <OwnerPerformance/>}
     {current === 'reports' && <Reports key={branch.id} company/>}

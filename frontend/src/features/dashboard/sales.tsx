@@ -487,39 +487,33 @@ function TableDirectory() {
         <CalendarDays size={17} aria-hidden="true"/> {t("Khách đặt bàn")}
         {!!query.data?.pendingBookings && <span className="table-booking-dot" aria-hidden="true"/>}
       </Link>
+      {query.data?.qrOrdering && <div className="branch-qr-control">
+        <label className="check table-qr-switch">
+          <input type="checkbox" role="switch" checked={query.data.qrOrdering.enabled} disabled={action.pending}
+            onChange={event => {
+              const enabled = event.target.checked;
+              void action.send('/tables/qr-ordering', { enabled }, { method: 'PATCH',
+                message: enabled ? 'Đã bật gọi món QR cho tất cả bàn.' : 'Đã tắt gọi món QR cho tất cả bàn.' });
+            }}/>
+          {t("Gọi món QR cho tất cả bàn")}
+        </label>
+        {query.data.qrOrdering.legacy && <small className="muted">{t("Đang áp dụng thiết lập QR trước đây của từng bàn.")}</small>}
+      </div>}
     </div>
     {action.feedback}
     {!!query.data?.tables.length && !visible?.length && <p className="muted">{t("Không có bàn phù hợp.")}</p>}
-    <div className="table-floor">{visible?.map(({ table, session, state, duration }) => <article className="table-tile" key={table.id}>
-      <Link className="table-card" href={tableMenuHref(table)} data-state={state.key}>
+    <div className="table-floor">{visible?.map(({ table, session, state, duration }) =>
+      <Link className="table-card" key={table.id} href={tableMenuHref(table)} data-state={state.key}>
         <span className="table-card-top"><span className="table-card-icon"><Armchair size={22} aria-hidden="true"/></span><ArrowUpRight size={18} aria-hidden="true"/></span>
         <span><strong>{table.name}</strong><small>{(table.areaId && areaNames.get(table.areaId)) || 'Khu vực chung'}</small></span>
         <span className="table-card-status">{t(state.label)}</span>
         {!!session?.guestCount && <small className="table-card-guests"><Users size={15}/> {session.buffet ? 'Buffet · ' : ''}{session.guestCount} {t("khách")}</small>}
         {duration && <small className="table-card-duration"><Clock size={14} aria-hidden="true"/> {duration}</small>}
         {!session && table.reserved && table.reservation && <small>{date(table.reservation.arrivesAt)} · {table.reservation.guests} {t("khách")}</small>}
-      </Link>
-      <div className="table-tile-footer"><TableQrSwitch table={table} action={action} compact/></div>
-    </article>)}</div>
+      </Link>)}</div>
     </section>
     {requestedSession && query.isSuccess && <p className="muted">{t("Lượt phục vụ này đã đóng.")}</p>}
   </>;
-}
-
-function TableQrSwitch({ table, action, compact = false }: {
-  table: DiningTable; action: ReturnType<typeof useAction>; compact?: boolean;
-}) {
-  const { t } = useLanguage();
-  return <label className="check table-qr-switch">
-    <input type="checkbox" role="switch" checked={table.qrOrdering ?? !!table.sessionId} disabled={action.pending}
-      aria-label={compact ? t("Khách tự gọi món qua QR · {0}", table.name) : undefined}
-      onChange={event => {
-        const enabled = event.target.checked;
-        void action.send(`/tables/${table.id}/qr-ordering`, { enabled },
-          { method: 'PATCH', message: enabled ? 'Đã bật gọi món QR cho bàn.' : 'Đã tắt gọi món QR cho bàn.' });
-      }}/>
-    {t(compact ? "Gọi món QR" : "Khách tự gọi món qua QR")}
-  </label>;
 }
 
 export function TableOrders({ session, unsentItems, service, quantity, children, initiallyOpen, takeaway }: {
@@ -656,7 +650,6 @@ export function TableService({ table, service, tables, currentSession, unsentIte
       {qr.error && <small role="status">{t("Chưa tải được QR")}</small>}
     </div>
     <div className="actions table-service-actions">
-      <TableQrSwitch table={table} action={action}/>
       {qr.data && <a className="plain" href={qr.data.image} download={`juee-qr-${table.id}.svg`}>{t("Tải QR")}</a>}
       {(session || !staffMode || qr.data || qr.error) &&
         <button type="button" className="plain" onClick={() => setDetails(true)}>{t("Thông tin bàn")}</button>}

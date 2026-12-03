@@ -72,6 +72,8 @@ const branches = new Schema({
   tableDiscounts: { type: [new Schema({ code: text, kind: { ...text, enum: ['PERCENT', 'FIXED'] }, value: money,
     enabled: { type: Boolean, default: true } }, { _id: false })], select: false },
   buffetRates: new Schema({ adultPrice: money, childPrice: money }, { _id: false }),
+  tableQrOrdering: Boolean,
+  tableQrRevision: String,
   bankAccount: { type: new Schema({ bank: String, account: String, holder: String }, { _id: false }) },
   vnpayMerchantId: Schema.Types.ObjectId,
   retailTaxBps: { type: Number, min: 0, max: 10000, validate: Number.isInteger },
@@ -560,7 +562,7 @@ export const TableSession = model('TableSession', tableSessions);
 
 const guestSessions = new Schema({
   ...branchKey, tableSessionId: id, tokenHash: { ...text, unique: true }, expiresAt: { type: Date, expires: 0 },
-  tableId: Schema.Types.ObjectId,
+  tableId: Schema.Types.ObjectId, tableQrRevision: String,
 }, { timestamps: true });
 export const GuestSession = model('GuestSession', guestSessions);
 

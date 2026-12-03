@@ -29,6 +29,18 @@ function encryptionKey() {
   return createHash('sha256').update(secret).digest();
 }
 
+export function vnpaySetupIssue(environment: Environment) {
+  try {
+    apiOrigin();
+    vnpayEndpoint(environment);
+    encryptionKey();
+    return null;
+  } catch (error) {
+    if (!(error instanceof ServiceUnavailableException)) throw error;
+    return error.message;
+  }
+}
+
 export function encryptVnpaySecret(context: string, secret: string) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', encryptionKey(), nonce);

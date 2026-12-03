@@ -7,7 +7,7 @@ import { verifyOrigin } from '../middleware/auth';
 import { access, logChange } from '../middleware/business-access';
 import { Branch, VnpayMerchant } from '../models';
 import { callbackUrls, merchantContext, vnpayNotify, vnpayRedirect, vnpayReturnStatus } from '../services/vnpay';
-import { encryptVnpaySecret, vnpayEndpoint, vnpayEnvironments } from '../services/vnpay-protocol';
+import { encryptVnpaySecret, vnpayEndpoint, vnpayEnvironments, vnpaySetupIssue } from '../services/vnpay-protocol';
 import { read } from '../validators/common';
 
 type Route = { tenantId: string; branchId: string };
@@ -26,9 +26,12 @@ export class VnpaySettingsController {
   async current(@Req() req: Request, @Param() route: Route) {
     const { scope, branch } = await access(req, route.tenantId, route.branchId, 'payments.configure');
     const merchant = branch.vnpayMerchantId && await VnpayMerchant.findOne({ ...scope, _id: branch.vnpayMerchantId }).select('code environment').lean();
+    const sandboxAllowed = process.env.NODE_ENV !== 'production';
+    const setupIssues = { PRODUCTION: vnpaySetupIssue('PRODUCTION'),
+      ...(sandboxAllowed ? { SANDBOX: vnpaySetupIssue('SANDBOX') } : {}) };
     let urls;
     try { urls = callbackUrls(); } catch {}
-    return { ...(urls ?? {}), sandboxAllowed: process.env.NODE_ENV !== 'production', merchant: merchant ?
+    return { ...(urls ?? {}), sandboxAllowed, setupIssues, merchant: merchant ?
       { code: merchant.code, environment: merchant.environment } : null };
   }
 

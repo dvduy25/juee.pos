@@ -186,12 +186,23 @@ test('service branches sell warehouse goods from reception and account for them 
       const automaticToken = new URL(automatic.qr.url).pathname.split('/').pop();
       const autoMenu = `/guest/menu/${site.id}/${automaticToken}`;
       const autoJoin = `/guest/sessions/${site.id}/${automaticToken}`;
-      const autoSwitch = `${root}/tables/${automatic.id}/qr-ordering`;
+      const autoSwitch = `${root}/tables/qr-ordering`;
+      const legacyOff = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn QR đã tắt' }, owner));
+      await DiningTable.updateOne({ _id: legacyOff.id }, { $set: { qrOrdering: false } });
+      const menuFor = (table: { qr: { url: string } }) => new URL(table.qr.url).pathname.replace('/order/', '/guest/menu/');
+      const outside = await expectJson(await request(`/tenants/${site.id}/branches/${anotherBranch.id}/tables`, 'POST',
+        { name: 'Bàn ở chi nhánh khác' }, owner));
       assert.equal((await expectJson(await request(autoMenu), 200)).orderState, 'WAITING');
+      assert.equal((await expectJson(await request(menuFor(legacyOff)), 200)).orderState, 'DISABLED');
+      assert.equal((await request(autoSwitch, 'PATCH', { enabled: true })).status, 401);
       await expectJson(await request(autoSwitch, 'PATCH', { enabled: true }, owner), 200);
       const ready = await expectJson(await request(autoMenu), 200);
       assert.equal(ready.orderState, 'READY');
       assert.equal(ready.serviceId, undefined);
+      assert.equal((await expectJson(await request(menuFor(legacyOff)), 200)).orderState, 'READY');
+      assert.equal((await expectJson(await request(menuFor(outside)), 200)).orderState, 'WAITING');
+      assert.deepEqual((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).qrOrdering,
+        { enabled: true, legacy: false });
       const [joined, joinedAgain] = await Promise.all([1, 2].map(async () =>
         expectJson(await request(autoJoin, 'POST', { position: position() }))));
       assert.equal(joined.serviceId, joinedAgain.serviceId);
@@ -201,17 +212,28 @@ test('service branches sell warehouse goods from reception and account for them 
       const disabled = await expectJson(await request(autoMenu), 200);
       assert.equal(disabled.orderState, 'DISABLED');
       assert.deepEqual(disabled.products, []);
+      assert.equal((await expectJson(await request(menuFor(legacyOff)), 200)).orderState, 'DISABLED');
+      assert.equal((await request(autoJoin, 'POST', { position: position() })).status, 401);
       assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
+      const newTable = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn thêm sau khi tắt QR' }, owner));
+      assert.equal((await expectJson(await request(menuFor(newTable)), 200)).orderState, 'DISABLED');
       await expectJson(await request(autoSwitch, 'PATCH', { enabled: true }, owner), 200);
       assert.equal((await request('/guest/orders', 'POST', qrOrder, `Guest ${joined.token}`)).status, 401);
+      assert.equal((await expectJson(await request(menuFor(newTable)), 200)).orderState, 'READY');
+      const rejoined = await expectJson(await request(autoJoin, 'POST', { position: position() }));
+      assert.equal(rejoined.serviceId, joined.serviceId);
+      await expectJson(await request('/guest/orders', 'POST', qrOrder, `Guest ${rejoined.token}`));
 
       const merchantKey = randomBytes(32).toString('hex');
       const merchant = { code: 'JUEETEST', secret: merchantKey, environment: 'SANDBOX' };
       const merchantPath = `${root}/vnpay`;
       const linked = await expectJson(await request(merchantPath, 'PUT', merchant, owner), 200);
       assert.equal(linked.ipnUrl, 'https://api.example.com/api/v1/vnpay/ipn');
-      assert.deepEqual((await expectJson(await request(merchantPath, 'GET', undefined, owner), 200)).merchant,
-        { code: merchant.code, environment: merchant.environment });
+      assert.equal((await request(merchantPath)).status, 401);
+      const merchantSettings = await expectJson(await request(merchantPath, 'GET', undefined, owner), 200);
+      assert.deepEqual(merchantSettings.merchant, { code: merchant.code, environment: merchant.environment });
+      assert.equal(merchantSettings.setupIssues.SANDBOX, null);
+      assert.ok(!JSON.stringify(merchantSettings).includes(merchantKey));
       const scope = { tenantId: site.id, branchId: site.branches[0].id };
       const unpaid = await Bill.create({ ...scope, orderIds: [], totalAmount: 125000, paidAmount: 0, status: 'OPEN' });
       const paymentPath = `${root}/bills/${unpaid.id}`;
