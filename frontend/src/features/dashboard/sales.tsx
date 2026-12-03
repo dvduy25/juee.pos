@@ -103,11 +103,9 @@ function takeawayServed(order: Order) {
 
 type TakeawayDish = { name: string; quantity: number };
 type TakeawaySession = DiningSession & { summary?: { dishes: TakeawayDish[]; totalAmount: number; waiting: number; ready: boolean } };
-type TakeawayTarget = { sessionId: string } | { orderId: string };
-
-function TakeawayServeAll({ target, action, disabled = false }: { target: TakeawayTarget; action: ReturnType<typeof useAction>; disabled?: boolean }) {
+function ServeAllButton({ path, orderId, action }: { path: string; orderId?: string; action: ReturnType<typeof useAction> }) {
   const { t } = useLanguage();
-  return <button className="plain takeaway-serve-all" type="button" disabled={action.pending || disabled} onClick={() => void action.send('/takeaway/serve-all', target,
+  return <button className="plain" type="button" disabled={action.pending} onClick={() => void action.send(path, orderId ? { orderId } : undefined,
     { message: 'Đã xác nhận ra tất cả món.' })}><CheckCheck size={17} aria-hidden="true"/> {t('Xác nhận đã ra tất cả món')}</button>;
 }
 
@@ -180,7 +178,7 @@ export function TakeawayOrderDetail({ orderId }: { orderId: string }) {
       <div className="list-row"><small>{date(order.createdAt)}</small><span className="badge">{t(takeawayStatus(order, allServed))}</span></div>
       <OrderLines items={order.items} order={order} now={now} serve={action} cancel={action}/>
       {order.status === 'ACCEPTED' && !order.billId && order.kitchen?.some(item => isWaitingForService(item.status)) &&
-        <TakeawayServeAll target={{ orderId: order.id }} action={action}/>}
+        <ServeAllButton path="/takeaway/serve-all" orderId={order.id} action={action}/>}
       {order.cancelReason && <p className="muted">{t("Lý do hủy ·")} {order.cancelReason}</p>}
       <CancelOrder order={order} action={action} onCanceled={() => router.replace(dashboardHref('takeaway'))}/>
       {order.status === 'ACCEPTED' && !order.billId && available.length > 0 && <form onSubmit={event => submit(event, async form => {
@@ -662,6 +660,7 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
   const { role } = useBusiness();
   const now = useOrderClock(visible);
   const collect = ['OWNER', 'MANAGER', 'CASHIER'].includes(role);
+  const serve = collect || role === 'WAITER';
   const cart = query.data;
   const checkoutBillId = cart?.checkoutBillId;
   useEffect(() => {
@@ -674,21 +673,23 @@ function TableCartDetail({ session, unsentItems, guestCount, visible }: {
   const unbilledBuffet = cart?.buffet && !cart.bills.some(bill => bill.buffet && bill.status !== 'VOID') ? cart.buffet : undefined;
   const showCheckout = collect && cart?.status === 'OPEN' && !checkoutBillId && !openBills.length &&
     (unbilledBuffet || cart.orders.some(order => order.status === 'ACCEPTED' && !order.billId));
+  const showServeAll = serve && cart?.status === 'OPEN' && !checkoutBillId && cart.orders.some(order =>
+    order.status === 'ACCEPTED' && !order.billId && order.kitchen?.some(item => isWaitingForService(item.status)));
+  const showCancelTakeaway = cart?.takeaway && cart.status === 'OPEN' && !bills.some(bill => bill.status !== 'OPEN' || bill.paidAmount > 0);
   return <section className="table-cart-detail" aria-label={t("Món đã gọi và thanh toán")}>
     <div className="table-cart-scroll" role="region" aria-label={t("Danh sách món và hóa đơn")} tabIndex={0}>
       <State query={query}/>
       {cart && <>
         {!cart.orders.length && <p className="muted">{t("Chưa có món đã gọi.")}</p>}
-        {cart.takeaway && cart.status === 'OPEN' && <div className="actions business-filters">
-          {!checkoutBillId && cart.orders.some(order => order.status === 'ACCEPTED' && order.kitchen?.some(item => isWaitingForService(item.status))) &&
-            <TakeawayServeAll target={{ sessionId: session }} action={action}/>}
-          {!bills.some(bill => bill.status !== 'OPEN' || bill.paidAmount > 0) && <CancelServiceSession sessionId={session} takeaway action={action}
+        {(showServeAll || showCancelTakeaway) && <div className="actions business-filters">
+          {showServeAll && <ServeAllButton path={`${root}/serve-all`} action={action}/>}
+          {showCancelTakeaway && <CancelServiceSession sessionId={session} takeaway action={action}
             onCanceled={() => router.replace(dashboardHref('takeaway'))}/>}
         </div>}
         <div className="table-ordered-items">{cart.orders.map((order, index) => <article className="business-details table-cart-round" key={order.id}>
           <div className="list-row"><div><strong>{t("Đợt")} {index + 1} · {order.source === 'QR' ? t("Khách quét QR") : t("Nhân viên thêm")}</strong><small>{date(order.createdAt)}</small></div>
             <span className="badge">{t(orderStatus[order.status])}</span></div>
-          <OrderLines items={order.items} order={order} now={now} serve={collect || role === 'WAITER' ? action : undefined} cancel={action}/>
+          <OrderLines items={order.items} order={order} now={now} serve={serve ? action : undefined} cancel={action}/>
           {order.cancelReason && <p className="muted">{t("Lý do hủy ·")} {order.cancelReason}</p>}
           <AcceptOrder order={order} action={action}/>
           <CancelOrder order={order} action={action}/>

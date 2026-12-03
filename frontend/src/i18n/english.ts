@@ -63,6 +63,7 @@ export const english: Readonly<Record<string, string>> = {
   "Đơn đã ghi nhận thanh toán. Hãy xử lý trong Hóa đơn và hoàn tiền.": "Payment has been recorded. Use Bills and refunds to handle this order.",
   "Hóa đơn chứa món của lượt khác. Hãy kiểm tra lại hóa đơn.": "This bill contains items from another session. Review the bill.",
   "Lượt phục vụ đã đóng hoặc đã đổi hình thức.": "The session is closed or its service type has changed.",
+  "Lượt phục vụ đã đóng hoặc đã chốt hóa đơn.": "The service session is closed or already billed.",
   "Nhập nhầm món": "Wrong item entered",
   "Nhập nhầm đơn": "Order entered by mistake",
   "Hết nguyên liệu": "Ingredients unavailable",

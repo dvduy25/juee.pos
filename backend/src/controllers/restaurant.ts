@@ -184,16 +184,14 @@ export class RestaurantController {
   @Post('takeaway/serve-all')
   async serveTakeaway(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
     const input = read(z.union([z.object({ sessionId: objectId }).strict(), z.object({ orderId: objectId }).strict()]), body);
+    if ('sessionId' in input) return this.serveSession(req, route, input.sessionId, true);
     return transaction(async session => {
       const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'kitchen.serve', session);
       assertRestaurantMode(branch.mode);
-      if ('sessionId' in input) found(await TableSession.exists({ ...scope, _id: input.sessionId, status: 'OPEN',
-        takeaway: true, checkoutBillId: null }).session(session), 'Đơn mang về đã đóng hoặc đã chốt hóa đơn.');
-      const orderFilter = 'sessionId' in input ? { tableSessionId: input.sessionId } : { _id: input.orderId, takeaway: true, tableSessionId: null };
-      const orders = await Order.find({ ...scope, ...orderFilter, status: 'ACCEPTED', billId: null }).select('_id').session(session).lean();
-      if ('orderId' in input && !orders.length) throw new ConflictException('Đơn mang về không còn món có thể xác nhận.');
-      const target = mongoId('sessionId' in input ? input.sessionId : input.orderId);
-      return serveKitchenItems(scope, { orderId: { $in: orders.map(order => order._id) } }, target, actorId, session);
+      const order = await Order.exists({ ...scope, _id: input.orderId, takeaway: true, tableSessionId: null,
+        status: 'ACCEPTED', billId: null }).session(session);
+      if (!order) throw new ConflictException('Đơn mang về không còn món có thể xác nhận.');
+      return serveKitchenItems(scope, { orderId: { $in: [order._id] } }, order._id, actorId, session);
     });
   }
 
@@ -247,6 +245,24 @@ export class RestaurantController {
     return { orders: orders.map(order => ({ ...order, kitchen: kitchen.get(String(order._id)) ?? [] })), bills, due, subtotal, revision, pending,
       status: service.status, guestCount: service.guestCount, buffet: service.buffet, takeaway: service.takeaway,
       unservedQuantity: unservedQuantity(orders, kitchen), paymentRequestedAt: service.paymentRequestedAt, checkoutBillId: service.checkoutBillId };
+  }
+
+  @Post('table-sessions/:id/serve-all')
+  serveAll(@Req() req: Request, @Param() route: Route) {
+    return this.serveSession(req, route, identifier(route.id));
+  }
+
+  private serveSession(req: Request, route: Route, id: string, takeawayOnly = false) {
+    return transaction(async session => {
+      const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'kitchen.serve', session);
+      assertRestaurantMode(branch.mode);
+      const service = found(await TableSession.exists({ ...scope, _id: id, status: 'OPEN', checkoutBillId: null,
+        ...(takeawayOnly ? { takeaway: true } : {}) }).session(session),
+      takeawayOnly ? 'Đơn mang về đã đóng hoặc đã chốt hóa đơn.' : 'Lượt phục vụ đã đóng hoặc đã chốt hóa đơn.');
+      const orders = await Order.find({ ...scope, tableSessionId: service._id, status: 'ACCEPTED', billId: null })
+        .select('_id').session(session).lean();
+      return serveKitchenItems(scope, { orderId: { $in: orders.map(order => order._id) } }, service._id, actorId, session);
+    });
   }
 
   @Get('table-discounts')

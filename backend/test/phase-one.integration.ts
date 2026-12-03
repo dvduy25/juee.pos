@@ -1234,13 +1234,23 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.deepEqual(await pickupRequest(serveTicketPath, 'POST', undefined), { modifiedCount: 0 });
     assert.ok((await KitchenTicket.findById(ticket.id).orFail()).items.every(line => line.status === 'SERVED'));
     assert.equal((await KitchenTicket.findOne({ orderId: secondRound.id }).orFail()).items[0].status, 'NEW');
+    const thirdRound = await pickupRequest(`${branchRoot}/orders`, 'POST', tableOrderInput);
+    await pickupRequest(`${branchRoot}/orders/${thirdRound.id}/cancel`, 'POST',
+      { reason: 'Khách đổi ý', itemId: thirdRound.items[1].id });
+    const tableServeAll = `${branchRoot}/table-sessions/${tableService.id}/serve-all`;
+    assert.deepEqual(await pickupRequest(tableServeAll, 'POST', undefined), { modifiedCount: 2 });
+    assert.deepEqual(await pickupRequest(tableServeAll, 'POST', undefined), { modifiedCount: 0 });
+    assert.equal((await KitchenTicket.findOne({ orderId: secondRound.id }).orFail()).items[0].status, 'SERVED');
+    assert.deepEqual((await KitchenTicket.findOne({ orderId: thirdRound.id }).orFail()).items.map(item => item.status), ['SERVED', 'CANCELED']);
+    assert.equal((await summaryFor(otherPickup.tableSessionId)).waiting, 1);
     assert.deepEqual(await pickupRequest(`${branchRoot}/table-sessions/${tableService.id}/cancel`, 'POST',
       { ...cancelPickup, mode: 'TABLE' }), { ok: true });
     assert.equal((await DiningTable.findById(tableId).lean())?.sessionId, undefined);
     assert.equal((await KitchenTicket.findOne({ orderId: secondRound.id }).orFail()).items[0].status, 'CANCELED');
+    await pickupRequest(tableServeAll, 'POST', undefined, 404);
 
-    await pickupRequest(serveAll, 'POST', { sessionId: otherPickup.tableSessionId });
     const otherCartPath = `${branchRoot}/table-sessions/${otherPickup.tableSessionId}`;
+    assert.deepEqual(await pickupRequest(`${otherCartPath}/serve-all`, 'POST', undefined), { modifiedCount: 1 });
     const otherCart = await pickupRequest(`${otherCartPath}/cart`, 'GET', undefined, 200);
     const otherBill = await pickupRequest(`${otherCartPath}/checkout`, 'POST', { revision: otherCart.revision });
     await pickupRequest(`${branchRoot}/bills/${otherBill.id}/payments`, 'POST', { method: 'CASH', amount: 5000, tableSessionId: otherPickup.tableSessionId });
