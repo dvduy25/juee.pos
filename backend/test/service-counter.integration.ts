@@ -7,9 +7,9 @@ import { setTimeout } from 'node:timers/promises';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
-import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IncomingTransfer, IngredientShortage, KitchenTicket,
+import { AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, HotelPackage, IdempotencyRecord, IncomingTransfer, IngredientShortage, KitchenTicket,
   MemberPayment, Membership, Order, OutboxEvent, Payment, PaymentIntent, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession, Tenant, TicketSale,
-  UnavailableProduct, User, UserSession, VnpayMerchant, WarehouseItem, WarehouseMovement } from '../src/models';
+  TicketType, UnavailableProduct, User, UserSession, VnpayMerchant, WarehouseItem, WarehouseMovement } from '../src/models';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
 import { validVnpaySignature, vnpaySignature } from '../src/services/vnpay-protocol';
 
@@ -487,25 +487,29 @@ test('service branches sell warehouse goods from reception and account for them 
         await expectJson(await request(cover, 'DELETE', undefined, manager), 200);
         assert.equal((await request(nextPublicCover)).status, 404);
         assert.equal((await expectJson(await request(publicLink), 200)).coverUrl, undefined);
+        const hotelPackage = await HotelPackage.create({ ...scope, name: 'Gói sáu giờ', durationHours: 6, price: 100000 });
         const submission = { guestName: 'Khách đặt trước', phone: '0901234567', partySize: 2, note: 'Đến sớm',
           startsAt: new Date(Date.now() + 86_400_000).toISOString(), endsAt: new Date(Date.now() + 90_000_000).toISOString() };
         assert.equal((await request(publicLink, 'POST', { ...submission, endsAt: submission.startsAt })).status, 400);
         const key = randomUUID();
-        const booking = await expectJson(await request(publicLink, 'POST', submission, undefined, key));
-        assert.deepEqual(await expectJson(await request(oldLink, 'POST', submission, undefined, key)), booking);
+        const withPackage = { ...submission, endsAt: undefined, optionId: hotelPackage.id };
+        const booking = await expectJson(await request(publicLink, 'POST', withPackage, undefined, key));
+        assert.deepEqual(await expectJson(await request(oldLink, 'POST', withPackage, undefined, key)), booking);
         assert.deepEqual(Object.keys(booking), ['id']);
         const pending = await expectJson(await request(queuePath, 'GET', undefined, delegated), 200);
         assert.equal(pending.bookingPath, '/dat-truoc/quay-hotel/quay-chinh');
         assert.deepEqual(pending.items.map((item: { id: string }) => item.id), [booking.id]);
         assert.equal(pending.items[0].phone, '+84901234567');
+        assert.deepEqual(pending.items[0].option, { optionId: hotelPackage.id, name: hotelPackage.name });
+        assert.equal(Date.parse(pending.items[0].endsAt) - Date.parse(submission.startsAt), 6 * 3_600_000);
         const reviewPath = `${queuePath}/${booking.id}`;
         await expectJson(await request(reviewPath, 'PATCH', { status: 'CONFIRMED' }, delegated), 200);
         assert.equal((await request(reviewPath, 'PATCH', { status: 'DECLINED' }, manager)).status, 409);
         await expectJson(await request(`/tenants/${site.id}`, 'PATCH', { name: 'Khách sạn đã đổi tên' }, manager), 200);
         assert.equal((await expectJson(await request(publicLink), 200)).storeName, 'Khách sạn đã đổi tên');
         await expectJson(await request(settings, 'PATCH', { enabled: false }, manager), 200);
-        assert.equal((await request(publicLink)).status, 404);
-        assert.equal((await request(publicLink, 'POST', submission)).status, 404);
+        assert.deepEqual(await expectJson(await request(publicLink), 404), { code: 'BOOKING_PAUSED', message: 'Đã dừng nhận khách' });
+        assert.equal((await expectJson(await request(publicLink, 'POST', submission), 404)).code, 'BOOKING_PAUSED');
         const confirmed = await expectJson(await request(`${queuePath}?status=CONFIRMED`, 'GET', undefined, manager), 200);
         assert.equal(confirmed.enabled, false);
         assert.deepEqual(confirmed.items.map((item: { id: string }) => item.id), [booking.id]);
@@ -516,6 +520,20 @@ test('service branches sell warehouse goods from reception and account for them 
         const room = await HotelBooking.create({ ...stay, status: 'CHECKED_OUT', paymentMethod: 'TRANSFER', paidAt });
         service = { id: room.id, source: 'HOTEL', title: 'P101', customer: 'Khách lưu trú', amount: 250000, method: 'TRANSFER', status: 'PAID' };
       } else if (mode === 'TICKETS') {
+        const publicLink = `/bookings/${site.id}/${branchId}`;
+        const [ticketType, inactiveType] = await TicketType.create([
+          { ...scope, name: 'Vé thường', price: 50000 }, { ...scope, name: 'Vé đã ẩn', price: 20000, active: false },
+        ]);
+        await Branch.updateOne({ _id: branchId }, { onlineBookingEnabled: true });
+        assert.deepEqual((await expectJson(await request(publicLink), 200)).options, [{ id: ticketType.id, name: ticketType.name }]);
+        const requestData = { guestName: 'Khách đặt vé', phone: '0900000002', partySize: 2, startsAt: new Date(Date.now() + 86_400_000).toISOString() };
+        assert.equal((await request(publicLink, 'POST', requestData)).status, 400);
+        assert.equal((await request(publicLink, 'POST', { ...requestData, optionId: inactiveType.id })).status, 409);
+        const booked = await expectJson(await request(publicLink, 'POST', { ...requestData, optionId: ticketType.id }));
+        const selection = (await BookingRequest.findById(booked.id).lean().orFail()).option;
+        assert.equal(selection?.optionId.toString(), ticketType.id);
+        await Branch.updateOne({ _id: branchId }, { onlineBookingEnabled: false, onlineBookingPaused: true });
+        assert.equal((await expectJson(await request(publicLink), 404)).message, 'Đã dừng bán vé');
         const ticket = await TicketSale.create({ ...scope, actorId, typeId: new mongoose.Types.ObjectId(), typeName: 'Vé vào cửa',
           buyerName: 'Khách mua vé', buyerPhone: '0900000002', unitPrice: 50000, quantity: 2, amount: 100000,
           paymentMethod: 'CASH', paidAt, refundedAt: paidAt });
@@ -570,9 +588,9 @@ test('service branches sell warehouse goods from reception and account for them 
     await exited;
     try {
       const tenantId = { $in: tenantIds.map(id => new mongoose.Types.ObjectId(id)) };
-      await Promise.all([AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, IdempotencyRecord, IngredientShortage,
+      await Promise.all([AuditLog, Bill, BookingRequest, Branch, BranchProductStock, DiningTable, DishRecipe, GuestSession, HotelBooking, HotelPackage, IdempotencyRecord, IngredientShortage,
         IncomingTransfer, KitchenTicket, MemberPayment, Membership, Order, OutboxEvent, Payment, PaymentIntent, Product, ProductVariant, PurchaseReceipt, Refund, Subscription, TableSession,
-        TicketSale, UnavailableProduct, VnpayMerchant, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
+        TicketSale, TicketType, UnavailableProduct, VnpayMerchant, WarehouseItem, WarehouseMovement].map(model => model.collection.deleteMany({ tenantId })));
       await Tenant.deleteMany({ _id: tenantId });
       await UserSession.deleteMany({ userId: { $in: userIds } });
       await User.deleteMany({ _id: { $in: userIds } });

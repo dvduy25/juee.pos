@@ -78,6 +78,7 @@ const branches = new Schema({
   vnpayMerchantId: Schema.Types.ObjectId,
   retailTaxBps: { type: Number, min: 0, max: 10000, validate: Number.isInteger },
   onlineBookingEnabled: { type: Boolean, default: false },
+  onlineBookingPaused: Boolean,
   bookingCoverVersion: String,
   bookingCoverBytes: { type: Buffer, select: false },
 }, { collection: 'Branch', timestamps: true });
@@ -88,6 +89,7 @@ export const bookingRequestStates = ['PENDING', 'CONFIRMED', 'DECLINED'] as cons
 const bookingRequests = new Schema({
   tenantId: id, branchId: id, guestName: text, phone: text, startsAt: { type: Date, required: true }, endsAt: Date,
   partySize: { type: Number, required: true, min: 1, max: 100 }, note: String,
+  option: new Schema({ optionId: id, name: text }, { _id: false }),
   status: { ...text, enum: bookingRequestStates, default: 'PENDING' }, reviewedBy: Schema.Types.ObjectId,
   tableId: Schema.Types.ObjectId,
 }, { collection: 'BookingRequest', timestamps: true });

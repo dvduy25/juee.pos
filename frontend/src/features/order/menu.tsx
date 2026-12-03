@@ -2,7 +2,7 @@
 
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, ClipboardList, Coffee, LocateFixed, MapPin, Minus, Plus, Search, ShoppingBag, UserRound, Utensils, X } from 'lucide-react';
+import { Check, ChevronRight, ClipboardList, Coffee, LocateFixed, MapPin, Minus, Plus, Search, ShoppingBag, UserRound, Utensils, X } from 'lucide-react';
 import { api, ApiError, requestKey } from '@/services/api-client';
 import { currency, date } from '@/lib/format';
 import { Pager } from '@/components/business-ui';
@@ -466,9 +466,9 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
         <button className="plain" type="button" aria-pressed={section === 'extra'} onClick={() => { setSection('extra'); setPage(1); setCategoryId(''); setSelectedId(undefined); }}>{t("Món gọi thêm có tính phí")}</button>
       </div>}
       <div className="guest-menu-tools">
-        <label className="guest-search"><Search size={18} aria-hidden="true"/><input aria-label={t("Tìm món")} placeholder={t("Tìm món")} value={search} maxLength={100}
+        <label className="guest-search"><Search size={18} aria-hidden="true"/><input type="search" aria-label={t("Tìm món")} placeholder={t("Tìm món")} value={search} maxLength={100}
           onChange={event => { setSearch(event.target.value); setPage(1); }}/></label>
-        <div className="guest-categories" aria-label={t("Danh mục món")}>
+        <div className="guest-categories" role="group" aria-label={t("Danh mục món")}>
           {[{ id: '', name: 'Tất cả' }, ...menu.categories].map(item => <button type="button" className="plain" key={item.id}
             aria-pressed={item.id === categoryId} onClick={() => { setCategoryId(item.id); setPage(1); }}>{item.name}</button>)}
         </div>
@@ -537,8 +537,10 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     </dialog>}
     {canCheckLocation && locationAllowed && nameAccepted && !!portions && !cartOpen && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
       aria-label={t("Mở giỏ hàng · {0} phần", portions)} onClick={() => setCartOpen(true)}>
-      <ShoppingBag size={20} aria-hidden="true"/><span>{t("Giỏ hàng")}</span>
-      <span className="guest-cart-bar-count">{portions}</span>{(!buffet || total > 0) && <strong>{currency.format(total)}</strong>}
+      <span className="guest-cart-bar-icon"><ShoppingBag size={20} aria-hidden="true"/></span>
+      <span className="guest-cart-bar-copy"><strong>{t("Giỏ hàng")}</strong><small>{t("{0} phần", portions)}</small></span>
+      {(!buffet || total > 0) && <strong className="guest-cart-bar-total">{currency.format(total)}</strong>}
+      <ChevronRight size={18} aria-hidden="true"/>
     </button>}
     {canCheckLocation && locationAllowed && nameAccepted && cartOpen && <BusinessDialog title={t("Giỏ hàng")} className="guest-cart-dialog"
       close={() => setCartOpen(false)} pending={busy}><div className="guest-cart">{cartContents}</div></BusinessDialog>}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, CalendarDays, Check, Layers3, MapPin } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, CirclePause, Layers3, MapPin } from 'lucide-react';
 import { LanguageSwitch } from '@/components/language-switch';
 import { useLanguage } from '@/i18n/language';
 import { ApiError, api, requestKey } from '@/services/api-client';
@@ -9,7 +9,8 @@ import type { Branch } from '@/types/business';
 import { usesTables } from '@/types/business';
 import { TableBooking } from './table-booking';
 
-type BookingInfo = { storeName: string; branchName: string; mode: Branch['mode']; coverUrl?: string };
+type BookingOption = { id: string; name: string; durationHours?: number };
+type BookingInfo = { storeName: string; branchName: string; mode: Branch['mode']; coverUrl?: string; options?: BookingOption[] };
 
 export function PublicBooking({ tenantId, branchId }: { tenantId: string; branchId: string }) {
   const { t } = useLanguage();
@@ -17,6 +18,7 @@ export function PublicBooking({ tenantId, branchId }: { tenantId: string; branch
   const [info, setInfo] = useState<BookingInfo>();
   const [error, setError] = useState<Error>();
   const [attempt, setAttempt] = useState(0);
+  const paused = error instanceof ApiError && error.code === 'BOOKING_PAUSED';
 
   useEffect(() => {
     let active = true;
@@ -30,7 +32,11 @@ export function PublicBooking({ tenantId, branchId }: { tenantId: string; branch
       <span className="brand"><Layers3 size={23} aria-hidden="true"/> JUEE POS</span>
       <LanguageSwitch/>
     </header>
-    {info ? <BookingForm info={info} path={path}/> : <section className="card booking-unavailable">
+    {paused ? <section className="card booking-unavailable booking-paused" role="status">
+      <span className="booking-public-icon"><CirclePause size={24} aria-hidden="true"/></span>
+      <h1>{t(error.message)}</h1>
+      <button className="plain" type="button" onClick={() => { setError(undefined); setAttempt(value => value + 1); }}>{t("Thử lại")}</button>
+    </section> : info ? <BookingForm info={info} path={path} onPaused={cause => { setInfo(undefined); setError(cause); }}/> : <section className="card booking-unavailable">
       <h1>{t("Đặt trước")}</h1>
       {error ? <>
         <p role="alert">{t(error.message)}</p>
@@ -41,11 +47,12 @@ export function PublicBooking({ tenantId, branchId }: { tenantId: string; branch
   </main>;
 }
 
-function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
+function BookingForm({ info, path, onPaused }: { info: BookingInfo; path: string; onPaused: (error: ApiError) => void }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState<{ startsAt: string; partySize: number }>();
+  const [sent, setSent] = useState<{ startsAt: string; partySize: number; optionName?: string }>();
   const [error, setError] = useState('');
+  const [optionId, setOptionId] = useState('');
   const [failedCover, setFailedCover] = useState<string>();
   const coverUrl = info.coverUrl === failedCover ? undefined : info.coverUrl;
   const submitting = useRef(false);
@@ -54,6 +61,18 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
   const tickets = info.mode === 'TICKETS';
   const title = hotel ? 'Đặt phòng' : tickets ? 'Đặt vé' : 'Đặt trước';
   const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const selectedOption = info.options?.find(option => option.id === optionId);
+  const ticketOptionsUnavailable = tickets && info.options?.length === 0;
+  const packageHours = hotel ? selectedOption?.durationHours : undefined;
+  const optionField = !!info.options?.length && <label>
+    {t(tickets ? "Loại vé" : hotel ? "Gói lưu trú" : usesTables(info.mode) ? "Gói buffet" : "Gói hội viên")}
+    <select name="optionId" required={tickets} value={optionId} disabled={pending} onChange={event => setOptionId(event.currentTarget.value)}>
+      <option value="" disabled={tickets}>{t(tickets ? "Chọn loại vé" : hotel ? "Đặt phòng theo ngày" : "Chọn gói (không bắt buộc)")}</option>
+      {info.options.map(option => <option key={option.id} value={option.id}>
+        {option.durationHours ? t("{0} · {1} giờ", option.name, option.durationHours) : option.name}
+      </option>)}
+    </select>
+  </label>;
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,8 +82,9 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
       guestName: data.get('guestName'),
       phone: data.get('phone'),
       startsAt: `${data.get('arrivalDate')}T${data.get('arrivalTime')}:00+07:00`,
-      endsAt: hotel ? `${data.get('departureDate')}T${data.get('departureTime')}:00+07:00` : undefined,
+      endsAt: hotel && !packageHours ? `${data.get('departureDate')}T${data.get('departureTime')}:00+07:00` : undefined,
       partySize: Number(data.get('partySize')),
+      optionId: selectedOption?.id,
       note: data.get('note'),
     };
     const payload = JSON.stringify(input);
@@ -74,9 +94,10 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
     submitting.current = true;
     try {
       await api(path, 'POST', input, { 'Idempotency-Key': lastAttempt.current.key });
-      setSent({ startsAt: input.startsAt, partySize: input.partySize });
+      setSent({ startsAt: input.startsAt, partySize: input.partySize, optionName: selectedOption?.name });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không gửi được yêu cầu. Vui lòng thử lại.');
+      if (cause instanceof ApiError && cause.code === 'BOOKING_PAUSED') onPaused(cause);
+      else setError(cause instanceof Error ? cause.message : 'Không gửi được yêu cầu. Vui lòng thử lại.');
     } finally {
       setPending(false);
       submitting.current = false;
@@ -85,7 +106,7 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
 
   if (usesTables(info.mode)) return <TableBooking storeName={info.storeName} branchName={info.branchName}
     today={today} pending={pending} error={error} sent={sent} onSubmit={send}
-    coverUrl={coverUrl} onCoverError={() => setFailedCover(coverUrl)}/>;
+    coverUrl={coverUrl} onCoverError={() => setFailedCover(coverUrl)} optionField={optionField}/>;
 
   return <div className="booking-public-grid">
     <section className="booking-public-intro">
@@ -100,9 +121,11 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
       <span className="booking-public-icon"><Check size={26} aria-hidden="true"/></span>
       <h2>{t("Đã gửi yêu cầu đặt trước")}</h2>
       <p>{t("Yêu cầu đang chờ chi nhánh xác nhận.")}</p>
+      {sent.optionName && <p>{t("Đã chọn {0}", sent.optionName)}</p>}
     </section> : <section className="card booking-public-card">
       <h2>{t("Thông tin đặt trước")}</h2>
-      <form onSubmit={send}>
+      {ticketOptionsUnavailable ? <p>{t("Hiện chưa có loại vé để đặt.")}</p> : <form onSubmit={send}>
+        {optionField}
         <div className="booking-field-grid">
           <label>{t("Họ và tên")}<input name="guestName" autoComplete="name" required maxLength={120}/></label>
           <label>{t("Số điện thoại")}<input name="phone" type="tel" autoComplete="tel" required maxLength={32}/></label>
@@ -111,17 +134,18 @@ function BookingForm({ info, path }: { info: BookingInfo; path: string }) {
           <label>{t(hotel ? "Ngày nhận phòng" : "Ngày đến")}<input name="arrivalDate" type="date" min={today} required/></label>
           <label>{t(hotel ? "Giờ nhận phòng" : "Giờ đến")}<input name="arrivalTime" type="time" required/></label>
         </div>
-        {hotel && <div className="booking-field-grid">
+        {hotel && !packageHours && <div className="booking-field-grid">
           <label>{t("Ngày trả phòng")}<input name="departureDate" type="date" min={today} required/></label>
           <label>{t("Giờ trả phòng")}<input name="departureTime" type="time" required/></label>
         </div>}
+        {packageHours && <small>{t("Giờ trả phòng được tính theo thời lượng của gói.")}</small>}
         <small>{t("Thời gian theo giờ Việt Nam.")}</small>
         <label>{t(tickets ? "Số vé" : "Số khách")}<input name="partySize" type="number" min={1} max={100} defaultValue={1} required/></label>
         <label>{t("Ghi chú (không bắt buộc)")}<textarea name="note" rows={3} maxLength={500}/></label>
         {error && <p className="error" role="alert">{t(error)}</p>}
         <button className="button" type="submit" disabled={pending}>{t(pending ? "Đang gửi…" : "Gửi yêu cầu đặt trước")}
           <ArrowRight size={17} aria-hidden="true"/></button>
-      </form>
+      </form>}
     </section>}
   </div>;
 }

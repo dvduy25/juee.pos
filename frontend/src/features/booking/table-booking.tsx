@@ -1,19 +1,20 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, CalendarDays, Check, ChevronDown, MapPin, Minus, Plus, UsersRound } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowRight, CalendarDays, Check, ChevronDown, MapPin, Minus, Package, Plus, UsersRound } from 'lucide-react';
 import { useLanguage } from '@/i18n/language';
 
-export function TableBooking({ storeName, branchName, today, pending, error, sent, onSubmit, coverUrl, onCoverError }: {
+export function TableBooking({ storeName, branchName, today, pending, error, sent, onSubmit, coverUrl, onCoverError, optionField }: {
   storeName: string;
   branchName: string;
   today: string;
   pending: boolean;
   error: string;
-  sent?: { startsAt: string; partySize: number };
+  sent?: { startsAt: string; partySize: number; optionName?: string };
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   coverUrl?: string;
   onCoverError: () => void;
+  optionField?: ReactNode;
 }) {
   const { language, t } = useLanguage();
   const [partySize, setPartySize] = useState('1');
@@ -42,6 +43,7 @@ export function TableBooking({ storeName, branchName, today, pending, error, sen
           language === 'en' ? 'en-GB' : 'vi-VN', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' },
         ).format(new Date(sent.startsAt))}</time></li>
         <li><UsersRound size={19} aria-hidden="true"/>{t("{0} khách", sent.partySize)}</li>
+        {sent.optionName && <li><Package size={19} aria-hidden="true"/>{sent.optionName}</li>}
       </ul>
     </section> : <section className="table-booking-panel" aria-labelledby="table-booking-form-title">
       <h2 id="table-booking-form-title">{t("Thông tin đặt bàn")}</h2>
@@ -65,6 +67,7 @@ export function TableBooking({ storeName, branchName, today, pending, error, sen
               </button>
             </div>
           </div>
+          {optionField}
         </fieldset>
         <fieldset className="table-booking-contact table-booking-fields" disabled={pending}>
           <legend>{t("Thông tin liên hệ")}</legend>

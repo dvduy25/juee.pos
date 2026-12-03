@@ -2,16 +2,18 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import type { ClientSession } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, assertRestaurantMode, logChange, recordEvent, type Scope } from '../middleware/business-access';
-import { BookingRequest, Branch, DiningTable, Subscription, Tenant, bookingRequestStates } from '../models';
+import { BookingRequest, Branch, BuffetPackage, DiningTable, HotelPackage, MemberPlan, Subscription, Tenant, TicketType,
+  bookingRequestStates, type BranchMode } from '../models';
 import { bookingCoverPath, readBookingCover, serveBookingCover } from '../services/booking-cover';
 import { productImageLimits } from '../services/product-image';
 import { idempotent } from '../services/sales';
 import { businessAccessStatus } from '../services/tenants';
+import { ticketWindowState } from '../services/ticket-rules';
 import { mongoId } from '../utils/db';
 import { accountPhone, label, objectId, read } from '../validators/common';
 
@@ -27,6 +29,7 @@ const bookingInput = z.object({
   startsAt: z.string().datetime({ offset: true }).transform(value => new Date(value)),
   endsAt: z.string().datetime({ offset: true }).transform(value => new Date(value)).optional(),
   partySize: z.number().int().min(1).max(100),
+  optionId: objectId.optional(),
   note: z.string().trim().max(500).optional(),
 }).strict();
 const queueQuery = z.object({
@@ -50,25 +53,62 @@ async function bookingScope(rawStore: string, rawBranch: string): Promise<Scope>
 }
 
 async function publicBranch(scope: Scope, session?: ClientSession) {
-  const branchFilter = { _id: scope.branchId, tenantId: scope.tenantId, onlineBookingEnabled: true };
+  const branchKey = { _id: scope.branchId, tenantId: scope.tenantId };
+  const branchFilter = { ...branchKey, onlineBookingEnabled: true };
   const branch = session
     ? await Branch.findOneAndUpdate(branchFilter, { $set: { writeToken: randomUUID() } }, { session, timestamps: false }).select('name mode').lean()
     : await Branch.findOne(branchFilter).select('name mode bookingCoverVersion').lean();
-  if (!branch) throw new NotFoundException(unavailable);
+  const paused = !branch && await Branch.findOne({ ...branchKey, onlineBookingEnabled: false, onlineBookingPaused: true })
+    .select('mode').session(session ?? null).lean();
+  if (!branch && !paused) throw new NotFoundException(unavailable);
   const tenant = await Tenant.findOne({ _id: scope.tenantId, locked: { $ne: true } }).select('name').session(session ?? null).lean();
   const subscription = await Subscription.findOne({ tenantId: scope.tenantId }).select('status').session(session ?? null).lean();
   if (!tenant || businessAccessStatus(subscription?.status) !== 'ACTIVE') {
     throw new NotFoundException(unavailable);
   }
+  if (!branch) throw new NotFoundException({ code: 'BOOKING_PAUSED',
+    message: paused && paused.mode === 'TICKETS' ? 'Đã dừng bán vé' : 'Đã dừng nhận khách' });
   return { storeName: tenant.name, branchName: branch.name, mode: branch.mode,
     coverUrl: bookingCoverPath(scope, branch.bookingCoverVersion) };
+}
+
+type BookingOption = { _id: Types.ObjectId; name: string; durationHours?: number | null };
+
+async function bookingOptions(scope: Scope, mode: BranchMode, optionId?: string, session?: ClientSession): Promise<BookingOption[]> {
+  const filter = { ...scope, ...(optionId ? { _id: optionId } : {}) };
+  const sort = { name: 1, _id: 1 } as const;
+  switch (mode) {
+    case 'TICKETS': {
+      const now = new Date();
+      const types = await TicketType.find({ ...filter, active: true }).select('name saleStartsAt saleEndsAt admissionEndsAt')
+        .sort(sort).session(session ?? null).lean();
+      return types.filter(type => ticketWindowState(type.saleStartsAt, type.saleEndsAt ?? type.admissionEndsAt, now) === 'OPEN');
+    }
+    case 'HOTEL':
+      return HotelPackage.find({ ...filter, active: true }).select('name durationHours').sort(sort).session(session ?? null).lean();
+    case 'GYM':
+    case 'POOL':
+      return MemberPlan.find({ ...filter, active: true }).select('name').sort(sort).session(session ?? null).lean();
+    case 'HYBRID':
+    case 'CAFE':
+    case 'RESTAURANT':
+      return BuffetPackage.find({ ...filter, enabled: true }).select('name').sort(sort).session(session ?? null).lean();
+    default:
+      return [];
+  }
 }
 
 @Controller('bookings/:store/:branch')
 export class PublicBookingsController {
   @Get()
+  @Header('Cache-Control', 'no-store')
   async info(@Param('store') store: string, @Param('branch') branch: string) {
-    return publicBranch(await bookingScope(store, branch));
+    const scope = await bookingScope(store, branch);
+    const info = await publicBranch(scope);
+    const options = await bookingOptions(scope, info.mode);
+    return { ...info, ...(options.length || info.mode === 'TICKETS' ? {
+      options: options.map(option => ({ id: String(option._id), name: option.name, durationHours: option.durationHours })),
+    } : {}) };
   }
 
   @Get('cover/:version')
@@ -86,17 +126,23 @@ export class PublicBookingsController {
     const scope = await bookingScope(store, branch);
     return idempotent(scope, 'online-booking', req.get('idempotency-key'), input, async session => {
       const { mode } = await publicBranch(scope, session);
+      const { optionId, ...details } = input;
+      if (mode === 'TICKETS' && !optionId) throw new BadRequestException('Hãy chọn loại vé.');
+      const option = optionId && (await bookingOptions(scope, mode, optionId, session))[0];
+      if (optionId && !option) throw new ConflictException('Vé hoặc gói đã chọn hiện không khả dụng. Hãy tải lại trang để chọn lại.');
       const now = Date.now();
       const startsAt = input.startsAt.getTime();
       if (!Number.isFinite(startsAt) || startsAt <= now || startsAt > now + 180 * dayMs) {
         throw new BadRequestException('Chọn thời gian đến trong vòng 180 ngày tới.');
       }
-      const endsAt = input.endsAt?.getTime() ?? NaN;
-      if (mode === 'HOTEL' && (!Number.isFinite(endsAt) || endsAt <= startsAt || endsAt > startsAt + 30 * dayMs)) {
+      const durationHours = option ? option.durationHours : undefined;
+      const endsAt = durationHours ? startsAt + durationHours * 3_600_000 : input.endsAt?.getTime() ?? NaN;
+      if (mode === 'HOTEL' && (!Number.isFinite(endsAt) || endsAt <= startsAt || (!durationHours && endsAt > startsAt + 30 * dayMs))) {
         throw new BadRequestException('Thời gian trả phòng phải sau giờ nhận phòng và cách tối đa 30 ngày.');
       }
-      const booking = await BookingRequest.insertOne({ ...scope, ...input,
-        endsAt: mode === 'HOTEL' ? input.endsAt : undefined }, { session });
+      const booking = await BookingRequest.insertOne({ ...scope, ...details,
+        option: option ? { optionId: option._id, name: option.name } : undefined,
+        endsAt: mode === 'HOTEL' ? new Date(endsAt) : undefined }, { session });
       return { id: booking.id };
     });
   }
@@ -119,7 +165,7 @@ export class BookingRequestsController {
     if (desk) assertRestaurantMode(branch.mode);
     const items = await BookingRequest.find({ ...scope, status })
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1)
-      .select('guestName phone startsAt endsAt partySize note createdAt tableId').lean();
+      .select('guestName phone startsAt endsAt partySize note option createdAt tableId').lean();
     const bookingPath = `/dat-truoc/${tenant.bookingSlug ?? scope.tenantId}/${branch.bookingSlug ?? scope.branchId}`;
     return { enabled: !!branch.onlineBookingEnabled, bookingPath, coverVersion: branch.bookingCoverVersion,
       items: items.slice(0, pageSize), hasMore: items.length > pageSize && page < 1000 };
@@ -131,7 +177,8 @@ export class BookingRequestsController {
     const { enabled } = read(z.object({ enabled: z.boolean() }).strict(), body);
     return transaction(async session => {
       const { scope } = await access(req, tenantId, branchId, 'bookings.configure', session);
-      await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId }, { $set: { onlineBookingEnabled: enabled } }, { session });
+      await Branch.updateOne({ _id: scope.branchId, tenantId: scope.tenantId },
+        { $set: { onlineBookingEnabled: enabled, onlineBookingPaused: !enabled } }, { session });
       return { enabled };
     });
   }

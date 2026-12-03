@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, CalendarDays, Link2, Phone } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Copy, Link2, Phone } from 'lucide-react';
 import { Pager, State } from '@/components/business-ui';
 import { useBusiness } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
@@ -12,8 +12,55 @@ import type { DiningTable } from '@/types/business';
 
 const statuses = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', DECLINED: 'Đã từ chối' } as const;
 type Status = keyof typeof statuses;
-type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number; note?: string; tableId?: string };
+type Booking = { id: string; guestName: string; phone: string; startsAt: string; endsAt?: string; partySize: number;
+  note?: string; tableId?: string; option?: { name: string } };
 type BookingQueue = { enabled: boolean; bookingPath?: string; coverVersion?: string; items: Booking[]; hasMore: boolean };
+
+function BookingLinkSettings({ bookingPath, enabled, toggle, pending }: {
+  bookingPath: string; enabled?: boolean; toggle?: () => void; pending: boolean;
+}) {
+  const { t } = useLanguage();
+  const [origin, setOrigin] = useState('');
+  const [copyMessage, setCopyMessage] = useState('');
+  const linkField = useRef<HTMLInputElement>(null);
+  useEffect(() => setOrigin(window.location.origin), []);
+  const link = origin + bookingPath;
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopyMessage("Đã sao chép link đặt trước.");
+    } catch {
+      linkField.current?.focus();
+      linkField.current?.select();
+      setCopyMessage("Hãy sao chép link đã được chọn.");
+    }
+  }
+
+  return <section className="card booking-link">
+    <div>
+      <h2><Link2 size={19} aria-hidden="true"/>{t("Link đặt trước của chi nhánh")}</h2>
+      <p className="muted">{t(enabled === false ? "Bật nhận đặt trước để khách dùng link này." : "Gửi link này cho khách để nhận yêu cầu đặt trước.")}</p>
+    </div>
+    {enabled !== undefined && <>
+      <div className="actions">
+        <span className="badge">{t(enabled ? "Đang nhận đặt trước" : "Đã tắt đặt trước")}</span>
+        {toggle && <button type="button" className="plain" disabled={pending} onClick={() => {
+          setCopyMessage('');
+          toggle();
+        }}>{t(enabled ? "Tắt nhận đặt trước" : "Bật nhận đặt trước")}</button>}
+      </div>
+      {origin && <div className="booking-link-controls">
+        <input aria-label={t("Link đặt trước của chi nhánh")} value={link} readOnly ref={linkField}/>
+        {enabled && <>
+          <button className="button" type="button" onClick={() => void copyLink()}><Copy size={16} aria-hidden="true"/>{t("Sao chép link")}</button>
+          <a className="plain" href={link} target="_blank" rel="noreferrer">{t("Mở trang của khách")} <ArrowUpRight size={16} aria-hidden="true"/></a>
+          {copyMessage && <small role="status">{t(copyMessage)}</small>}
+        </>}
+      </div>}
+    </>}
+  </section>;
+}
 
 export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningTable[]; onReview?: () => void } = {}) {
   const { branch, role, root, tenantId } = useBusiness();
@@ -40,26 +87,29 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
       ]);
     },
   });
+  const settingsError = update.error && update.variables?.target === 'settings';
+  const setEnabled = (enabled: boolean) => update.mutate({ target: 'settings', body: { enabled } });
   const time = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'vi-VN', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
   });
 
   return <div className="booking-admin">
-    <section className="card booking-link">
-      <h2><Link2 size={19} aria-hidden="true"/>{t("Link đặt trước của chi nhánh")}</h2>
-      {queue.isSuccess && <div className="booking-link-controls">
+    {desk && queue.isSuccess && <section className="card booking-link" aria-label={t("Link đặt trước của chi nhánh")}>
+      <div className="booking-link-controls">
         {role === 'OWNER' && <label className="option-switch">
           <span>{t("Nhận đặt trước")}</span>
           <input type="checkbox" role="switch" checked={queue.data.enabled} disabled={update.isPending}
-            onChange={event => update.mutate({ target: 'settings', body: { enabled: event.currentTarget.checked } })}/>
+            onChange={event => setEnabled(event.currentTarget.checked)}/>
           <span className="option-switch-track" aria-hidden="true"/>
         </label>}
         <a className="plain" href={bookingPath} target="_blank" rel="noreferrer">
           {t("Mở trang đặt trước")} <ArrowUpRight size={16} aria-hidden="true"/>
         </a>
-      </div>}
-      {update.error && update.variables?.target === 'settings' && <p className="error" role="alert">{t(update.error.message)}</p>}
-    </section>
+      </div>
+      {settingsError && update.error && <p className="error" role="alert">{t(update.error.message)}</p>}
+    </section>}
+    {!desk && <BookingLinkSettings bookingPath={bookingPath} enabled={queue.data?.enabled} pending={update.isPending}
+      toggle={role === 'OWNER' && queue.data ? () => setEnabled(!queue.data.enabled) : undefined}/>}
     {!desk && role === 'OWNER' && queue.isSuccess && <BookingCoverSettings path={path} version={queue.data.coverVersion}
       onChange={() => client.invalidateQueries({ queryKey })}/>}
     <section className="card booking-queue">
@@ -70,7 +120,7 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
           {t(statuses[value])}
         </button>)}
       </div>
-      {update.error && update.variables?.target !== 'settings' && <p className="error" role="alert">{t(update.error.message)}</p>}
+      {update.error && (!desk || !settingsError) && <p className="error" role="alert">{t(update.error.message)}</p>}
       <State query={queue}/>
       {queue.isSuccess && !queue.data.items.length && <p className="muted">{t("Chưa có yêu cầu đặt trước ở trạng thái này.")}</p>}
       {queue.data?.items.map(item => <article className="booking-queue-entry" key={item.id}>
@@ -78,6 +128,7 @@ export function BookingRequests({ deskTables, onReview }: { deskTables?: DiningT
           <strong>{item.guestName}</strong>
           <small>{time.format(new Date(item.startsAt))}{item.endsAt && ` – ${time.format(new Date(item.endsAt))}`}</small>
           <small>{t(branch.mode === 'TICKETS' ? "{0} vé" : "{0} khách", item.partySize)}</small>
+          {item.option && <small>{t("Đã chọn {0}", item.option.name)}</small>}
           {item.tableId && <small>{deskTables?.find(table => table.id === item.tableId)?.name}</small>}
           {item.note && <p>{item.note}</p>}
         </div>
