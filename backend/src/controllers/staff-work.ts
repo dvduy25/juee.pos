@@ -1,9 +1,10 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Headers, Param, Patch,
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, Param, Patch,
   Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
+import { verifyOrigin } from '../middleware/auth';
 import { access, logChange, type Scope } from '../middleware/business-access';
 import { Branch, StaffAttendance, StaffSchedule, staffShiftKinds } from '../models';
 import { scopedRoute } from '../routes/branch';
@@ -11,6 +12,7 @@ import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
 import { idempotent } from '../services/sales';
 import { clockIn, clockOut, staffEmployee } from '../services/staff-attendance';
+import { staffAvatarImage } from '../services/staff-identity';
 import { expandStaffShiftRange, expandStaffShifts, staffShiftOnDate, staffShiftStatus } from '../services/staff-shifts';
 import { found } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
@@ -27,6 +29,7 @@ const scheduleInput = z.object({ membershipId: objectId, title: label, note: z.s
 }).strict();
 const periodInput = z.object({ day: z.string().refine(isStayDate).optional(), page: pageSchema, view: z.enum(['mine', 'branch']).default('mine') });
 const monthInput = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).refine(value => value >= '1970-01' && value < '9999-12');
+const photoVersionInput = z.string().regex(/^[a-f0-9]{32}$/);
 const exchangeInput = z.union([
   z.object({ expectedMembershipId: objectId, membershipId: objectId }).strict(),
   z.object({ expectedMembershipId: objectId, otherScheduleId: objectId, otherMembershipId: objectId }).strict(),
@@ -49,6 +52,12 @@ async function attendanceBySchedule(scope: Scope, scheduleIds: Types.ObjectId[])
       open: { $max: { $cond: [{ $eq: ['$status', 'OPEN'] }, 1, 0] } } } },
   ]);
   return new Map(records.map(record => [String(record._id), record]));
+}
+
+function clockMethod(current?: string, scanned?: string) {
+  if (!scanned) return 'MANUAL';
+  if (current !== scanned) throw new ConflictException('Ảnh hồ sơ đã thay đổi. Hãy mở lại mục quét mặt rồi thử lại.');
+  return 'FACE';
 }
 
 function week(day = facilityToday()) {
@@ -266,37 +275,51 @@ export class StaffWorkController {
   }
 
   @Get('staff-clock')
-  async clock(@Req() req: Request, @Param() route: Route) {
+  @Header('Cache-Control', 'private, no-store')
+  async clock(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
+    const { employeeId } = read(z.object({ employeeId: objectId.optional() }), query);
+    const { scope, membership } = await access(req, route.tenantId, route.branchId, employeeId ? 'staff.schedule' : 'staff.clock');
+    const worker = await staffEmployee(scope, employeeId ?? membership._id);
+    const open = await StaffAttendance.findOne({ tenantId: scope.tenantId, membershipId: worker.memberId, status: 'OPEN' }).lean();
+    const branch = open && await Branch.findOne({ tenantId: scope.tenantId, _id: open.branchId }).select('name').lean();
+    return { open, branchName: branch?.name, photoVersion: worker.photoVersion };
+  }
+
+  @Get('staff-clock/photo')
+  @Header('Cache-Control', 'private, no-store')
+  async ownPhoto(@Req() req: Request, @Param() route: Route) {
     const { scope, membership } = await access(req, route.tenantId, route.branchId, 'staff.clock');
-    const open = await StaffAttendance.findOne({ tenantId: scope.tenantId, membershipId: membership._id, status: 'OPEN' }).lean();
-    if (!open) return { open: null };
-    const branch = await Branch.findOne({ tenantId: scope.tenantId, _id: open.branchId }).select('name').lean();
-    return { open, branchName: branch?.name };
+    return staffAvatarImage(scope.tenantId, membership._id);
   }
 
   @Post('staff-clock/check-in')
   async checkIn(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
-    const { employeeId } = read(z.object({ employeeId: objectId.optional() }).strict(), body ?? {});
+    const { employeeId, photoVersion } = read(z.object({ employeeId: objectId.optional(), photoVersion: photoVersionInput.optional() }).strict(), body ?? {});
+    if (photoVersion) verifyOrigin(req);
     const permission = employeeId ? 'staff.schedule' : 'staff.clock';
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, permission);
-    return idempotent(scope, 'STAFF_CHECK_IN', key, { actorId, employeeId }, async session => {
+    return idempotent(scope, 'STAFF_CHECK_IN', key, { actorId, employeeId, photoVersion }, async session => {
       const { membership } = await access(req, route.tenantId, route.branchId, permission, session);
       const worker = await staffEmployee(scope, employeeId ?? String(membership._id), session);
-      return clockIn(scope, worker, { at: new Date(), method: 'MANUAL', actorId }, session);
+      return clockIn(scope, worker, { at: new Date(), method: clockMethod(worker.photoVersion, photoVersion), actorId }, session);
     });
   }
 
   @Post('staff-clock/:id/check-out')
   async checkOut(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
     const id = read(objectId, route.id);
-    const { reason } = read(z.object({ reason: label.optional() }).strict(), body ?? {});
-    const permission = reason ? 'staff.schedule' : 'staff.clock';
+    const { reason, employeeId, photoVersion } = read(z.object({ reason: label.optional(), employeeId: objectId.optional(),
+      photoVersion: photoVersionInput.optional() }).strict().refine(input => (!input.employeeId || !!input.photoVersion) &&
+        (!input.reason || !input.photoVersion)), body ?? {});
+    if (photoVersion) verifyOrigin(req);
+    const permission = reason || employeeId ? 'staff.schedule' : 'staff.clock';
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, permission);
-    return idempotent(scope, 'STAFF_CHECK_OUT', key, { actorId, id, reason }, async session => {
+    return idempotent(scope, 'STAFF_CHECK_OUT', key, { actorId, id, reason, employeeId, photoVersion }, async session => {
       const { membership } = await access(req, route.tenantId, route.branchId, permission, session);
       const item = found(await StaffAttendance.findOne({ ...scope, _id: id, status: 'OPEN' }).session(session), 'Không tìm thấy lượt chấm công đang mở.');
-      if (!reason && !item.membershipId.equals(membership._id)) throw new ForbiddenException();
-      return clockOut(scope, item, { at: new Date(), method: 'MANUAL', actorId }, session, reason);
+      if (!reason && !item.membershipId.equals(employeeId ?? membership._id)) throw new ForbiddenException();
+      const worker = photoVersion ? await staffEmployee(scope, item.membershipId, session) : undefined;
+      return clockOut(scope, item, { at: new Date(), method: clockMethod(worker?.photoVersion, photoVersion), actorId }, session, reason);
     });
   }
 }

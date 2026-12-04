@@ -2,6 +2,7 @@
 
 import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { redirect, usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, useTransition, type ComponentType, type ReactNode } from 'react';
@@ -32,18 +33,21 @@ import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
 import { useCustomerActivity } from './customer-activity';
 
+const StaffWorkspace = dynamic(() => import('@/features/company/staff-work').then(module => module.StaffWorkspace), { loading: () => <PageLoading/> });
+
 const views: Partial<Record<Section, ComponentType>> = {
   pos: Pos, takeaway: Takeaway, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
   payments: PaymentDesk, members: MemberDirectory, 'member-visits': MemberVisits, 'member-classes': MemberClasses,
   'hotel-rooms': HotelRooms, 'hotel-bookings': HotelBookings, 'hotel-calendar': HotelCalendar,
   'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
+  'staff-attendance': StaffWorkspace,
 };
 function employeeSections(mode: WorkspaceMode): Section[] {
-  const counter: Section[] = [...counterSections, 'table-bookings'];
+  const counter: Section[] = [...counterSections, 'table-bookings', 'staff-attendance'];
   if (usesMemberships(mode)) return ['overview', 'members', 'member-classes', 'member-visits', ...counter];
   if (mode === 'HOTEL') return ['overview', 'hotel-rooms', 'hotel-bookings', 'hotel-calendar', ...counter];
   if (mode === 'TICKETS') return ['overview', 'ticket-sales', 'ticket-admissions', ...counter];
-  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] : counter;
+  return usesTables(mode) ? ['tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments', 'staff-attendance'] : counter;
 }
 
 function employeeDescription(mode: WorkspaceMode) {

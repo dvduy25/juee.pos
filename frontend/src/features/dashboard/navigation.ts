@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
+import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Clock3, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
 import type { Branch, WorkspaceMode } from '@/types/business';
 import { usesMemberships, usesServiceCounter, usesTables } from '@/types/business';
 
@@ -32,6 +32,7 @@ export const navigation = {
   'ticket-admissions': { label: 'Soát vé', icon: ScanLine, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   'ticket-types': { label: 'Loại vé', icon: Tags, roles: ['OWNER', 'MANAGER'] },
   company: { label: 'Quản lý doanh nghiệp', icon: Building2, roles: ['OWNER', 'MANAGER'] },
+  'staff-attendance': { label: 'Chấm công', icon: Clock3, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   payments: { label: 'Thanh toán', icon: CreditCard, roles: ['OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] },
   reports: { label: 'Báo cáo', icon: BarChart3, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
   subscription: { label: 'Gói dịch vụ', icon: Settings, roles: ['OWNER', 'ACCOUNTANT'] },
@@ -41,7 +42,7 @@ export type Section = keyof typeof navigation;
 type Group = { label: string; sections: Section[] };
 export const counterSections: Section[] = ['pos', 'orders', 'payments'];
 const serviceCounter: Group = { label: 'Bán hàng hóa', sections: ['pos', 'orders'] };
-const common: Group = { label: 'Quản lý', sections: ['company'] };
+const common: Group = { label: 'Quản lý', sections: ['staff-attendance', 'company'] };
 const foodMenus: Group[] = [
   { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] }, common,
 ];

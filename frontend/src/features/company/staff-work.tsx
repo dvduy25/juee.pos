@@ -2,10 +2,11 @@
 
 import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
-import { Clock3, Plus } from 'lucide-react';
+import { Clock3, Plus, ScanFace } from 'lucide-react';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
+import { FaceCheckPanel } from '@/components/face-check-panel';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { date, submit, value, vietnamDateTimeInput, vietnamLocalTime } from '@/lib/format';
 import { usesMemberships } from '@/types/business';
@@ -24,6 +25,7 @@ type Schedule = { id: string; membershipId: string; staffName: string; title: st
 type Attendance = { id: string; branchId: string; staffName: string; status: 'OPEN' | 'CLOSED';
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; checkedInAt: string; checkedOutAt?: string; closeReason?: string };
+type ClockStatus = { open: Attendance | null; branchName?: string; photoVersion?: string };
 
 export function StaffWorkspace({ management = false }: { management?: boolean }) {
   const { t } = useLanguage();
@@ -292,8 +294,10 @@ function CancelSchedule({ item, close }: { item: Schedule; close: () => void }) 
 function PersonalClock() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
-  const clock = useData<{ open: Attendance | null; branchName?: string }>('/staff-clock', 10000);
+  const clock = useData<ClockStatus>('/staff-clock', 10000);
   const action = useAction();
+  const [scanning, setScanning] = useState(false);
+  const [faceNotice, setFaceNotice] = useState('');
   const open = clock.data?.open;
   const otherBranch = open && open.branchId !== branch.id;
   return <Panel title={t("Chấm công của tôi")}>
@@ -302,12 +306,21 @@ function PersonalClock() {
       <div><strong>{open ? `Đang làm · ${clock.data.branchName ?? branch.name}` : branch.name}</strong>
         {open && <small>{t("Vào lúc")} {date(open.checkedInAt)}{open.scheduleTitle && ` · ${open.scheduleTitle}`}</small>}
         {otherBranch && <small>{t("Chọn chi nhánh đã check-in để check-out.")}</small>}</div>
-      <button type="button" className="button" disabled={action.pending || !!otherBranch} onClick={() =>
-        void action.send(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in', undefined, {
+      <div className="actions member-face-actions">
+        <button type="button" className="button" disabled={action.pending || !!otherBranch} onClick={() => {
+          setFaceNotice('');
+          void action.send(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in', undefined, {
           idempotent: true, message: open ? 'Đã check-out.' : 'Đã check-in.',
-        })}><Clock3 size={17}/>{open ? 'Check-out' : 'Check-in'}</button>
+          });
+        }}><Clock3 size={17}/>{open ? 'Check-out' : 'Check-in'}</button>
+        <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending || !!otherBranch} onClick={() => {
+          action.clearFeedback(); setFaceNotice(''); setScanning(true);
+        }}><ScanFace size={17} aria-hidden="true"/> {t('Quét mặt chấm công')}</button>
+      </div>
     </div>}
     {action.feedback}
+    {faceNotice && <p className="success" role="status">{t(faceNotice)}</p>}
+    {scanning && <StaffFaceClock close={() => setScanning(false)} saved={message => { setScanning(false); setFaceNotice(message); }}/>}
   </Panel>;
 }
 
@@ -318,9 +331,17 @@ function AttendanceHistory({ management }: { management: boolean }) {
   const [page, setPage] = useState(1);
   const [closing, setClosing] = useState<Attendance>();
   const [checkingIn, setCheckingIn] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [faceNotice, setFaceNotice] = useState('');
   const query = useData<Attendance[]>(`/staff-attendance?day=${day}&view=${management ? 'branch' : 'mine'}&page=${page}`, 10000);
   return <Panel title={management ? `Chấm công chi nhánh · ${branch.name}` : t("Lịch sử chấm công của tôi")} action={management &&
-    <button type="button" className="button" onClick={() => setCheckingIn(true)}><Clock3 size={17}/> {t("Check-in nhân viên")}</button>}>
+    <div className="actions member-face-actions">
+      <button type="button" className="plain" aria-haspopup="dialog" onClick={() => { setFaceNotice(''); setScanning(true); }}>
+        <ScanFace size={17} aria-hidden="true"/> {t('Quét mặt chấm công nhân viên')}
+      </button>
+      <button type="button" className="button" onClick={() => setCheckingIn(true)}><Clock3 size={17}/> {t("Check-in nhân viên")}</button>
+    </div>}>
+    {faceNotice && <p className="success" role="status">{t(faceNotice)}</p>}
     <WeekSelector day={day} change={next => { setDay(next); setPage(1); }}/>
     <State query={query} empty={query.data?.length === 0}/>
     {query.data?.map(item => {
@@ -342,7 +363,49 @@ function AttendanceHistory({ management }: { management: boolean }) {
       setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setCheckingIn(false);
     }}/>}
     {closing && <CloseAttendance item={closing} close={() => setClosing(undefined)}/>}
+    {scanning && <StaffFaceClock management close={() => setScanning(false)} saved={message => {
+      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setScanning(false); setFaceNotice(message);
+    }}/>}
   </Panel>;
+}
+
+function StaffFaceClock({ management = false, close, saved }: { management?: boolean; close: () => void; saved: (message: string) => void }) {
+  const { t } = useLanguage();
+  const { branch } = useBusiness();
+  const action = useAction();
+  const [search, setSearch] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
+  const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, management);
+  const selected = !management || !!employeeId;
+  const clock = useData<ClockStatus>(`/staff-clock${employeeId ? `?employeeId=${employeeId}` : ''}`, undefined, selected);
+  const { open, branchName, photoVersion } = (selected ? clock.data : undefined) ?? {};
+  const otherBranch = open && open.branchId !== branch.id;
+  return <BusinessDialog title={t(management ? 'Quét mặt chấm công nhân viên' : 'Quét mặt chấm công')} close={close}
+    pending={action.pending} className="member-face-dialog">
+    {management && <>
+      <label>{t('Tìm nhân viên')}<input type="search" maxLength={120} value={search} disabled={action.pending}
+        onChange={event => { setSearch(event.target.value); setEmployeeId(''); action.clearFeedback(); }}/></label>
+      <State query={employees} empty={employees.data?.length === 0}/>
+      <label>{t('Nhân viên')}<select value={employeeId} disabled={action.pending} onChange={event => {
+        setEmployeeId(event.target.value); action.clearFeedback();
+      }}><option value="">{t('Chọn nhân viên')}</option>
+        {employees.data?.map(item => <option value={item.id} key={item.id}>{employeeName(item)}</option>)}
+      </select></label>
+    </>}
+    {selected && <State query={clock}/>}
+    {otherBranch ? <p className="notice">{t('Chọn chi nhánh đã check-in để check-out.')} {branchName}</p> :
+      selected && clock.isSuccess && (photoVersion ? <>
+        <p className="muted">{t(open ? 'Đang trong ca. Quét mặt để check-out.' : 'Quét mặt để check-in vào ca.')}</p>
+        <FaceCheckPanel key={`${employeeId}:${photoVersion}:${open?.id ?? ''}`} photoLabel="Ảnh hồ sơ nhân viên" photoVersion={photoVersion}
+          photoPath={management ? `/staff/${employeeId}/avatar` : '/staff-clock/photo'}
+          confirmLabel={open ? 'Xác nhận check-out' : 'Xác nhận check-in'} pending={action.pending} confirm={async () => {
+            const response = await action.send<Attendance>(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in',
+              { photoVersion, ...(management && { employeeId }) }, { idempotent: true });
+            if (response) saved(open ? 'Đã check-out.' : 'Đã check-in.');
+          }}/>
+      </> : <p className="notice">{t('Hãy bổ sung ảnh chân dung trong hồ sơ nhân viên trước khi quét mặt.')}</p>)}
+    {action.feedback}
+  </BusinessDialog>;
 }
 
 function CheckInEmployee({ close, saved }: { close: () => void; saved: () => void }) {

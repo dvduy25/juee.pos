@@ -1,14 +1,21 @@
-import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, PayloadTooLargeException, StreamableFile } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { ClientSession, Types } from 'mongoose';
 import type { Scope } from '../middleware/business-access';
 import { StaffDocument, StaffIdentity } from '../models';
+import { found } from '../utils/db';
 import { productImageLimits, readProductImage } from './product-image';
 
 const maxDocuments = 8;
 export const staffUploadFields = [{ name: 'avatar', maxCount: 1 }, { name: 'documents', maxCount: maxDocuments }];
 export const staffUploadOptions = { limits: { ...productImageLimits, files: maxDocuments + 1, fieldSize: 16_384 } };
 export type StaffFiles = { avatar?: { buffer: Buffer }[]; documents?: { buffer: Buffer; originalname: string }[] };
+
+export async function staffAvatarImage(tenantId: Types.ObjectId, membershipId: Types.ObjectId) {
+  const record = await StaffIdentity.findOne({ tenantId, membershipId }).select('avatar.contentType +avatar.bytes');
+  const avatar = found(record?.avatar, 'Hồ sơ chưa có ảnh đại diện.');
+  return new StreamableFile(avatar.bytes, { type: avatar.contentType, length: avatar.bytes.length });
+}
 
 export function readStaffImages(files?: StaffFiles) {
   const avatar = readProductImage(files?.avatar?.[0]);

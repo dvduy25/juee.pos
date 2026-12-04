@@ -719,6 +719,10 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .member-face-image { position: relative; display: grid; place-items: center; overflow: hidden; aspect-ratio: 1; border-radius: 12px; background: var(--tint); color: var(--accent); }
 .member-face-image img, .member-face-image video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .member-face-image video { transform: scaleX(-1); }
+.member-photo-camera-preview { aspect-ratio: 4 / 3; max-height: 48dvh; }
+.member-auto-camera-name { position: absolute; inset: auto 8px 8px; padding: 10px; color: #fff; background: #192322e8;
+  border-radius: 8px; text-align: center; overflow-wrap: anywhere; }
+.member-auto-check-in { display: grid; gap: 6px; }
 .member-face-actions { flex-wrap: wrap; }
 .staff-identity-avatar { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .staff-identity-avatar > label { flex: 1; min-width: 0; }

@@ -5,7 +5,7 @@ import { CategoryOptions } from '@/components/service-categories';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Plus, ScanFace, ScanLine, Search } from 'lucide-react';
+import { Camera, Plus, ScanFace, ScanLine, Search } from 'lucide-react';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { BusinessDialog } from '@/components/business-dialog';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -13,7 +13,9 @@ import { currency, date, submit, value, vietnamLocalTime } from '@/lib/format';
 import { planPrice, planUnits, type MemberPlan as Plan } from '@/lib/member-plans';
 import { ApiError } from '@/services/api-client';
 import { MemberPhoto } from './member-photo';
+import { MemberPhotoField } from './member-photo-field';
 import { MemberFaceCheckIn } from './member-face-check-in';
+import { MemberAutoCheckIn } from './member-auto-check-in';
 import { paymentMethodLabels, ServicePaymentField, type PaymentMethod } from './service-payment';
 import { VisitProgressFields } from '@/features/check-in/visit-progress';
 import { checkInMethodLabels as methods, memberCredentialLabels as credentials, type CheckInMethod as Method,
@@ -110,12 +112,18 @@ export function MemberCheckIn() {
   const [details, setDetails] = useState<Visit>();
   const [addingMember, setAddingMember] = useState(false);
   const [faceBranch, setFaceBranch] = useState('');
+  const [autoBranch, setAutoBranch] = useState('');
+  const autoPreference = `juee:member-auto-check-in:${root}`;
+  const autoOn = autoBranch === root && permitted.includes('FACE');
   const [faceConfirmed, setFaceConfirmed] = useState(false);
   const [registration, setRegistration] = useState('');
   const recent = visits.data ?? [];
   const latest = last && !recent.some(visit => visit.id === last.id) && (!recent[0] || last.createdAt >= recent[0].createdAt)
     ? [last, ...recent] : recent;
   const code = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    try { setAutoBranch(sessionStorage.getItem(autoPreference) === 'on' ? root : ''); } catch { /* Camera can run without stored preferences. */ }
+  }, [autoPreference, root]);
   if (!allowed) return <p className="error">{t("Bạn không có quyền check-in hội viên.")}</p>;
   return <div className="service-workspace">
     <div className="desk-page-title"><h1>Check-in</h1>
@@ -151,16 +159,31 @@ export function MemberCheckIn() {
         </label>
         <div className="actions member-face-actions">
           <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> Check-in</button>
-          {permitted.includes('FACE') && <button type="button" className="plain" disabled={action.pending} aria-haspopup="dialog" onClick={() => setFaceBranch(root)}>
+          {permitted.includes('FACE') && <button type="button" className="plain" disabled={action.pending || autoOn} aria-haspopup="dialog" onClick={() => setFaceBranch(root)}>
             <ScanFace size={17} aria-hidden="true"/> {t('Quét mặt hội viên')}
           </button>}
         </div>
       </form>}{action.feedback}
+      {permitted.includes('FACE') && <label className="option-switch">
+        <Camera size={17} aria-hidden="true"/><span>{t('Tự check-in bằng camera')}</span>
+        <input type="checkbox" role="switch" checked={autoOn} onChange={event => {
+          const enabled = event.target.checked;
+          setAutoBranch(enabled ? root : '');
+          try {
+            if (enabled) sessionStorage.setItem(autoPreference, 'on');
+            else sessionStorage.removeItem(autoPreference);
+          } catch { /* Camera can run without stored preferences. */ }
+        }}/>
+        <span className="option-switch-track" aria-hidden="true"/>
+      </label>}
+      {autoOn && <MemberAutoCheckIn paused={addingMember} onCheckedIn={visit => {
+        action.clearFeedback(); setFaceConfirmed(false); setLast(visit);
+      }}/>}
       {faceConfirmed && <p className="success" role="status">{t('Đã ghi nhận check-in.')}</p>}
-      {last && <MemberVisitRows visits={[last]} onDetails={setDetails} highlight/>}
+      {last && !autoOn && <MemberVisitRows visits={[last]} onDetails={setDetails} highlight/>}
     </Panel><Panel title={t("Lượt vào gần đây")}>
-      <State query={visits} empty={visits.data?.length === 0}/>
-      <MemberVisitRows visits={latest.slice(0, 6)} onDetails={setDetails} showLatestProgress={latest[0]?.id !== last?.id}/>
+      <State query={visits} empty={visits.data?.length === 0 && latest.length === 0}/>
+      <MemberVisitRows visits={latest.slice(0, 6)} onDetails={setDetails} showLatestProgress={autoOn || latest[0]?.id !== last?.id}/>
       <Link className="plain" href="/dashboard/member-visits">{t("Xem lịch sử")}</Link>
     </Panel></div>
     {faceBranch === root && <MemberFaceCheckIn key={root} close={() => setFaceBranch('')} onCheckedIn={visit => {
@@ -358,19 +381,20 @@ function MemberDeleteDialog({ member, close, onDeleted }: { member: Member; clos
 
 function MemberProfile({ member, close, onCreated }: { member?: Member; close: () => void; onCreated?: (member: Member) => void }) {
   const { t } = useLanguage();
-  const { role, mode } = useBusiness();
+  const { role, mode, root } = useBusiness();
+  const client = useQueryClient();
   const action = useAction();
   const plans = useData<Plan[]>('/member-plans', undefined, !member);
   const activePlans = plans.data?.filter(plan => plan.active) ?? [];
   const [planId, setPlanId] = useState('');
+  const [image, setImage] = useState<File>();
   const selectedPlan = activePlans.find(plan => plan.id === planId);
   const price = selectedPlan?.price ?? 0;
   const planLabel = mode === 'POOL' ? 'Gói bơi' : 'Gói tập';
   const content = <>
     {member && <p>{t("Mã hội viên")} <code>{member.code}</code></p>}
     <form onSubmit={event => submit(event, form => {
-      if (!member && !selectedPlan) return;
-      const image = form.get('image');
+      if (!member && (!selectedPlan || !image)) return;
       const fields = { name: value(form, 'name'), phone: value(form, 'phone') };
       const payload = member ? { ...fields, active: form.has('active') } : { ...fields, planId, payment: planPayment(price, form) };
       let body: FormData | typeof payload = payload;
@@ -381,13 +405,16 @@ function MemberProfile({ member, close, onCreated }: { member?: Member; close: (
       }
       void action.send<Member>(member ? `/members/${member.id}` : '/members', body, member ?
         { method: 'PATCH', message: 'Đã lưu hồ sơ.' } : { idempotent: true }).then(result => {
-        if (result && !member) onCreated?.(result);
-        else if (!result && !member) void plans.refetch();
+        if (result) {
+          setImage(undefined);
+          void client.invalidateQueries({ queryKey: ['member-face-gallery', root] });
+          if (!member) onCreated?.(result);
+        } else if (!member) void plans.refetch();
       });
     })}>
       <label>{t("Họ tên")}<input name="name" defaultValue={member?.name} maxLength={120} required/></label>
       <label>{t("Số điện thoại")}<input name="phone" type="tel" autoComplete="off" defaultValue={member?.phone} maxLength={16} required/></label>
-      <MemberPhotoField key={member?.photo?.version ?? 'new-photo'} member={member}/>
+      <MemberPhotoField key={member?.photo?.version ?? 'new-photo'} member={member} image={image} onChange={setImage} pending={action.pending}/>
       {!member && <><State query={plans}/>
         {plans.isSuccess && !activePlans.length && <p>{t("Chưa có gói đang hoạt động tại chi nhánh.")} {role === 'OWNER' &&
           <Link href="/dashboard/company?tab=member-plans">{t("Tạo gói trong Quản lý doanh nghiệp")}</Link>}</p>}
@@ -398,43 +425,12 @@ function MemberProfile({ member, close, onCreated }: { member?: Member; close: (
         {price > 0 && <><p>{t("Phải thu")} <strong>{currency.format(price)}</strong></p><ServicePaymentField due={price}/></>}
       </>}
       {member && <label className="check"><input name="active" type="checkbox" defaultChecked={member.active}/> {t("Cho phép check-in")}</label>}
-      <button className="button" disabled={action.pending || (!member && !selectedPlan)}>{member ? t("Lưu hồ sơ") :
+      <button className="button" disabled={action.pending || (!member && (!selectedPlan || !image))}>{member ? t("Lưu hồ sơ") :
         price > 0 ? t("Xác nhận đã thu và thêm hội viên") : t("Thêm hội viên")}</button>
     </form>{action.feedback}
   </>;
   return member ? <Panel title={member.name} action={<button type="button" className="plain" onClick={close}>{t("Đóng hồ sơ")}</button>}>{content}</Panel> :
     <BusinessDialog title={t("Thêm hội viên")} close={close} pending={action.pending}>{content}</BusinessDialog>;
-}
-
-function MemberPhotoField({ member }: { member?: Member }) {
-  const { t } = useLanguage();
-  const [file, setFile] = useState<File>();
-  const [image, setImage] = useState('');
-  const [error, setError] = useState('');
-  const version = member?.photo?.version;
-  useEffect(() => {
-    if (!file) { setImage(''); return; }
-    const url = URL.createObjectURL(file);
-    setImage(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return <>
-    {image && <img className="member-photo" src={image} alt={t("Ảnh hội viên")}/>}
-    {!image && member && version && <MemberPhoto memberId={member.id} version={version} size="large"/>}
-    <label>{version ? t("Đổi ảnh hội viên") : t("Ảnh hội viên")}
-      <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required={!member} onChange={event => {
-        const input = event.currentTarget;
-        const selected = input.files?.[0];
-        const message = selected && selected.size > 4 * 1024 * 1024 ? t("Tệp ảnh vượt quá 4 MB.") :
-          selected && !selected.size ? t("Tệp ảnh trống.") : '';
-        input.setCustomValidity(message);
-        setError(message);
-        setFile(message ? undefined : selected);
-      }}/>
-      <small>{t("JPG, PNG hoặc WebP, tối đa 4 MB.")}</small>
-    </label>
-    {error && <p className="error" role="alert">{t(error)}</p>}
-  </>;
 }
 
 function MemberEnrollment({ member }: { member: Member }) {

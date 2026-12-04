@@ -19,7 +19,7 @@ import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { reportPeriods, revenueRange } from '../services/revenue';
 import { branchReport } from '../services/branch-report';
 import { accountMailConfigured, requestAccountLink } from '../services/account-email';
-import { readStaffImages, saveStaffIdentity, staffUploadFields, staffUploadOptions, type StaffFiles } from '../services/staff-identity';
+import { readStaffImages, saveStaffIdentity, staffAvatarImage, staffUploadFields, staffUploadOptions, type StaffFiles } from '../services/staff-identity';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const identifier = (value: string) => read(objectId, value);
@@ -269,10 +269,7 @@ export class OperationsController {
     const { scope, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule');
     const member = found(await Membership.findOne({ _id: identifier(route.id), tenantId: scope.tenantId, archivedAt: null,
       ...(membership.role !== 'OWNER' && { branchIds: scope.branchId }) }).select('staffAvatarVersion').lean(), 'Không tìm thấy hồ sơ.');
-    const record = await StaffIdentity.findOne({ tenantId: scope.tenantId, membershipId: member._id })
-      .select('avatar.contentType +avatar.bytes');
-    const avatar = found(record?.avatar, 'Hồ sơ chưa có ảnh đại diện.');
-    return new StreamableFile(avatar.bytes, { type: avatar.contentType, length: avatar.bytes.length });
+    return staffAvatarImage(scope.tenantId, member._id);
   }
 
   @Get('staff/:id/identity')

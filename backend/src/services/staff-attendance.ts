@@ -8,7 +8,7 @@ export async function staffEmployee(scope: Scope, membershipId: string | Types.O
   const member = found(await Membership.findOne({ tenantId: scope.tenantId, _id: membershipId, disabled: { $ne: true }, archivedAt: null,
     $or: [{ role: 'OWNER' }, { branchIds: scope.branchId }] }).session(session ?? null).lean(), 'Không tìm thấy nhân viên đang làm việc tại chi nhánh.');
   const user = !member.staffName && member.userId ? await User.findById(member.userId).select('name').session(session ?? null).lean() : null;
-  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên' };
+  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên', photoVersion: member.staffAvatarVersion ?? undefined };
 }
 
 type Source = { at: Date; actorId?: string; method: 'MANUAL' | typeof staffDeviceMethods[number]; deviceId?: Types.ObjectId };

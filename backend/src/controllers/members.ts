@@ -195,8 +195,10 @@ async function checkInMember(scope: Scope, session: ClientSession, identity: Mem
   ]).session(session);
   if (member.enrollment?.kind === 'VISITS') {
     member.enrollment.remaining = (member.enrollment.remaining ?? 0) - 1;
-    await member.save({ session });
   }
+  // Serialize the cooldown check across counters, including plans with unlimited visits.
+  member.increment();
+  await member.save({ session });
   const expiresOn = member.enrollment?.expiresOn ?? member.expiresOn;
   const progress = {
     registeredOn: member.createdAt ? facilityToday(member.createdAt.getTime()) : undefined,
@@ -391,6 +393,18 @@ export class MembersController {
     requireFacility(branch.mode);
     const member = found(await FacilityMember.findOne({ ...scope, _id: read(objectId, route.id) }).lean(), 'Không tìm thấy hội viên.');
     return { ...member, code: member.code || legacyCode(member._id), accessStatus: memberAccessStatus(member, facilityToday()) };
+  }
+
+  @Get('member-face-gallery')
+  @Header('Cache-Control', 'private, no-store')
+  async faceGallery(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
+    const { scope, branch } = await access(req, route.tenantId, route.branchId, 'members.read');
+    requireFacility(branch.mode);
+    requireMethod(branch.memberCheckInMethods, 'FACE');
+    const { after } = read(z.object({ after: objectId.optional() }), query);
+    const members = await FacilityMember.find({ ...scope, active: { $ne: false }, 'photo.version': { $type: 'string' },
+      ...(after && { _id: { $gt: mongoId(after) } }) }).select('name photo.version').sort('_id').limit(50).lean();
+    return members.flatMap(item => item.photo ? [{ id: String(item._id), name: item.name, photoVersion: item.photo.version }] : []);
   }
 
   @Get('members/:id/history')

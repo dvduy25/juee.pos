@@ -578,9 +578,15 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(`${secondRoot}/staff/${managerMembership.id}`, 'DELETE', undefined, owner)).status, 409);
     const checkOutStaffPath = `${secondRoot}/staff-clock/${checkedInStaff.id}/check-out`;
     assert.equal((await request(checkOutStaffPath, 'POST', undefined, owner, { 'Idempotency-Key': randomUUID() })).status, 403);
-    const checkedOutStaff = await request(checkOutStaffPath, 'POST', undefined, delegatedManager, { 'Idempotency-Key': randomUUID() });
+    const ownStaffPhoto = await request(`${secondRoot}/staff-clock/photo`, 'GET', undefined, delegatedManager);
+    assert.equal(ownStaffPhoto.status, 200);
+    assert.match(ownStaffPhoto.headers.get('cache-control') ?? '', /no-store/);
+    const checkedOutStaff = await request(checkOutStaffPath, 'POST', { photoVersion: managerMembership.staffAvatarVersion },
+      delegatedManager, { 'Idempotency-Key': randomUUID() });
     assert.equal(checkedOutStaff.status, 201);
-    assert.equal((await checkedOutStaff.json()).status, 'CLOSED');
+    const checkedOutRecord = await checkedOutStaff.json();
+    assert.equal(checkedOutRecord.status, 'CLOSED');
+    assert.equal(checkedOutRecord.checkOutMethod, 'FACE');
     assert.equal((await (await request(`${secondRoot}/staff-attendance?view=branch`, 'GET', undefined, owner)).json())[0]?.id, checkedInStaff.id);
     const staffProfiles = `${secondRoot}/staff`;
     const profilePayload = { role: 'WAITER', branchIds: [added.id], staffName: 'Nhân viên không dùng tài khoản', citizenId: '001000000103' };
@@ -618,13 +624,24 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const identityAfterRemoval = await (await request(employeeIdentityPath, 'GET', undefined, owner)).json();
     assert.equal(identityAfterRemoval.citizenId, profilePayload.citizenId);
     assert.deepEqual(identityAfterRemoval.documents.map((file: { name: string }) => file.name), ['mat-sau.png']);
-    const clockedEmployee = await request(`${secondRoot}/staff-clock/check-in`, 'POST',
-      { employeeId: employeeProfile.id }, delegatedManager, { 'Idempotency-Key': randomUUID() });
+    const employeeClockIn = `${secondRoot}/staff-clock/check-in`;
+    const employeeFaceBody = { employeeId: employeeProfile.id, photoVersion: employeeProfile.staffAvatarVersion };
+    const employeeFaceKey = { 'Idempotency-Key': randomUUID() };
+    assert.equal((await request(employeeClockIn, 'POST', { ...employeeFaceBody, photoVersion: '0'.repeat(32) },
+      delegatedManager, employeeFaceKey)).status, 409);
+    const clockedEmployee = await request(employeeClockIn, 'POST', employeeFaceBody, delegatedManager, employeeFaceKey);
     assert.equal(clockedEmployee.status, 201);
     const recordedAttendance = await clockedEmployee.json();
     assert.equal(recordedAttendance.membershipId, employeeProfile.id);
-    assert.equal((await request(`${secondRoot}/staff-clock/${recordedAttendance.id}/check-out`, 'POST',
-      { reason: 'Kết thúc ca' }, delegatedManager, { 'Idempotency-Key': randomUUID() })).status, 201);
+    assert.equal(recordedAttendance.checkInMethod, 'FACE');
+    assert.deepEqual(await (await request(employeeClockIn, 'POST', employeeFaceBody, delegatedManager, employeeFaceKey)).json(), recordedAttendance);
+    const employeeClock = await (await request(`${secondRoot}/staff-clock?employeeId=${employeeProfile.id}`, 'GET', undefined, delegatedManager)).json();
+    assert.equal(employeeClock.open.id, recordedAttendance.id);
+    assert.equal(employeeClock.photoVersion, employeeProfile.staffAvatarVersion);
+    const employeeClockOut = await request(`${secondRoot}/staff-clock/${recordedAttendance.id}/check-out`, 'POST',
+      employeeFaceBody, delegatedManager, { 'Idempotency-Key': randomUUID() });
+    assert.equal(employeeClockOut.status, 201);
+    assert.equal((await employeeClockOut.json()).checkOutMethod, 'FACE');
     const futureStart = new Date(Date.now() + 10 * 86_400_000);
     const shiftTimes = { startsAt: futureStart.toISOString(), endsAt: new Date(+futureStart + 8 * 3_600_000).toISOString() };
     const shiftDay = facilityToday(+futureStart);
@@ -1438,6 +1455,11 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(profile.accessStatus, 'ACTIVE');
     assert.deepEqual(profile.photo, photoInfo);
     assert.equal((await request(memberRoot, 'GET', undefined, staff)).status, 403);
+    const faceGallery = await request(`${secondRoot}/member-face-gallery`, 'GET', undefined, delegatedManager);
+    assert.equal(faceGallery.status, 200);
+    assert.match(faceGallery.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await faceGallery.json(), [{ id: memberId, name: memberInput.name, photoVersion: photoInfo.version }]);
+    assert.equal((await request(`${secondRoot}/member-face-gallery`, 'GET', undefined, staff)).status, 403);
 
     const visitPath = `${secondRoot}/member-check-ins`;
     const assign = (planId: string, key = randomUUID(), payment?: { method: string; expectedAmount: number }) =>
@@ -1475,6 +1497,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(devicePath, 'POST', identity, undefined, { 'Idempotency-Key': randomUUID() })).status, 401);
     const settingsPath = `${secondRoot}/member-check-in-settings`;
     assert.equal((await request(settingsPath, 'PATCH', { methods: ['CARD'] }, owner)).status, 200);
+    assert.equal((await request(`${secondRoot}/member-face-gallery`, 'GET', undefined, owner)).status, 403);
     assert.equal((await request(devicePath, 'POST', identity, undefined, event)).status, 403);
     assert.equal((await request(visitPath, 'POST', { method: 'MEMBER_CODE', code: memberCode }, owner)).status, 403);
     assert.equal((await request(settingsPath, 'PATCH', { methods: ['CARD', 'FACE', 'MEMBER_CODE'] }, owner)).status, 200);
