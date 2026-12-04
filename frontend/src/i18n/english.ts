@@ -907,7 +907,6 @@ export const english: Readonly<Record<string, string>> = {
   "Chưa đăng bán": "Unlisted",
   "Đã đăng bán": "Listed",
   "Đã ngừng bán": "No longer for sale",
-  "Chọn hàng chưa đăng trên trang này": "Select unlisted items on this page",
   "Chọn tất cả hàng chưa đăng": "Select all unlisted items",
   "Đang chọn hàng chưa đăng…": "Selecting unlisted items…",
   "Không tải được danh sách hàng chưa đăng bán.": "Could not load unlisted items.",

@@ -29,7 +29,6 @@ export function WarehouseListingPicker({ selected, select, next, hidden }: {
     `/retail-products/warehouse?page=${page}&q=${encodeURIComponent(q)}${status ? `&status=${status}` : ''}`, undefined, !hidden);
   const items = query.data?.items ?? [];
   const checkedIds = new Set(selected.map(item => item.id));
-  const selectable = items.filter(item => item.listingStatus === 'UNLISTED' && !checkedIds.has(item.id));
   const hasUnavailable = items.some(item => checkedIds.has(item.id) && item.listingStatus !== 'UNLISTED');
 
   async function selectAll() {
@@ -62,8 +61,6 @@ export function WarehouseListingPicker({ selected, select, next, hidden }: {
       <button className="plain" type="button" disabled={selectingAll} onClick={() => void selectAll()}>
         {selectingAll ? t("Đang chọn hàng chưa đăng…") : t("Chọn tất cả hàng chưa đăng")}
       </button>
-      {selectable.length > 0 && <button className="plain" type="button" disabled={selectingAll}
-        onClick={() => select([...selected, ...selectable])}>{t("Chọn hàng chưa đăng trên trang này")}</button>}
     </div>
     {selectError && <p className="error" role="alert">{t(selectError)}</p>}
     <State query={query} empty={query.data?.items.length === 0}/>
