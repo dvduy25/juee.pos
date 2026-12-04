@@ -4,19 +4,20 @@ import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { verifyOrigin } from '../middleware/auth';
-import { access, logChange, requireSharedCatalog } from '../middleware/business-access';
+import { access, assertRestaurantMode, logChange, requireSharedCatalog } from '../middleware/business-access';
 import { found, isDuplicate } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
 import { BranchProductPrice, BuffetPackage, Category, DishRecipe, HotelPackage, HotelRoom, MemberPlan, Product, ProductVariant, TableSession, TicketType, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
 
 import { scopedRoute } from '../routes/branch';
-import { catalog, listWarehouseProduct, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction } from '../services/catalog';
+import { catalog, listWarehouseProduct, moveCatalogItem, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction } from '../services/catalog';
 import { dishRecipeInput, saveDishRecipe } from '../services/dish-recipes';
 import { buffetMenuFilter } from '../services/buffet';
 import { idempotent } from '../services/sales';
 import { optimizeProductImage, productImageLimits, productImagePath, readProductImage } from '../services/product-image';
 import { categoryFields, createCategory, orderedCategories, validateCategory } from '../services/categories';
+import { moveServiceDisplayItem, serviceDisplayKinds, serviceDisplayRules } from '../services/service-display-order';
 
 const variantSchema = z.object({
   sku: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
@@ -133,7 +134,8 @@ export class CatalogController {
     return transaction(async session => {
       const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
       const item = found(await Category.findOneAndDelete({ _id: id, tenantId: scope.tenantId }, { session }).lean(), 'Danh mục không tồn tại.');
-      const result = await Product.updateMany({ tenantId: scope.tenantId, categoryId: item._id }, { $unset: { categoryId: 1 } }, { session });
+      const result = await Product.updateMany({ tenantId: scope.tenantId, categoryId: item._id },
+        { $unset: { categoryId: 1, menuPosition: 1, retailPositions: 1 } }, { session });
       await WarehouseItem.updateMany({ tenantId: scope.tenantId, categoryId: item._id },
         { $unset: { categoryId: 1 }, $inc: { revision: 1 } }, { session });
       const filter = { tenantId: scope.tenantId, categoryId: item._id };
@@ -333,7 +335,7 @@ export class CatalogController {
     return transaction(async session => {
       const { scope, actorId, membership } = await access(req, params.tenantId, params.branchId, 'catalog.branch-write', session);
       const filter = { ...productBranchFilter(scope), _id: id };
-      const current = found(await Product.findOne(filter).select('images warehouseItemId retailBranchId').session(session).lean());
+      const current = found(await Product.findOne(filter).select('images warehouseItemId retailBranchId categoryId status productType').session(session).lean());
       if (!current.retailBranchId) await requireSharedCatalog(scope.tenantId, membership, session);
       await validateCategory(scope.tenantId, categoryId, session);
       if (current.warehouseItemId && (input.name !== undefined || categoryId !== undefined || input.productType !== undefined ||
@@ -343,6 +345,13 @@ export class CatalogController {
       const fields: Partial<ProductInput> & { status?: string; imageFile?: typeof imageFile } = { ...input, categoryId: categoryId ?? undefined };
       const unset: Record<string, 1> = {};
       if (categoryId === null) unset.categoryId = 1;
+      if ((categoryId !== undefined && categoryId !== (current.categoryId?.toString() ?? null)) ||
+        (input.status === 'ARCHIVED' && current.status !== 'ARCHIVED')) {
+        unset.menuPosition = 1;
+        unset.retailPositions = 1;
+      }
+      if (input.productType === 'RETAIL' && current.productType !== 'RETAIL') unset.menuPosition = 1;
+      if (input.productType === 'FOOD' && current.productType !== 'FOOD') unset.retailPositions = 1;
       if (imageFile || removeImage) {
         const remaining = (input.images ?? current.images ?? []).slice(1);
         fields.images = imageFile ? [productImagePath(id, imageFile.version), ...remaining] : remaining;
@@ -356,6 +365,42 @@ export class CatalogController {
     });
   }
 
+  @Patch('products/:id/menu-order')
+  async menuOrder(@Req() req: Request, @Param() route: { tenantId: string; branchId: string; id: string }, @Body() body: unknown,
+    @Headers('idempotency-key') key?: string) {
+    const id = read(objectId, route.id);
+    const { direction, type } = read(z.object({ direction: z.enum(['up', 'down']), type: z.enum(['FOOD', 'RETAIL']).default('FOOD') }).strict(), body);
+    const permission = type === 'FOOD' ? 'products.write' : 'catalog.branch-write';
+    function assertMode(mode: BranchMode) {
+      if (type === 'FOOD') assertRestaurantMode(mode);
+      else if (!retailBranchModes.includes(mode)) throw new ConflictException('Chi nhánh này không có quầy bán lẻ.');
+    }
+    const { scope, actorId, branch } = await access(req, route.tenantId, route.branchId, permission);
+    assertMode(branch.mode);
+    return idempotent(scope, 'PRODUCT_REORDER', key, { actorId, id, direction, type }, async session => {
+      const current = await access(req, route.tenantId, route.branchId, permission, session);
+      assertMode(current.branch.mode);
+      return moveCatalogItem(scope, actorId, id, direction, type, serviceCounterModes.includes(current.branch.mode), session);
+    });
+  }
+
+  @Patch('service-display-order/:kind/:id')
+  async serviceDisplayOrder(@Req() req: Request, @Param() route: { tenantId: string; branchId: string; kind: string; id: string },
+    @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+    const kind = read(z.enum(serviceDisplayKinds), route.kind);
+    const id = read(objectId, route.id);
+    const { direction } = read(z.object({ direction: z.enum(['up', 'down']) }).strict(), body);
+    const { permission } = serviceDisplayRules[kind];
+    const modes: readonly BranchMode[] = serviceDisplayRules[kind].modes;
+    const { scope, actorId, branch } = await access(req, route.tenantId, route.branchId, permission);
+    if (!modes.includes(branch.mode)) throw new ConflictException('Mục này không thuộc mô hình của chi nhánh.');
+    return idempotent(scope, 'SERVICE_DISPLAY_REORDER', key, { actorId, kind, id, direction }, async session => {
+      const current = await access(req, route.tenantId, route.branchId, permission, session);
+      if (!modes.includes(current.branch.mode)) throw new ConflictException('Mục này không thuộc mô hình của chi nhánh.');
+      return moveServiceDisplayItem(scope, actorId, kind, id, direction, session);
+    });
+  }
+
   @Delete('products/:id')
   async archive(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }) {
     const id = read(objectId, params.id);
@@ -365,7 +410,7 @@ export class CatalogController {
       const product = found(await Product.findOne(filter).select('status retailBranchId').session(session).lean(), 'Không tìm thấy sản phẩm.');
       if (!product.retailBranchId) await requireSharedCatalog(scope.tenantId, membership, session);
       if (product.status !== 'ARCHIVED') {
-        await Product.updateOne(filter, { $set: { status: 'ARCHIVED' } }, { session });
+        await Product.updateOne(filter, { $set: { status: 'ARCHIVED' }, $unset: { menuPosition: 1, retailPositions: 1 } }, { session });
         await logChange(scope, actorId, 'PRODUCT_ARCHIVE', product._id, session);
       }
       return { id, status: 'ARCHIVED' };

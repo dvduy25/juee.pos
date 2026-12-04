@@ -1,7 +1,8 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
-import { CategoryField } from '@/components/service-categories';
+import { CategoryField, CategorySections } from '@/components/service-categories';
+import { DisplayOrderButtons } from '@/components/display-order-buttons';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -24,12 +25,15 @@ export function TicketTypes() {
   return <Panel title={t("Danh sách loại vé")} action={<button type="button" className="button" onClick={() => { setNotice(''); setEditor('new'); }}><Plus size={17}/> {t("Thêm loại vé")}</button>}>
     <State query={query} empty={query.data?.length === 0}/>
     {notice && <p className="success" role="status">{notice}</p>}
-    {query.data?.map(type => <div className="list-row" key={type.id}>
+    <CategorySections items={query.data} grid="menu-dish-list">{type => <div className="list-row service-list-row" key={type.id}>
       <div><strong>{type.name}</strong><small>{currency.format(type.price)} {t("· Đã bán")} {type.sold}
         {type.capacity != null && `/${type.capacity} vé · Còn ${type.remaining} vé`}</small>
         {type.earlyUntil && type.earlyPrice != null && <small>{t("Giá mua sớm")} {currency.format(type.earlyPrice)} {t("đến")} {date(type.earlyUntil)}</small>}</div>
-      <button type="button" className="plain" onClick={() => { setNotice(''); setEditor(type); }}>{t("Sửa loại vé")}</button>
-    </div>)}
+      <div className="actions">
+        <DisplayOrderButtons name={type.name} path={`/service-display-order/ticket-types/${type.id}`}/>
+        <button type="button" className="plain" onClick={() => { setNotice(''); setEditor(type); }}>{t("Sửa loại vé")}</button>
+      </div>
+    </div>}</CategorySections>
     {editor && <TicketTypeEditor type={editor === 'new' ? undefined : editor} close={() => setEditor(undefined)}
       saved={name => { setNotice(`Đã lưu loại vé ${name}.`); setEditor(undefined); }}/>}
   </Panel>;

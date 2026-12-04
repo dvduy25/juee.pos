@@ -1,7 +1,8 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
-import { CategoryField } from '@/components/service-categories';
+import { CategoryField, CategorySections } from '@/components/service-categories';
+import { DisplayOrderButtons } from '@/components/display-order-buttons';
 import { useLanguage } from '@/i18n/language';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
@@ -24,10 +25,13 @@ export function MemberPlans() {
     <button type="button" className="button" onClick={() => { setNotice(''); setEditor('new'); }}><Plus size={17}/> {t(addLabel)}</button>}>
     {notice && <p className="success" role="status">{notice}</p>}
     <State query={query} empty={query.data?.length === 0}/>
-    {query.data?.map(plan => <div className="list-row" key={plan.id}>
+    <CategorySections items={query.data} grid="menu-dish-list">{plan => <div className="list-row service-list-row" key={plan.id}>
       <div><strong>{plan.name}</strong><small>{planUnits(plan)} · {planPrice(plan)}</small><small>{plan.active ? t("Đang dùng") : t("Ngừng nhận đăng ký")}</small></div>
-      <button className="plain" type="button" onClick={() => { setNotice(''); setEditor(plan); }}>{t("Sửa gói")}</button>
-    </div>)}
+      <div className="actions">
+        <DisplayOrderButtons name={plan.name} path={`/service-display-order/member-plans/${plan.id}`}/>
+        <button className="plain" type="button" onClick={() => { setNotice(''); setEditor(plan); }}>{t("Sửa gói")}</button>
+      </div>
+    </div>}</CategorySections>
     {editor && <MemberPlanEditor plan={editor === 'new' ? undefined : editor} addLabel={addLabel} close={() => setEditor(undefined)} onSaved={name => {
       setEditor(undefined);
       setNotice(editor === 'new' ? `Đã thêm gói ${name}.` : `Đã lưu gói ${name}.`);

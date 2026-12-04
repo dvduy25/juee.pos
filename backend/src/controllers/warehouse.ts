@@ -174,11 +174,13 @@ export class WarehouseController {
         throw new ConflictException('Mã vạch đã tồn tại.');
       }
       if (input.categoryId) found(await Category.exists({ tenantId: scope.tenantId, _id: input.categoryId }).session(session), 'Danh mục không tồn tại.');
+      const previousCategory = item.categoryId?.toString();
       item.set(input);
       item.revision += 1;
       await item.save({ session });
       await Product.updateOne({ tenantId: scope.tenantId, retailBranchId: scope.branchId, warehouseItemId: item._id },
-        { $set: { name: item.name, categoryId: item.categoryId ?? null } }, { session });
+        { $set: { name: item.name, categoryId: item.categoryId ?? null },
+          ...(previousCategory !== item.categoryId?.toString() ? { $unset: { retailPositions: 1 } } : {}) }, { session });
       await logChange(scope, actorId, 'WAREHOUSE_ITEM_UPDATE', item._id, session);
       return item.toObject();
     }).catch(duplicateItem);

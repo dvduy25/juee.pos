@@ -289,7 +289,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .company-catalog > p { margin: 0; }
 .menu-list-panel { display: grid; gap: 14px; }
 .menu-list-panel > .desk-section-header { margin-bottom: 0; }
-.menu-list-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(170px, 1fr); align-items: end; gap: 12px;
+.menu-list-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px;
   padding: 14px; border-radius: 10px; background: var(--surface); }
 .menu-list-filters select { width: 100%; }
 .menu-list-search { position: relative; display: block; min-width: 0; }
@@ -303,6 +303,10 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .menu-dish .catalog-product-label > img, .menu-dish-icon { flex: 0 0 58px; width: 58px; height: 58px; border-radius: 10px; }
 .menu-dish-icon { display: grid; place-items: center; color: var(--accent); background: var(--tint); }
 .menu-dish > .list-row .actions { flex-wrap: wrap; }
+.menu-position-control { display: flex; gap: 4px; }
+.menu-position-control > .plain { padding-inline: 9px; }
+.display-order { display: grid; gap: 3px; }
+.display-order :is(p, small) { margin: 0; font-size: 12px; }
 .menu-dish-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; }
 .menu-dish-tools:not(:empty) { padding-bottom: 12px; }
 .menu-dish-tools > .business-details { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }

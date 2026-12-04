@@ -1,4 +1,5 @@
 export type Category = { id: string; name: string; slug?: string };
+export type DisplayOrder = { group: string; position: number };
 export type Variant = { id: string; sku: string; barcode?: string; attributes?: { size?: string; color?: string }; basePrice: number; branchPrice?: number; retailPrice?: number; paused?: boolean };
 export type ModifierGroup = { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; additionalPrice: number }[] };
 export type RecipeIngredient = { itemId: string; quantity: number; name?: string; unit?: string };

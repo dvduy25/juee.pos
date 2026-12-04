@@ -1,7 +1,8 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
-import { CategoryField } from '@/components/service-categories';
+import { CategoryField, CategorySections } from '@/components/service-categories';
+import { DisplayOrderButtons } from '@/components/display-order-buttons';
 import { useLanguage } from '@/i18n/language';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -79,11 +80,14 @@ export function BuffetSettings() {
     <button type="button" className="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditor('new'); }}>
       <Plus size={17} aria-hidden="true"/> {t("Tạo gói buffet")}</button>}>
     <State query={query} empty={query.data?.packages.length === 0}/>
-    {query.data?.packages.map(pack => <div className="list-row" key={pack.id}>
+    <CategorySections items={query.data?.packages} grid="menu-dish-list">{pack => <div className="list-row service-list-row" key={pack.id}>
       <div><strong>{pack.name}</strong><small>{currency.format(pack.adultPrice)} {t("người lớn ·")} {currency.format(pack.childPrice)} {t("trẻ em")}</small>
         <small>{pack.productIds.length} {t("món ·")} {pack.enabled ? t("Đang dùng") : t("Ngừng dùng")}</small></div>
-      <button className="plain" type="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditor(pack); }}>{t("Sửa gói")}</button>
-    </div>)}
+      <div className="actions">
+        <DisplayOrderButtons name={pack.name} path={`/service-display-order/buffet-packages/${pack.id}`}/>
+        <button className="plain" type="button" aria-haspopup="dialog" disabled={action.pending} onClick={() => { action.clearFeedback(); setEditor(pack); }}>{t("Sửa gói")}</button>
+      </div>
+    </div>}</CategorySections>
     {!editor && action.feedback}
   </Panel>{editor && query.data && <BusinessDialog title={editing ? `Sửa ${editing.name}` : t("Tạo gói buffet")}
     close={() => setEditor(undefined)} pending={action.pending} closeLabel="Hủy">

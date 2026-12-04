@@ -69,7 +69,7 @@ export function HotelRooms() {
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const rooms = (query.data ?? []).map(room => ({
-    room, id: room.id, categoryId: room.categoryId,
+    room, id: room.id, categoryId: room.categoryId, displayOrder: room.displayOrder,
     state: room.occupiedBy?.overdue ? 'overdue' : room.occupiedBy ? 'occupied' : room.state !== 'READY' ? room.state.toLowerCase() : room.expectedToday ? 'reserved' : 'ready',
   }));
   const term = search.trim().toLocaleLowerCase('vi-VN');

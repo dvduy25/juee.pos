@@ -6,7 +6,8 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Panel, State } from '@/components/business-ui';
-import { CategoryField } from '@/components/service-categories';
+import { CategoryField, CategorySections } from '@/components/service-categories';
+import { DisplayOrderButtons } from '@/components/display-order-buttons';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { amount, currency, submit, value } from '@/lib/format';
 import { roomNextHourRate, roomStates, type HotelPackage, type Room } from '@/lib/hotel';
@@ -22,20 +23,26 @@ export function HotelSettings() {
     <Panel title={`Danh sách phòng · ${branch.name}`} action={<button className="button" type="button" onClick={() => setRoom('new')}>
       <Plus size={17}/> {t("Thêm phòng")}</button>}>
       <State query={rooms} empty={rooms.data?.length === 0}/>
-      {rooms.data?.map(item => <div className="list-row service-list-row" key={item.id}>
+      <CategorySections items={rooms.data} grid="menu-dish-list" fallback={item => item.category}>{item => <div className="list-row service-list-row" key={item.id}>
         <div><strong>{item.code} · {item.category}</strong><small>{t("Tối đa")} {item.capacity} {t("khách ·")} {item.occupiedBy?.overdue ? t("Quá giờ") : item.occupiedBy ? t("Đang có khách") : roomStates[item.state]}</small>
           {item.hourlyRate != null && <small>{t("Giờ đầu")} {currency.format(item.hourlyRate)}</small>}
           <small>{t("Mỗi giờ tiếp theo / quá giờ")} {currency.format(roomNextHourRate(item))}</small>
           {item.nightlyRate != null && <small>{currency.format(item.nightlyRate)}{t("/đêm")}</small>}</div>
-        <button type="button" className="plain" onClick={() => setRoom(item)}>{t("Sửa phòng")}</button>
-      </div>)}
+        <div className="actions">
+          <DisplayOrderButtons name={item.code} path={`/service-display-order/hotel-rooms/${item.id}`}/>
+          <button type="button" className="plain" onClick={() => setRoom(item)}>{t("Sửa phòng")}</button>
+        </div>
+      </div>}</CategorySections>
     </Panel>
     <Panel title={t("Gói lưu trú")} action={<button className="button" type="button" onClick={() => setPlan('new')}><Plus size={17}/> {t("Thêm gói")}</button>}>
       <State query={packages} empty={packages.data?.length === 0}/>
-      {packages.data?.map(item => <div className="list-row service-list-row" key={item.id}>
+      <CategorySections items={packages.data} grid="menu-dish-list">{item => <div className="list-row service-list-row" key={item.id}>
         <div><strong>{item.name}</strong><small>{item.durationHours} {t("giờ ·")} {currency.format(item.price)} · {item.active ? t("Đang áp dụng") : t("Đã ngừng")}</small></div>
-        <button type="button" className="plain" onClick={() => setPlan(item)}>{t("Sửa gói")}</button>
-      </div>)}
+        <div className="actions">
+          <DisplayOrderButtons name={item.name} path={`/service-display-order/hotel-packages/${item.id}`}/>
+          <button type="button" className="plain" onClick={() => setPlan(item)}>{t("Sửa gói")}</button>
+        </div>
+      </div>}</CategorySections>
     </Panel>
     {room && <RoomEditor room={room === 'new' ? undefined : room} close={() => setRoom(undefined)}/>}
     {plan && <PackageEditor plan={plan === 'new' ? undefined : plan} close={() => setPlan(undefined)}/>}

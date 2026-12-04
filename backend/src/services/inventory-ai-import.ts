@@ -270,7 +270,7 @@ export async function saveAiMenu(scope: Scope, actorId: string, membership: { ro
         await Product.updateOne({ _id: productId, tenantId: scope.tenantId }, {
           $set: { name: line.name, ...(categoryId && { categoryId }),
             ...(imageFile && { imageFile, images: [productImagePath(String(productId), imageFile.version), ...(line.product.images ?? []).slice(1)] }) },
-          ...(categoryId === null && { $unset: { categoryId: 1 } }),
+          ...(categoryChanged && { $unset: { menuPosition: 1, retailPositions: 1, ...(categoryId === null && { categoryId: 1 }) } }),
         }, { session });
         await logChange(scope, actorId, 'PRODUCT_UPDATE', line.product._id, session);
         line.product.name = line.name;

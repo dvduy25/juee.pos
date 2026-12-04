@@ -10,6 +10,12 @@ import { productImagePath, type readProductImage } from './product-image';
 import { retailProductPrice } from './retail';
 import { orderedCategories } from './categories';
 
+const unrankedPosition = Number.MAX_SAFE_INTEGER;
+
+function catalogPosition(scope: Scope, type: 'FOOD' | 'RETAIL') {
+  return type === 'FOOD' ? 'menuPosition' : `retailPositions.${scope.branchId}`;
+}
+
 export function productTypeFilter(type: 'RETAIL' | 'FOOD') {
   // Older catalogs have no productType and are available in both modes.
   return { productType: { $in: [type, 'BOTH', null] as const } };
@@ -18,6 +24,27 @@ export function productTypeFilter(type: 'RETAIL' | 'FOOD') {
 export function productBranchFilter(scope: Scope, localRetail = false) {
   if (localRetail) return { tenantId: scope.tenantId, retailBranchId: scope.branchId, warehouseItemId: { $ne: null } };
   return { tenantId: scope.tenantId, retailBranchId: { $in: [null, scope.branchId] } };
+}
+
+export async function moveCatalogItem(scope: Scope, actorId: string, id: string, direction: 'up' | 'down',
+  type: 'FOOD' | 'RETAIL', localRetail: boolean, session: ClientSession) {
+  const filter = { ...productBranchFilter(scope, localRetail), ...productTypeFilter(type),
+    ...(type === 'FOOD' && { warehouseItemId: null }), status: 'ACTIVE' as const };
+  const item = found(await Product.findOne({ ...filter, _id: id }).select('categoryId').session(session).lean(), 'Không tìm thấy mặt hàng đang bán.');
+  const positionKey = catalogPosition(scope, type);
+  const group = await Product.find({ ...filter, categoryId: item.categoryId ?? null }).select(type === 'FOOD' ? '_id +menuPosition' : '_id +retailPositions')
+    .sort('name _id').session(session).lean();
+  const rank = (row: typeof group[number]) => (type === 'FOOD' ? row.menuPosition : row.retailPositions?.[String(scope.branchId)]) ?? unrankedPosition;
+  group.sort((a, b) => rank(a) - rank(b));
+  const index = group.findIndex(row => row._id.equals(item._id));
+  const neighbor = index + (direction === 'up' ? -1 : 1);
+  if (index < 0 || !group[neighbor]) return { moved: false };
+  [group[index], group[neighbor]] = [group[neighbor], group[index]];
+  await Product.bulkWrite(group.flatMap((row, position) => rank(row) === position ? [] : [{
+    updateOne: { filter: { tenantId: scope.tenantId, _id: row._id }, update: { $set: { [positionKey]: position } } },
+  }]), { session });
+  await logChange(scope, actorId, 'PRODUCT_REORDER', item._id, session, { direction, type });
+  return { moved: true };
 }
 
 export async function manualStockProducts(scope: Scope, productIds: Types.ObjectId[], session?: ClientSession) {
@@ -54,21 +81,23 @@ export async function catalog(scope: Scope, opts: {
   const filter = { ...branchProducts,
     ...(status ? { status } : {}),
     ...(exactId ? { _id: exactId } : opts.productId ? { _id: opts.productId } : {}),
-    ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
+    ...(opts.categoryId ? { categoryId: new Types.ObjectId(opts.categoryId) } : {}),
     ...(opts.productType ? productTypeFilter(opts.productType) : {}),
     ...(lookup ? { $or: [{ name: lookup }, { _id: { $in: matchingVariants } }, { warehouseItemId: { $in: matchingItems } }] } : {}),
     ...(opts.menuFilter ? { $and: [opts.menuFilter] } : {}),
   };
   const skip = ((opts.page ?? 1) - 1) * 50;
-  const categories = opts.categoryOrder && !opts.categoryId && !exactId && !opts.productId ?
-    await orderedCategories(tenantId) : [];
+  const rankedCatalog = opts.categoryOrder && !exactId && !opts.productId;
+  const positionField = rankedCatalog && opts.productType && `$${catalogPosition(scope, opts.productType)}`;
+  const categories = rankedCatalog && !opts.categoryId ? await orderedCategories(tenantId) : [];
   const categoryIds = categories.map(item => item._id);
   // Sort the full result before paging while keeping image data out of the sort.
-  const ranked = categoryIds.length ? await Product.aggregate<{ _id: Types.ObjectId }>([
+  const ranked = positionField || categoryIds.length ? await Product.aggregate<{ _id: Types.ObjectId }>([
     { $match: filter },
-    { $project: { name: 1, rank: { $indexOfArray: [categoryIds, '$categoryId'] } } },
+    { $project: { name: 1, rank: { $indexOfArray: [categoryIds, '$categoryId'] },
+      ...(positionField && { position: { $ifNull: [positionField, unrankedPosition] } }) } },
     { $set: { rank: { $cond: [{ $lt: ['$rank', 0] }, categoryIds.length, '$rank'] } } },
-    { $sort: { rank: 1, name: 1, _id: 1 } },
+    { $sort: { rank: 1, ...(positionField && { position: 1 as const }), name: 1, _id: 1 } },
     { $skip: skip }, { $limit: 50 }, { $project: { _id: 1 } },
   ]) : undefined;
   const products = ranked ? await Product.find({ ...filter, _id: { $in: ranked.map(item => item._id) } }).lean() :

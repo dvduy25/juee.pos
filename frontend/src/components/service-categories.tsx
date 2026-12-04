@@ -3,9 +3,9 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useData } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
-import type { Category } from '@/types/catalog';
+import type { Category, DisplayOrder } from '@/types/catalog';
 
-type Item = { id: string; categoryId?: string | null };
+type Item = { id: string; categoryId?: string | null; displayOrder?: DisplayOrder | null };
 type Group<T> = { id: string; name?: string; items: T[] };
 
 function groupByCategory<T extends Item>(items: readonly T[] | undefined, categories: readonly Category[], fallback?: (item: T) => string) {
@@ -27,7 +27,10 @@ function groupByCategory<T extends Item>(items: readonly T[] | undefined, catego
     }
     group.items.push(item);
   }
-  return [...groups.values(), uncategorized].filter(group => group.items.length);
+  return [...groups.values(), uncategorized].filter(group => group.items.length).map(group => {
+    const rank = (item: T) => item.displayOrder?.group === group.id ? item.displayOrder.position : Number.MAX_SAFE_INTEGER;
+    return { ...group, items: group.items.sort((a, b) => rank(a) - rank(b)) };
+  });
 }
 
 export function CategoryField({ categoryId }: { categoryId?: string | null }) {

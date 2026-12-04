@@ -132,7 +132,7 @@ export class RestaurantController {
     const [tables, areas, sessions, buffetPackages, pendingBookings] = await Promise.all([
       DiningTable.find(scope).sort('name').lean(), DiningArea.find(scope).sort('name').lean(),
       TableSession.find({ ...scope, status: 'OPEN', takeaway: { $ne: true } }).select('tableIds paymentRequestedAt checkoutBillId guestCount buffet buffetProductIds createdAt').lean(),
-      BuffetPackage.find({ ...scope, enabled: true }).select('name categoryId adultPrice childPrice').sort('name _id').lean(),
+      BuffetPackage.find({ ...scope, enabled: true }).select('name categoryId displayOrder adultPrice childPrice').sort('name _id').lean(),
       BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),
     ]);
     const qrRounds = sessions.length ? await Order.aggregate<{ _id: Types.ObjectId; ids: Types.ObjectId[] }>([

@@ -1,5 +1,6 @@
 import { date } from './format';
 import type { PaymentMethod } from '@/features/dashboard/service-payment';
+import type { DisplayOrder } from '@/types/catalog';
 
 export const roomStates = { READY: 'Sẵn sàng', CLEANING: 'Chờ dọn', MAINTENANCE: 'Bảo trì' };
 export const bookingStates = { RESERVED: 'Đã đặt', CHECKED_IN: 'Đang lưu trú', CHECKED_OUT: 'Đã trả phòng', CANCELED: 'Đã hủy', NO_SHOW: 'Khách không đến' };
@@ -10,10 +11,11 @@ export const dayMs = 24 * hourMs;
 export const hotelDay = (now = Date.now()) => new Date(now + 7 * hourMs).toISOString().slice(0, 10);
 
 export type BookingType = keyof typeof bookingTypes;
-export type Room = { id: string; code: string; category: string; categoryId?: string | null; capacity: number; nightlyRate?: number | null; hourlyRate?: number | null; hourlyNextRate?: number | null;
+
+export type Room = { id: string; code: string; category: string; categoryId?: string | null; displayOrder?: DisplayOrder; capacity: number; nightlyRate?: number | null; hourlyRate?: number | null; hourlyNextRate?: number | null;
   state: keyof typeof roomStates; occupiedBy?: Pick<Booking, 'id' | 'guestName' | 'overdue' | 'dueAt' | 'bookingType'>;
   expectedToday: boolean; available: boolean };
-export type HotelPackage = { id: string; name: string; categoryId?: string | null; price: number; durationHours: number; active: boolean };
+export type HotelPackage = { id: string; name: string; categoryId?: string | null; displayOrder?: DisplayOrder; price: number; durationHours: number; active: boolean };
 export type Charge = { id: string; name: string; quantity: number; unitPrice: number };
 export type Booking = { id: string; roomId: string; roomCode: string; guestName: string; phone?: string; guestCount: number; nightlyRate: number;
   startsOn: string; endsOn: string; amount: number; note?: string; status: keyof typeof bookingStates;

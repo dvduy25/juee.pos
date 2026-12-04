@@ -379,6 +379,32 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(conflict.status, 409);
     assert.equal(await Category.countDocuments(categoryScope), 2);
     assert.equal((await Product.findById(dish._id).orFail()).categoryId?.toString(), foodCategory.id);
+    const section = `${restaurantBranch}/products?productType=FOOD&categoryOrder=1&categoryId=${foodCategory.id}`;
+    const readSection = async (page = 1) => {
+      const response = await request(`${section}&page=${page}`, 'GET', undefined, owner);
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json() as Promise<{ id: string; name: string }[]>;
+    };
+    assert.deepEqual((await readSection()).map(item => item.name), ['Miến gà thử', 'Phở bò']);
+    const moveDish = async (id: string, key = randomUUID()) => {
+      const result = await request(`${restaurantBranch}/products/${id}/menu-order`, 'PATCH', { direction: 'up' }, owner,
+        { 'Idempotency-Key': key });
+      assert.equal(result.status, 200, await result.clone().text());
+      return result.json();
+    };
+    const moveDishKey = randomUUID();
+    assert.deepEqual(await moveDish(dish.id, moveDishKey), { moved: true });
+    assert.deepEqual(await moveDish(dish.id, moveDishKey), { moved: true });
+    assert.deepEqual((await readSection()).map(item => item.name), ['Phở bò', 'Miến gà thử']);
+    assert.deepEqual(await moveDish(dish.id), { moved: false });
+    const extraDishes = await Product.insertMany(Array.from({ length: 49 }, (_, index) => ({
+      ...categoryScope, name: `Z · Món kiểm thử ${index}`, productType: 'FOOD', categoryId: foodCategory.id,
+    })));
+    const [nextPageDish] = await readSection(2);
+    assert.ok(nextPageDish);
+    assert.deepEqual(await moveDish(nextPageDish.id), { moved: true });
+    assert.equal((await readSection()).at(-1)?.id, nextPageDish.id);
+    await Product.deleteMany({ _id: { $in: extraDishes.map(item => item._id) } });
     const retailScope = { tenantId: new mongoose.Types.ObjectId(ownerTenant), branchId: new mongoose.Types.ObjectId(added.id) };
     const retailBranch = `${root}/branches/${added.id}`;
     const retailPath = `${retailBranch}/warehouse/ai/retail`;
