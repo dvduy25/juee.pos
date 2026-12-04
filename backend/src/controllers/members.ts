@@ -5,7 +5,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import type { Request } from 'express';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
-import { signingSecret } from '../middleware/auth';
+import { signingSecret, verifyOrigin } from '../middleware/auth';
 import { access, logChange, type Scope } from '../middleware/business-access';
 import { Branch, FacilityMember, MemberClass, MemberCredential, MemberPayment, MemberPlan, Membership, MemberVisit, Tenant, User, memberBranchModes, memberCheckInMethods,
   memberCredentialMethods, memberKioskMethods, memberPlanKinds, recordedPaymentMethods, type BranchMode } from '../models';
@@ -40,6 +40,7 @@ const classInput = z.object({ name: label, instructor: z.string().trim().max(120
   startsAt: classDateTime, endsAt: classDateTime, capacity: z.number().int().min(1).max(100) }).strict();
 const classAttendance = z.object({ attended: z.boolean() }).strict();
 type CheckIn = z.output<typeof checkInInput>;
+type MemberIdentity = { id: string; facePhotoVersion?: string } | CheckIn;
 type Route = { tenantId: string; branchId: string; id: string };
 
 function requireFacility(mode: BranchMode) {
@@ -154,8 +155,12 @@ async function automatedCheckIn(auth: Awaited<ReturnType<typeof authorizeAutomat
   });
 }
 
-async function checkInMember(scope: Scope, session: ClientSession, identity: { id: string } | CheckIn, source: 'STAFF' | AutomatedSource, actorId?: string) {
-  const method = 'method' in identity ? identity.method : 'MEMBER_CODE';
+function memberCheckInMethod(identity: MemberIdentity) {
+  return 'method' in identity ? identity.method : identity.facePhotoVersion ? 'FACE' : 'MEMBER_CODE';
+}
+
+async function checkInMember(scope: Scope, session: ClientSession, identity: MemberIdentity, source: 'STAFF' | AutomatedSource, actorId?: string) {
+  const method = memberCheckInMethod(identity);
   let memberFilter;
   if ('id' in identity) {
     memberFilter = { _id: identity.id };
@@ -169,6 +174,9 @@ async function checkInMember(scope: Scope, session: ClientSession, identity: { i
     memberFilter = { _id: credential.memberId };
   }
   const member = found(await FacilityMember.findOne({ ...scope, ...memberFilter }).session(session), 'Không tìm thấy hội viên.');
+  if ('id' in identity && identity.facePhotoVersion && member.photo?.version !== identity.facePhotoVersion) {
+    throw new ConflictException('Ảnh hồ sơ đã thay đổi. Hãy chọn lại hội viên và quét mặt lần nữa.');
+  }
   const now = new Date();
   const today = facilityToday(now.getTime());
   const status = memberAccessStatus(member, today);
@@ -653,13 +661,29 @@ export class MembersController {
     return this.manualCheckIn(req, route, read(checkInInput, body));
   }
 
-  private manualCheckIn(req: Request, route: Route, source: { id: string } | CheckIn) {
-    return transaction(async session => {
+  @Post('members/:id/face-check-in')
+  async checkInByFace(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+    verifyOrigin(req);
+    const id = read(objectId, route.id);
+    const { photoVersion } = read(z.object({ photoVersion: z.string().regex(/^[a-f0-9]{32}$/) }).strict(), body);
+    const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'members.read');
+    requireFacility(branch.mode);
+    requireMethod(branch.memberCheckInMethods, 'FACE');
+    return idempotent(scope, 'MEMBER_FACE_CHECK_IN', key, { actorId, id, photoVersion },
+      this.staffCheckIn(req, route, { id, facePhotoVersion: photoVersion }));
+  }
+
+  private staffCheckIn(req: Request, route: Route, identity: MemberIdentity) {
+    return async (session: ClientSession) => {
       const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'members.read', session);
       requireFacility(branch.mode);
-      requireMethod(branch.memberCheckInMethods, 'method' in source ? source.method : 'MEMBER_CODE');
-      return checkInMember(scope, session, source, 'STAFF', actorId);
-    });
+      requireMethod(branch.memberCheckInMethods, memberCheckInMethod(identity));
+      return checkInMember(scope, session, identity, 'STAFF', actorId);
+    };
+  }
+
+  private manualCheckIn(req: Request, route: Route, identity: MemberIdentity) {
+    return transaction(this.staffCheckIn(req, route, identity));
   }
 
   @Get('member-check-in-settings')

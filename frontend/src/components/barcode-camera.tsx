@@ -6,18 +6,18 @@ import type { IScannerControls } from '@zxing/browser';
 import { useLanguage } from '@/i18n/language';
 import { BusinessDialog } from './business-dialog';
 
-export function BarcodeCamera({ onRead, disabled = false }: { onRead: (code: string) => void; disabled?: boolean }) {
+export function BarcodeCamera({ onRead, disabled = false, ticket = false }: { onRead: (code: string) => void; disabled?: boolean; ticket?: boolean }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" className="plain barcode-camera-button" aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>
-      <ScanBarcode size={17} aria-hidden="true"/> {t("Quét bằng camera")}
+      <ScanBarcode size={17} aria-hidden="true"/> {t(ticket ? "Quét QR bằng camera" : "Quét bằng camera")}
     </button>
-    {open && <CameraDialog close={() => setOpen(false)} onRead={code => { setOpen(false); onRead(code); }}/>}
+    {open && <CameraDialog ticket={ticket} close={() => setOpen(false)} onRead={code => { setOpen(false); onRead(code); }}/>}
   </>;
 }
 
-function CameraDialog({ close, onRead }: { close: () => void; onRead: (code: string) => void }) {
+function CameraDialog({ close, onRead, ticket }: { close: () => void; onRead: (code: string) => void; ticket: boolean }) {
   const { t } = useLanguage();
   const video = useRef<HTMLVideoElement>(null);
   const read = useRef(onRead);
@@ -46,7 +46,7 @@ function CameraDialog({ close, onRead }: { close: () => void; onRead: (code: str
         return;
       }
       try {
-        const { BrowserMultiFormatReader } = await import('@zxing/browser');
+        const { BrowserMultiFormatReader, BrowserQRCodeReader } = await import('@zxing/browser');
         if (stopped || !preview) return;
         stream = await navigator.mediaDevices.getUserMedia({ audio: false,
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
@@ -55,10 +55,15 @@ function CameraDialog({ close, onRead }: { close: () => void; onRead: (code: str
           return;
         }
         preview.srcObject = stream;
-        const reader = new BrowserMultiFormatReader(undefined, { delayBetweenScanAttempts: 150 });
+        const Reader = ticket ? BrowserQRCodeReader : BrowserMultiFormatReader;
+        const reader = new Reader(undefined, { delayBetweenScanAttempts: 150 });
         controls = await reader.decodeFromVideoElement(preview, (result, _error, session) => {
           if (!result || stopped || !preview.closest('dialog')?.open) return;
           const code = result.getText().trim();
+          if (ticket && !/^VE-[0-9A-F]{20}$/i.test(code)) {
+            setError('Hãy đưa mã QR trên vé JUEE POS vào khung.');
+            return;
+          }
           if (!code || code.length > 80 || /[\x00-\x1f\x7f]/.test(code)) {
             setError('Mã này không hợp lệ. Hãy đưa mã khác vào khung.');
             return;
@@ -81,14 +86,14 @@ function CameraDialog({ close, onRead }: { close: () => void; onRead: (code: str
     void start();
     window.addEventListener('pagehide', stop);
     return () => { window.removeEventListener('pagehide', stop); stop(); };
-  }, []);
+  }, [ticket]);
 
-  return <BusinessDialog title={t("Quét mã sản phẩm")} close={close} className="barcode-camera-dialog">
+  return <BusinessDialog title={t(ticket ? "Quét mã QR của vé" : "Quét mã sản phẩm")} close={close} className="barcode-camera-dialog">
     <div className="barcode-camera-preview">
       <video ref={video} autoPlay muted playsInline aria-hidden="true"/>
       {ready && <div className="barcode-camera-guide" aria-hidden="true"/>}
     </div>
     {error ? <p className="error" role="alert">{t(error)}</p> :
-      <p className="muted" role="status">{ready ? t("Đưa mã vạch vào khung và giữ yên.") : t("Đang mở camera…")}</p>}
+      <p className="muted" role="status">{ready ? t(ticket ? "Đưa mã QR của vé vào khung và giữ yên." : "Đưa mã vạch vào khung và giữ yên.") : t("Đang mở camera…")}</p>}
   </BusinessDialog>;
 }

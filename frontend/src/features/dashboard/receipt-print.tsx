@@ -7,7 +7,9 @@ import { useBusiness } from '@/hooks/use-business';
 
 const preferenceChanged = 'juee:receipt-print';
 const localValues = new Map<string, string>();
-const preferenceKey = (scope: string) => `juee-receipt-print:${scope}`;
+type PrintKind = 'receipt' | 'ticket';
+const printScope = (scope: string, kind: PrintKind) => kind === 'ticket' ? `${scope}:ticket` : scope;
+const preferenceKey = (scope: string, kind: PrintKind) => `juee-receipt-print:${printScope(scope, kind)}`;
 
 function read(key: string) {
   if (localValues.has(key)) return localValues.get(key);
@@ -30,15 +32,15 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function AutoPrintSwitch() {
+export function AutoPrintSwitch({ kind = 'receipt', disabled = false }: { kind?: PrintKind; disabled?: boolean } = {}) {
   const { t } = useLanguage();
   const { root } = useBusiness();
-  const key = preferenceKey(root);
+  const key = preferenceKey(root, kind);
   const enabled = useSyncExternalStore(subscribe, () => read(key) === 'on', () => false);
   return <label className="option-switch no-print">
     <Printer size={17} aria-hidden="true"/>
-    <span>{t("Tự động in hóa đơn")}</span>
-    <input type="checkbox" role="switch" checked={enabled} onChange={event => {
+    <span>{t(kind === 'ticket' ? "Tự động in vé" : "Tự động in hóa đơn")}</span>
+    <input type="checkbox" role="switch" checked={enabled} disabled={disabled} onChange={event => {
       write(key, event.currentTarget.checked ? 'on' : 'off');
       window.dispatchEvent(new Event(preferenceChanged));
     }}/>
@@ -46,11 +48,12 @@ export function AutoPrintSwitch() {
   </label>;
 }
 
-export async function printPaidReceipt(scope: string, billId: string, print: () => Promise<void>) {
-  if (read(preferenceKey(scope)) !== 'on') return;
-  const historyKey = `juee-receipt-printed:${scope}`;
+export async function printPaidReceipt(scope: string, billId: string, print: () => Promise<void>, kind: PrintKind = 'receipt') {
+  const key = preferenceKey(scope, kind);
+  if (read(key) !== 'on') return;
+  const historyKey = `juee-receipt-printed:${printScope(scope, kind)}`;
   async function printOnce() {
-    if (read(preferenceKey(scope)) !== 'on') return;
+    if (read(key) !== 'on') return;
     const printed = (read(historyKey) ?? '').split(',').filter(Boolean);
     if (printed.includes(billId)) return;
     await print();

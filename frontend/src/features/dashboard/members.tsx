@@ -5,7 +5,7 @@ import { CategoryOptions } from '@/components/service-categories';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Plus, ScanLine, Search } from 'lucide-react';
+import { Plus, ScanFace, ScanLine, Search } from 'lucide-react';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { BusinessDialog } from '@/components/business-dialog';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -13,6 +13,7 @@ import { currency, date, submit, value, vietnamLocalTime } from '@/lib/format';
 import { planPrice, planUnits, type MemberPlan as Plan } from '@/lib/member-plans';
 import { ApiError } from '@/services/api-client';
 import { MemberPhoto } from './member-photo';
+import { MemberFaceCheckIn } from './member-face-check-in';
 import { paymentMethodLabels, ServicePaymentField, type PaymentMethod } from './service-payment';
 import { VisitProgressFields } from '@/features/check-in/visit-progress';
 import { checkInMethodLabels as methods, memberCredentialLabels as credentials, type CheckInMethod as Method,
@@ -28,7 +29,7 @@ type Member = { id: string; name: string; phone: string; code: string; plan?: st
   freeze?: { startsOn: string; resumesOn: string; reason: string }; createdAt?: string };
 export type MemberList = { members: Member[]; activeMembers: number; visitsToday: number };
 const sourceLabels = { STAFF: 'Lễ tân', KIOSK: 'Tự check-in', DEVICE: 'Thiết bị' };
-type Visit = { id: string; memberId: string; memberName: string; photoVersion?: string; createdAt: string;
+export type Visit = { id: string; memberId: string; memberName: string; photoVersion?: string; createdAt: string;
   method?: Method; planName?: string; remaining?: number; progress?: VisitProgress; source?: keyof typeof sourceLabels };
 
 const editable = (role: string) => role === 'OWNER' || role === 'MANAGER';
@@ -96,7 +97,7 @@ function MemberVisitDetails({ visit, close }: { visit: Visit; close: () => void 
 
 export function MemberCheckIn() {
   const { t } = useLanguage();
-  const { role } = useBusiness();
+  const { role, root } = useBusiness();
   const allowed = receptionAllowed(role);
   const stats = useData<MemberList>('/members', 5000, allowed);
   const visits = useData<Visit[]>('/member-visits?page=1', 5000, allowed);
@@ -108,6 +109,8 @@ export function MemberCheckIn() {
   const [last, setLast] = useState<Visit>();
   const [details, setDetails] = useState<Visit>();
   const [addingMember, setAddingMember] = useState(false);
+  const [faceBranch, setFaceBranch] = useState('');
+  const [faceConfirmed, setFaceConfirmed] = useState(false);
   const [registration, setRegistration] = useState('');
   const recent = visits.data ?? [];
   const latest = last && !recent.some(visit => visit.id === last.id) && (!recent[0] || last.createdAt >= recent[0].createdAt)
@@ -132,6 +135,7 @@ export function MemberCheckIn() {
       {settings.isSuccess && !selectedMethod && <p className="notice">{t("Check-in đang tạm tắt tại phòng.")}</p>}
       {selectedMethod && <form onSubmit={event => submit(event, (form, element) => {
         setLast(undefined);
+        setFaceConfirmed(false);
         void action.send<Visit>('/member-check-ins', { method: selectedMethod, code: value(form, 'code') },
           { reset: element, message: 'Đã ghi nhận check-in.' }).then(result => {
           if (result) setLast(result);
@@ -145,14 +149,26 @@ export function MemberCheckIn() {
         <label>{selectedMethod === 'MEMBER_CODE' ? t("Mã hội viên") : selectedMethod === 'CARD' ? t("Mã thẻ") : t("Mã định danh trên máy")}
           <input ref={code} name="code" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={80} required/>
         </label>
-        <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> Check-in</button>
+        <div className="actions member-face-actions">
+          <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> Check-in</button>
+          {permitted.includes('FACE') && <button type="button" className="plain" disabled={action.pending} aria-haspopup="dialog" onClick={() => setFaceBranch(root)}>
+            <ScanFace size={17} aria-hidden="true"/> {t('Quét mặt hội viên')}
+          </button>}
+        </div>
       </form>}{action.feedback}
+      {faceConfirmed && <p className="success" role="status">{t('Đã ghi nhận check-in.')}</p>}
       {last && <MemberVisitRows visits={[last]} onDetails={setDetails} highlight/>}
     </Panel><Panel title={t("Lượt vào gần đây")}>
       <State query={visits} empty={visits.data?.length === 0}/>
       <MemberVisitRows visits={latest.slice(0, 6)} onDetails={setDetails} showLatestProgress={latest[0]?.id !== last?.id}/>
       <Link className="plain" href="/dashboard/member-visits">{t("Xem lịch sử")}</Link>
     </Panel></div>
+    {faceBranch === root && <MemberFaceCheckIn key={root} close={() => setFaceBranch('')} onCheckedIn={visit => {
+      action.clearFeedback();
+      setFaceConfirmed(true);
+      setLast(visit);
+      setFaceBranch('');
+    }}/>}
     {addingMember && <MemberProfile close={() => setAddingMember(false)} onCreated={member => {
       setAddingMember(false);
       setRegistration(registrationNotice(member));

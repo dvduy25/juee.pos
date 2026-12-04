@@ -4,13 +4,15 @@ import { useLanguage } from '@/i18n/language';
 import { CategorySections } from '@/components/service-categories';
 import Link from 'next/link';
 import { Printer, ScanLine, Ticket, UsersRound } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { BusinessDialog } from '@/components/business-dialog';
+import { BarcodeCamera } from '@/components/barcode-camera';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { currency, date, printReceipt, submit, value } from '@/lib/format';
 import { paymentMethodLabels, ServicePaymentField, type PaymentMethod } from './service-payment';
+import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 
 import type { TicketType } from '@/types/tickets';
 type TicketMode = 'GROUP' | 'SEPARATE';
@@ -34,7 +36,7 @@ export function TicketSales() {
   const [quantity, setQuantity] = useState('1');
   const [ticketMode, setTicketMode] = useState<TicketMode>('GROUP');
   const [typeId, setType] = useState('');
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<{ id: string; newlyIssued?: boolean }>();
   const available = types.data?.filter(type => type.active) ?? [];
   const selected = available.find(type => type.id === typeId && type.saleState === 'OPEN' && type.remaining !== 0);
   const maxQuantity = Math.min(50, selected?.remaining ?? 50);
@@ -59,7 +61,7 @@ export function TicketSales() {
           <span><strong>{currency.format(type.currentPrice)}</strong>{type.currentPrice < type.price && <small>{t("Giá mua sớm")}</small>}</span>
         </button>}</CategorySections>
       </Panel>
-      <Panel title={t("Thanh toán vé")} className="service-side">
+      <Panel title={t("Thanh toán vé")} className="service-side" action={<AutoPrintSwitch kind="ticket" disabled={action.pending}/>}>
       {!!available.length && <form onSubmit={event => submit(event, (form, element) => {
         if (!selected || !validQuantity) return;
         void action.send<TicketSale>('/ticket-sales', { typeId: selected.id, quantity: guestCount, expectedPrice: selected.currentPrice,
@@ -67,7 +69,7 @@ export function TicketSales() {
           paymentMethod: value(form, 'paymentMethod'), buyerName: value(form, 'buyerName') || undefined,
           buyerPhone: value(form, 'buyerPhone') || undefined },
           { idempotent: true, reset: element, message: 'Đã ghi nhận và phát hành vé.' }).then(result => {
-          if (result) { setQuantity('1'); setTicketMode('GROUP'); setPage(1); setReceipt(result.id); } else void types.refetch();
+          if (result) { setQuantity('1'); setTicketMode('GROUP'); setPage(1); setReceipt({ id: result.id, newlyIssued: true }); } else void types.refetch();
         });
       })}>
         <p>{selected ? <strong>{selected.name}</strong> : t("Chọn loại vé để tiếp tục.")}</p>
@@ -100,11 +102,11 @@ export function TicketSales() {
         <div><strong>{sale.typeName} · {sale.quantity} {t("khách")}</strong><small>{t(ticketSaleMode(sale))} · {date(sale.paidAt)} · {t(paymentMethodLabels[sale.paymentMethod])}</small>
           {(sale.buyerName || sale.buyerPhone) && <small>{[sale.buyerName, sale.buyerPhone].filter(Boolean).join(' · ')}</small>}
           <small>{currency.format(sale.amount)}{sale.refundedAt && ' · Đã hoàn'}</small></div>
-        <button type="button" className="plain" onClick={() => setReceipt(sale.id)}>{t("Xem hóa đơn và vé")}</button>
+        <button type="button" className="plain" onClick={() => setReceipt({ id: sale.id })}>{t("Xem hóa đơn và vé")}</button>
       </div>)}
       <Pager page={page} full={sales.data?.length === 50} onChange={setPage}/>
     </Panel>
-    {receipt && <TicketReceipt id={receipt} close={() => setReceipt(undefined)}/>}
+    {receipt && <TicketReceipt key={receipt.id} id={receipt.id} newlyIssued={receipt.newlyIssued} close={() => setReceipt(undefined)}/>}
   </>;
 }
 
@@ -115,19 +117,45 @@ function admissionWindow(ticket: Receipt['tickets'][number]) {
   ].filter(Boolean).join(' · ');
 }
 
-export function TicketReceipt({ id, close }: { id: string; close: () => void }) {
+export function TicketReceipt({ id, close, newlyIssued = false }: { id: string; close: () => void; newlyIssued?: boolean }) {
   const { t } = useLanguage();
-  const { branch, role } = useBusiness();
+  const { branch, role, root } = useBusiness();
   const query = useData<Receipt>(`/ticket-sales/${id}`, 5000);
   const action = useAction();
   const [refunding, setRefunding] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState(false);
+  const printArea = useRef<HTMLDivElement>(null);
+  const printingNow = useRef(false);
+  const autoPrintAttempted = useRef(false);
   const receipt = query.data;
   const groupTicket = receipt?.tickets.length === 1 && (receipt.tickets[0].entryQuantity ?? 1) > 1;
-  async function print() {
+  const canPrint = !!receipt && !receipt.refundedAt && receipt.tickets.length > 0;
+  const print = useCallback(async () => {
+    if (printingNow.current) return;
+    printingNow.current = true;
+    setPrintError(false);
     flushSync(() => setPrinting(true));
-    try { await printReceipt(); } finally { setPrinting(false); }
-  }
+    try {
+      const area = printArea.current;
+      if (!area) throw new Error('Ticket print view is unavailable');
+      await Promise.all(Array.from(area.querySelectorAll('img'), image => image.decode()));
+      if (!area.isConnected) throw new Error('Ticket print view was closed');
+      await printReceipt();
+    } finally {
+      printingNow.current = false;
+      setPrinting(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!newlyIssued || !canPrint || autoPrintAttempted.current) return;
+    const frame = requestAnimationFrame(() => {
+      autoPrintAttempted.current = true;
+      void printPaidReceipt(root, id, print, 'ticket').catch(() => setPrintError(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [newlyIssued, canPrint, root, id, print]);
   const canRefund = receipt && !receipt.refundedAt && receipt.tickets.length > 0 && receipt.tickets.every(ticket => !ticket.usedAt) &&
     (role === 'OWNER' || role === 'MANAGER');
   return <BusinessDialog title={t("Hóa đơn và vé")} close={close} pending={printing || action.pending}>
@@ -140,12 +168,14 @@ export function TicketReceipt({ id, close }: { id: string; close: () => void }) 
       {receipt.refundedAt ? <div className="list-row"><div><strong>{t("Đã hoàn tiền ·")} {date(receipt.refundedAt)}</strong>
         {receipt.refund && <small>{t(paymentMethodLabels[receipt.refund.method])} · {receipt.refund.reason}</small>}</div></div> : <>
       <div className="actions">
-        <button type="button" className="button" disabled={printing || action.pending} onClick={() => void print()}><Printer size={17}/>
+        <button type="button" className="button" disabled={!canPrint || printing || action.pending}
+          onClick={() => void print().catch(() => setPrintError(true))}><Printer size={17}/>
           {groupTicket ? t("In hóa đơn và vé chung") : receipt.tickets.length > 1 ? t("In các vé riêng") : t("In vé")}</button>
         {canRefund && <button type="button" className="plain" disabled={action.pending} onClick={() => setRefunding(!refunding)}>
           {refunding ? t("Đóng phiếu hoàn") : t("Hoàn toàn bộ lượt bán")}
         </button>}
       </div>
+      {printError && <p className="error" role="alert">{t("Không mở được trình in. Hãy bấm nút in để thử lại.")}</p>}
       {canRefund && refunding && <form onSubmit={event => submit(event, form => {
         void action.send(`/ticket-sales/${id}/refund`, { reason: value(form, 'reason'), method: value(form, 'paymentMethod') },
           { idempotent: true, message: 'Đã ghi nhận hoàn vé.' }).then(result => {
@@ -164,7 +194,7 @@ export function TicketReceipt({ id, close }: { id: string; close: () => void }) 
         <code>{ticket.code}</code><small>{ticket.usedAt ? `Đã soát ${date(ticket.usedAt)}` : t("Chưa soát")}</small>
         {admissionWindow(ticket) && <small>{admissionWindow(ticket)}</small>}
       </div>)}</div></>}
-      {printing && !receipt.refundedAt && createPortal(<div className="print-receipt admission-print">
+      {printing && canPrint && createPortal(<div className="print-receipt admission-print" ref={printArea}>
         {receipt.tickets.map((ticket, index) => <article key={ticket.id}>
           <strong>{branch.name}</strong>
           <strong>{groupTicket ? t("HÓA ĐƠN VÀ VÉ CHUNG") : receipt.tickets.length > 1 ? `VÉ ${index + 1}/${receipt.tickets.length}` : t("VÉ VÀO CỬA")}</strong>
@@ -188,20 +218,32 @@ export function TicketAdmissions() {
   const action = useAction();
   const input = useRef<HTMLInputElement>(null);
   const [last, setLast] = useState<Admission>();
+
+  async function admit(rawCode: string) {
+    if (action.pending) return;
+    const code = rawCode.trim().toUpperCase();
+    if (input.current) input.current.value = code;
+    setLast(undefined);
+    const result = await action.send<Admission>('/ticket-admissions', { code },
+      { idempotent: true, message: 'Vé hợp lệ. Đã ghi nhận lượt vào.' });
+    if (result) {
+      if (input.current) input.current.value = '';
+      setLast(result);
+      setPage(1);
+    }
+    input.current?.focus();
+    if (!result) input.current?.select();
+  }
+
   return <div className="service-split service-entry">
     <Panel title={t("Kiểm tra vé vào cửa")} className="service-side">
-      <form onSubmit={event => submit(event, (form, element) => {
-        if (action.pending) return;
-        setLast(undefined);
-        void action.send<Admission>('/ticket-admissions', { code: value(form, 'code') },
-          { idempotent: true, reset: element, message: 'Vé hợp lệ. Đã ghi nhận lượt vào.' }).then(result => {
-          if (result) { setLast(result); setPage(1); }
-          input.current?.focus();
-          if (!result) input.current?.select();
-        });
-      })}>
-        <label>{t("Mã vé")}<input ref={input} name="code" placeholder={t("Quét QR bằng đầu đọc hoặc nhập mã vé")} autoComplete="off" spellCheck={false} autoCapitalize="characters" maxLength={23} required/></label>
-        <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> {t("Soát vé")}</button>
+      <form onSubmit={event => submit(event, form => void admit(value(form, 'code')))}>
+        <label>{t("Mã vé")}<input ref={input} name="code" placeholder={t("Quét QR bằng đầu đọc hoặc nhập mã vé")} autoComplete="off"
+          spellCheck={false} autoCapitalize="characters" maxLength={23} readOnly={action.pending} required/></label>
+        <div className="actions ticket-admission-actions">
+          <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> {t("Soát vé")}</button>
+          <BarcodeCamera ticket onRead={code => void admit(code)} disabled={action.pending}/>
+        </div>
       </form>{action.feedback}
       {last && <div className="list-row"><div><strong>{last.typeName}</strong><small className="ticket-admitted-count">
         <UsersRound size={15} aria-hidden="true"/> {t("Đã ghi nhận")} {last.entryQuantity ?? 1} {t("khách")}</small></div><time dateTime={last.usedAt}>{date(last.usedAt)}</time></div>}

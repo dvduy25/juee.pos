@@ -2,9 +2,9 @@
   "name": "@juee/web",
   "private": true,
   "scripts": {
-    "predev": "node ../website/build.mjs --integrated",
+    "predev": "node ../website/build.mjs --integrated && node scripts/prepare-face-models.mjs",
     "dev": "next dev",
-    "prebuild": "node ../website/build.mjs --integrated",
+    "prebuild": "node ../website/build.mjs --integrated && node scripts/prepare-face-models.mjs",
     "build": "next build",
     "start": "next start"
   },
@@ -14,6 +14,7 @@
     "react-dom": "^19.1.0",
     "lucide-react": "^0.577.0",
     "@tanstack/react-query": "^5.0.0",
+    "@vladmandic/human": "^3.3.6",
     "@zxing/browser": "^0.1.5",
     "jsbarcode": "^3.12.3",
     "leaflet": "^1.9.4",

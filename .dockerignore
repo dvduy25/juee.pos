@@ -10,6 +10,7 @@
 .mongo-data
 generated_images
 frontend/public/gioi-thieu
+frontend/public/face-models
 website/.openai
 
 website/.sites-checkout
