@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { Types, type ClientSession } from 'mongoose';
+import { Types, type ClientSession, type InferSchemaType, type QueryFilter } from 'mongoose';
 import { logChange, type Scope } from '../middleware/business-access';
 import { found, localFilter } from '../utils/db';
 import { BranchProductPrice, BranchProductStock, DishRecipe, Product, ProductVariant, UnavailableProduct, WarehouseItem } from '../models';
@@ -9,6 +9,7 @@ import { facilityToday } from './membership-plans';
 import { productImagePath, type readProductImage } from './product-image';
 import { retailProductPrice } from './retail';
 import { orderedCategories } from './categories';
+import { internalBarcode, readInternalBarcode, warehouseItemForInternalBarcode, withWarehouseBarcode } from './item-barcode';
 
 const unrankedPosition = Number.MAX_SAFE_INTEGER;
 
@@ -29,16 +30,18 @@ export function productBranchFilter(scope: Scope, localRetail = false) {
 export const warehouseListingStatuses = ['UNLISTED', 'LISTED', 'ARCHIVED'] as const;
 export const warehouseListingPageSize = 50;
 
-export function warehouseListingItems(scope: Scope, { q, status, page }: {
+export async function warehouseListingItems(scope: Scope, { q, status, page }: {
   q?: string; status?: typeof warehouseListingStatuses[number]; page?: number;
 }) {
   const search = q ? localFilter(q) : undefined;
+  const warehouseId = q ? await warehouseItemForInternalBarcode(scope, q) : undefined;
+  const internalMatch = warehouseId ? [{ _id: warehouseId }] : [];
   const pagination = page === undefined ? [] : [{ $skip: (page - 1) * warehouseListingPageSize }, { $limit: warehouseListingPageSize + 1 }];
-  return WarehouseItem.aggregate([
-    { $match: { ...scope, ...(search && { $or: [{ name: search }, { code: search }, { barcode: search }] }) } },
+  const items = await WarehouseItem.aggregate<{ _id: Types.ObjectId }>([
+    { $match: { ...scope, ...(search && { $or: [{ name: search }, { code: search }, { barcode: search }, ...internalMatch] }) } },
     { $sort: { name: 1, _id: 1 } },
     ...(!status ? pagination : []),
-    { $project: { name: 1, code: 1, onHand: 1, unit: 1, size: 1 } },
+    { $project: { name: 1, code: 1, barcode: 1, onHand: 1, unit: 1, size: 1 } },
     { $lookup: { from: Product.collection.name, localField: '_id', foreignField: 'warehouseItemId', as: 'listings',
       pipeline: [{ $match: { tenantId: scope.tenantId, warehouseItemId: { $type: 'objectId' } } }, { $project: { status: 1 } }] } },
     { $set: { listingStatus: { $cond: [
@@ -48,6 +51,7 @@ export function warehouseListingItems(scope: Scope, { q, status, page }: {
     ...(status ? [{ $match: { listingStatus: status } }, ...pagination] : []),
     { $unset: 'listings' },
   ]);
+  return items.map(withWarehouseBarcode);
 }
 
 export async function moveCatalogItem(scope: Scope, actorId: string, id: string, direction: 'up' | 'down',
@@ -81,37 +85,63 @@ export async function saveStockDeduction(scope: Scope, productId: Types.ObjectId
   await BranchProductStock.updateOne({ ...scope, productId }, { $set: { deductStock } }, { upsert: true, session });
 }
 
+async function matchCatalogCode(scope: Scope, code: string, filter: QueryFilter<InferSchemaType<typeof Product.schema>>, useWarehouse: boolean) {
+  const internal = readInternalBarcode(code);
+  const sku = code.toUpperCase();
+  const [stock, variants] = await Promise.all([
+    useWarehouse ? WarehouseItem.find({ ...scope, $or: [{ barcode: code }, { code: sku },
+      ...(internal?.type === 'K' ? [{ _id: internal.id }] : [])] }).select('barcode code').lean() : [],
+    ProductVariant.find({ tenantId: scope.tenantId, $or: [{ barcode: code }, { sku },
+      ...(internal?.type === 'S' ? [{ _id: internal.id }] : [])] }).select('productId barcode sku').lean(),
+  ]);
+  if (!stock.length && !variants.length) return;
+  const products = await Product.find({ ...filter, $or: [{ warehouseItemId: { $in: stock.map(item => item._id) } },
+    { _id: { $in: variants.map(item => item.productId) } }] }).select('warehouseItemId').lean();
+  const visibleIds = new Set(products.map(item => String(item._id)));
+  const warehouseProducts = new Map(products.map(item => [String(item.warehouseItemId), item._id]));
+  const stockMatch = (matches: (item: typeof stock[number]) => boolean) => {
+    const item = stock.find(row => matches(row) && warehouseProducts.has(String(row._id)));
+    return item && { productId: warehouseProducts.get(String(item._id))!, variantId: undefined };
+  };
+  const variantMatch = (matches: (item: typeof variants[number]) => boolean) => {
+    const item = variants.find(row => matches(row) && visibleIds.has(String(row.productId)));
+    return item && { productId: item.productId, variantId: item._id };
+  };
+  return stockMatch(item => item.barcode === code) ?? variantMatch(item => item.barcode === code)
+    ?? (internal?.type === 'K' ? stockMatch(item => item._id.equals(internal.id)) : undefined)
+    ?? (internal?.type === 'S' ? variantMatch(item => item._id.equals(internal.id)) : undefined)
+    ?? stockMatch(item => item.code === sku) ?? variantMatch(item => item.sku === sku);
+}
+
 export async function catalog(scope: Scope, opts: {
   q?: string; code?: string; categoryId?: string; productId?: string; page?: number; productType?: 'RETAIL' | 'FOOD'; includeArchived?: boolean; showCost?: boolean;
   status?: 'ACTIVE' | 'ARCHIVED'; showRecipes?: boolean; ignoreRecipeStock?: boolean; localRetail?: boolean; categoryOrder?: '1';
-  menuFilter?: ReturnType<typeof buffetMenuFilter>;
+  showBarcodes?: boolean; menuFilter?: ReturnType<typeof buffetMenuFilter>;
 } = {}) {
   const { tenantId } = scope;
   const branchProducts = productBranchFilter(scope, opts.localRetail);
   const lookup = !opts.code && opts.q && localFilter(opts.q);
   const status = opts.includeArchived ? opts.status : 'ACTIVE';
-  const codeItem = opts.code && opts.productType !== 'FOOD' ?
-    await WarehouseItem.findOne({ ...scope, barcode: opts.code }).select('_id').lean() ??
-    await WarehouseItem.findOne({ ...scope, code: opts.code.toUpperCase() }).select('_id').lean() : undefined;
-  const linked = codeItem && await Product.findOne({ ...branchProducts, warehouseItemId: codeItem._id,
-    ...(status ? { status } : {}) }).select('_id').lean();
-  const exact = opts.code && !linked ? await ProductVariant.findOne({ tenantId, barcode: opts.code }).select('productId').lean()
-    ?? await ProductVariant.findOne({ tenantId, sku: opts.code.toUpperCase() }).select('productId').lean() : undefined;
-  const exactId = linked?._id ?? exact?.productId;
-  if (opts.code && !exactId) return [];
-  const matchingVariants = lookup && opts.productType !== 'FOOD' ? await ProductVariant.distinct('productId', { tenantId, $or: [{ sku: lookup }, { barcode: lookup }] }) : [];
-  const matchingItems = lookup && opts.productType !== 'FOOD' ?
-    (await WarehouseItem.find({ ...scope, $or: [{ code: lookup }, { barcode: lookup }] }).select('_id').lean()).map(item => item._id) : [];
-  const filter = { ...branchProducts,
+  const useWarehouse = opts.productType !== 'FOOD';
+  const criteria = { ...branchProducts,
     ...(status ? { status } : {}),
-    ...(exactId ? { _id: exactId } : opts.productId ? { _id: opts.productId } : {}),
     ...(opts.categoryId ? { categoryId: new Types.ObjectId(opts.categoryId) } : {}),
     ...(opts.productType ? productTypeFilter(opts.productType) : {}),
-    ...(lookup ? { $or: [{ name: lookup }, { _id: { $in: matchingVariants } }, { warehouseItemId: { $in: matchingItems } }] } : {}),
     ...(opts.menuFilter ? { $and: [opts.menuFilter] } : {}),
   };
+  const scan = opts.code ? await matchCatalogCode(scope, opts.code, criteria, useWarehouse) : undefined;
+  if (opts.code && !scan) return [];
+  const typed = lookup && opts.showBarcodes ? readInternalBarcode(opts.q!) : undefined;
+  const [matchingVariants, matchingItems] = lookup && opts.showBarcodes ? await Promise.all([
+    ProductVariant.distinct('productId', { tenantId, $or: [{ sku: lookup }, { barcode: lookup },
+      ...(typed?.type === 'S' ? [{ _id: typed.id }] : [])] }),
+    useWarehouse ? WarehouseItem.find({ ...scope, $or: [{ code: lookup }, { barcode: lookup },
+      ...(typed?.type === 'K' ? [{ _id: typed.id }] : [])] }).select('_id').lean().then(items => items.map(item => item._id)) : [],
+  ]) : [[], []];
+  const filter = { ...criteria, ...(scan ? { _id: scan.productId } : opts.productId ? { _id: opts.productId } : {}),
+    ...(lookup ? { $or: [{ name: lookup }, { _id: { $in: matchingVariants } }, { warehouseItemId: { $in: matchingItems } }] } : {}) };
   const skip = ((opts.page ?? 1) - 1) * 50;
-  const rankedCatalog = opts.categoryOrder && !exactId && !opts.productId;
+  const rankedCatalog = opts.categoryOrder && !scan && !opts.productId;
   const positionField = rankedCatalog && opts.productType && `$${catalogPosition(scope, opts.productType)}`;
   const categories = rankedCatalog && !opts.categoryId ? await orderedCategories(tenantId) : [];
   const categoryIds = categories.map(item => item._id);
@@ -146,13 +176,14 @@ export async function catalog(scope: Scope, opts: {
   ]);
   const unavailableIds = new Set(unavailable.map(item => String(item.productId)));
   const branchSettings = new Map(branchPrices.map(item => [String(item.variantId), item]));
-  const byProduct = new Map<string, (typeof variants[number] & { branchPrice?: number; paused?: boolean })[]>();
+  const byProduct = new Map<string, (typeof variants[number] & { internalBarcode?: string; branchPrice?: number; paused?: boolean })[]>();
   for (const variant of variants) {
     const key = String(variant.productId);
     const items = byProduct.get(key) ?? [];
     const id = String(variant._id);
     const settings = branchSettings.get(id);
-    items.push({ ...variant, branchPrice: settings?.price ?? undefined, paused: settings?.paused === true || unavailableIds.has(key) || undefined });
+    items.push({ ...variant, internalBarcode: opts.showBarcodes ? internalBarcode('S', variant._id) : undefined,
+      branchPrice: settings?.price ?? undefined, paused: settings?.paused === true || unavailableIds.has(key) || undefined });
     byProduct.set(key, items);
   }
   const stockById = new Map(warehouse.map(item => [String(item._id), item]));
@@ -176,6 +207,8 @@ export async function catalog(scope: Scope, opts: {
       return { itemId: line.itemId, quantity: line.quantity, name: ingredient?.name, unit: ingredient?.unit };
     }) : undefined;
     return { ...item, deductStock, recipeStatus, ingredients, ...(stock ? { name: stock.name, stock: available, unit: stock.unit } : {}),
+      ...(opts.showBarcodes && stock && { warehouseBarcode: stock.barcode, warehouseInternalBarcode: internalBarcode('K', stock._id) }),
+      ...(scan && { scannedVariantIds: scan.variantId ? [scan.variantId] : variants.map(variant => variant._id) }),
       paused: unavailableIds.has(String(item._id)) || undefined, productType: item.productType ?? 'BOTH', images: item.images ?? [],
       modifierGroups: item.modifierGroups ?? [], variants: item.warehouseItemId ? retailVariants.map(variant => ({ ...variant,
         sku: stock?.code ?? variant.sku, barcode: stock?.barcode ?? undefined,

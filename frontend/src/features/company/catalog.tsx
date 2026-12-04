@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { ProductBarcodeButton } from '@/components/barcode-label';
 import { ProductImageField } from '@/components/product-image-field';
 import { CategorySections } from '@/components/service-categories';
 import { DisplayOrderButtons } from '@/components/display-order-buttons';
@@ -143,7 +144,8 @@ export function RetailCatalog() {
   return <Panel title={t("Sản phẩm bán lẻ")} action={<button className="button" type="button" aria-haspopup="dialog"
     onClick={() => { setNotice(''); setCreating(true); }}>{t("Đăng bán từ kho")}</button>}>
     <div className="menu-list-filters">
-      <label>{t("Tìm sản phẩm")}<input value={q} maxLength={100} onChange={event => { setQ(event.target.value); setPage(1); }}/></label>
+      <label>{t("Tìm sản phẩm")}<input value={q} maxLength={100} placeholder={t("Tên, SKU hoặc mã vạch")}
+        onChange={event => { setQ(event.target.value); setPage(1); }}/></label>
       <label>{t("Danh mục")}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
         <option value="">{t("Mọi danh mục")}</option>
         {categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -167,6 +169,7 @@ export function RetailCatalog() {
           </div>
         </div>
         <div className="actions member-row-actions">
+          <ProductBarcodeButton product={item}/>
           {item.status === 'ACTIVE' && <DisplayOrderButtons name={item.name} path={`/products/${item.id}/menu-order`} productType="RETAIL"/>}
           {item.warehouseItemId && <button className="plain" type="button" onClick={() => setEditing(item)}>{t("Sửa thông tin bán")}</button>}
           {item.warehouseItemId && item.status === 'ACTIVE' && <button className="plain" type="button" aria-haspopup="dialog"
@@ -544,6 +547,7 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
           </div>
         </div>
         <div className="actions">
+          <ProductBarcodeButton product={item}/>
           {food && !item.warehouseItemId && item.status === 'ACTIVE' && <DisplayOrderButtons name={item.name}
             path={`/products/${item.id}/menu-order`} productType="FOOD" sharedCatalog/>}
           <span className={`badge${food && (soldOut || item.recipeStatus === 'MISSING') && item.status === 'ACTIVE' ? ' warning' : ''}`}>
@@ -604,7 +608,7 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
       <label>{food ? t("Tìm món") : t("Tìm sản phẩm")}<span className={food ? 'menu-list-search' : undefined}>
         {food && <Search size={17} aria-hidden="true"/>}
         <input ref={menuSearch} value={q} maxLength={100} autoComplete="off" onChange={event => { setQ(event.target.value); setCode(''); setPage(1); }}
-          placeholder={food ? t("Tên món") : t("Tên, SKU hoặc mã vạch")}/>
+          placeholder={food ? t("Tên món hoặc mã vạch") : t("Tên, SKU hoặc mã vạch")}/>
       </span></label>
       {food && <label>{t("Danh mục")}<select value={selectedCategory} onChange={event => { setCategory(event.target.value); setPage(1); }}>
         <option value="">{t("Mọi danh mục")}</option>

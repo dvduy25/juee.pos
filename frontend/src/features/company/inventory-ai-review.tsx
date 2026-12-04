@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { BarcodeCamera } from '@/components/barcode-camera';
 import { ProductImageField } from '@/components/product-image-field';
 import { useLanguage } from '@/i18n/language';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -12,7 +13,7 @@ import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import { WarehousePicker } from './warehouse';
 import { DishIngredientsFields, readDishIngredients } from './dish-recipe';
 
-type WarehouseMatch = { id: string; name: string; unit: string; code?: string };
+type WarehouseMatch = { id: string; name: string; unit: string; code?: string; barcode?: string | null };
 type InvoiceLine = { name: string; unit: string | null; quantity: number | null; unitCost: number | null; taxPercent: number | null };
 type ReceiptLine = InvoiceLine & { item: WarehouseMatch | null; needsMatch: boolean };
 export type IssueDraft = { supplier: string | null; reference: string | null; lines: InvoiceLine[] };
@@ -81,6 +82,7 @@ export function ReviewReceipt({ draft, close, done, photo }: { draft: ReceiptDra
         unitCost: Number(form.get(`cost-${index}`)),
         taxBps: Math.round(Number(form.get(`tax-${index}`)) * 100),
         expiresOn: form.get(`expires-${index}`) || undefined,
+        barcode: String(form.get(`barcode-${index}`) ?? '').trim() || undefined,
       };
     });
     const result = await action.send('/warehouse/ai/receive', { supplier: form.get('supplier'),
@@ -113,19 +115,21 @@ function ReceiptRow({ line, index, remove }: { line: ReceiptLine; index: number;
   const [mode, setMode] = useState<RowMode>(line.item ? 'existing' : line.needsMatch ? '' : 'new');
   const [item, setItem] = useState(line.item);
   const [search, setSearch] = useState(false);
+  const [barcode, setBarcode] = useState<string>();
 
   return <article className="ai-review-line">
     <ReviewLineHeader name={line.name} unit={line.unit} status={mode === 'new' ? 'Tạo mặt hàng mới'
       : mode === 'existing' && item ? 'Cộng vào tồn kho' : 'Cần chọn mặt hàng'} attention={!mode || mode === 'existing' && !item} remove={remove}/>
     <div className="ai-review-target">
       <label>{t("Xử lý")}<select name={`mode-${index}`} value={mode} required
-        onChange={event => setMode(event.target.value as RowMode)}>
+        onChange={event => { setMode(event.target.value as RowMode); setBarcode(undefined); }}>
         <option value="">{t("Chọn cách xử lý")}</option>
         <option value="existing">{t("Cộng vào mặt hàng có sẵn")}</option>
         <option value="new">{t("Tạo mặt hàng mới")}</option>
       </select></label>
       {mode === 'existing' && <>
-        {!item || search ? <WarehousePicker initial={item ?? undefined} fieldName={`item-${index}`} onSelect={setItem}/>
+        {!item || search ? <WarehousePicker initial={item ?? undefined} fieldName={`item-${index}`}
+          onSelect={next => { setItem(next); setBarcode(undefined); }}/>
           : <div className="ai-matched-item"><input type="hidden" name={`item-${index}`} value={item.id}/>
             <span>{item.name}{item.code && ` · ${item.code}`}</span><button type="button" className="plain" onClick={() => setSearch(true)}>{t("Đổi")}</button>
           </div>}
@@ -137,6 +141,12 @@ function ReceiptRow({ line, index, remove }: { line: ReceiptLine; index: number;
         <label>{t("Tên hàng")}<input name={`name-${index}`} defaultValue={line.name} maxLength={120} required/></label>
         <label>{t("Đơn vị")}<input name={`unit-${index}`} defaultValue={line.unit ?? ''} maxLength={32} required/></label>
       </div>}
+    </div>
+    <div className="actions scan-controls ai-receipt-barcode">
+      <label>{t("Mã vạch")}<input name={`barcode-${index}`} maxLength={80} autoComplete="off"
+        aria-label={t("Mã vạch của {0}", line.name)} placeholder={t("Nhập mã trên bao bì hoặc quét bằng camera")}
+        value={barcode ?? (mode === 'existing' ? item?.barcode ?? '' : '')} onChange={event => setBarcode(event.currentTarget.value)}/></label>
+      <BarcodeCamera onRead={setBarcode}/>
     </div>
     <div className="ai-receipt-values">
       <label>{t("Số lượng")}{item && mode === 'existing' ? ` (${item.unit})` : ''}<input name={`quantity-${index}`}

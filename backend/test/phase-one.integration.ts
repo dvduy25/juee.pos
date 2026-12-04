@@ -291,24 +291,35 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const receive = `${restaurantBranch}/warehouse/ai/receive`;
     const amount = { quantity: '2.5', unitCost: 18000, taxBps: 0 };
     const purchase = { supplier: 'Nhà cung cấp thử', method: 'CASH',
-      lines: [{ itemId: rice.id, unit: 'kg', ...amount }, { name: 'Nước tương', unit: 'chai', ...amount, quantity: '3' }] };
+      lines: [{ itemId: rice.id, unit: 'kg', barcode: '0893001000101', ...amount },
+        { name: 'Nước tương', unit: 'chai', barcode: '0893001000102', ...amount, quantity: '3' }] };
     const attempt = { ...purchase, lines: [...purchase.lines, { itemId: otherRice.id, unit: 'kg', ...amount }] };
     assert.equal((await request(receive, 'POST', attempt, owner, { 'Idempotency-Key': randomUUID() })).status, 404);
     assert.equal(await WarehouseItem.countDocuments({ ...aiScope, name: 'Nước tương' }), 0);
     assert.equal((await WarehouseItem.findById(rice._id).orFail()).onHand, 1000);
+    const duplicateReceipt = { ...purchase, lines: purchase.lines.map(line => ({ ...line, barcode: '0893001000103' })) };
+    assert.equal((await request(receive, 'POST', duplicateReceipt, owner, { 'Idempotency-Key': randomUUID() })).status, 409);
+    assert.equal((await WarehouseItem.findById(rice._id).orFail()).barcode, undefined);
     const purchaseKey = { 'Idempotency-Key': randomUUID() };
     const purchaseResponse = await request(receive, 'POST', purchase, owner, purchaseKey);
     assert.equal(purchaseResponse.status, 201, await purchaseResponse.clone().text());
     assert.equal((await (await request(receive, 'POST', purchase, owner, purchaseKey)).json()).id, (await purchaseResponse.json()).id);
     assert.equal(await PurchaseReceipt.countDocuments(aiScope), 1);
-    assert.equal((await WarehouseItem.findById(rice._id).orFail()).onHand, 3500);
-    assert.equal((await WarehouseItem.findOne({ ...aiScope, name: 'Nước tương' }).orFail()).onHand, 3000);
+    const stockedRice = await WarehouseItem.findById(rice._id).orFail();
+    assert.equal(stockedRice.onHand, 3500);
+    assert.equal(stockedRice.barcode, '0893001000101');
+    const sauce = await WarehouseItem.findOne({ ...aiScope, name: 'Nước tương' }).orFail();
+    assert.equal(sauce.onHand, 3000);
+    assert.equal(sauce.barcode, '0893001000102');
     assert.equal((await WarehouseItem.findById(otherRice._id).orFail()).onHand, 0);
     await WarehouseItem.deleteOne({ _id: otherRice._id });
 
     const dish = await Product.insertOne({ tenantId: aiScope.tenantId, name: 'Phở bò', productType: 'FOOD' });
     const bowl = await ProductVariant.insertOne({ tenantId: aiScope.tenantId, productId: dish._id, sku: 'AI-PHO-BO',
       attributes: { size: 'Tô thường' }, basePrice: 45000, costPrice: 21000 });
+    const scannedDish = await request(`${restaurantBranch}/products?productType=FOOD&code=JUEE-S-${bowl.id}`, 'GET', undefined, owner);
+    assert.equal(scannedDish.status, 200);
+    assert.deepEqual((await scannedDish.json())[0].scannedVariantIds, [bowl.id]);
     const menuDraft = await suggestMenuItems(aiScope, [{ name: 'PHỞ BÒ', price: 47000 }, { name: 'Bún bò', price: 51000 }]);
     assert.equal(menuDraft[0].variantId, bowl.id);
     assert.equal(menuDraft[0].choices[0].label, 'Tô thường');

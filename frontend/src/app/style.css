@@ -1236,12 +1236,17 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
   .bill-print .list-row { break-inside: avoid; font-size: 12px; padding-block: 6px; }
   .payment-qr-slip { width: 72mm; text-align: center; }
   .payment-qr-slip img { display: block; margin: 5px auto; }
+  .product-barcode-print { width: 72mm; text-align: center; }
   body:has(> .admission-print) > :not(.admission-print) { display: none !important; }
   .admission-print { display: block; position: static; width: 72mm; background: #fff; color: #000; font-size: 12px; }
   .admission-print article { display: grid; justify-items: center; gap: 5px; padding: 8px; border-bottom: 1px dashed #888; break-inside: avoid; }
 }
 
 .barcode-camera-button { white-space: nowrap; align-self: end; }
+.product-barcode-label { display: grid; gap: 5px; justify-items: center; overflow-wrap: anywhere; margin-block: 12px; }
+.product-barcode-label img { display: block; width: 100%; max-width: 420px; max-height: 100px; background: #fff; }
+.ai-receipt-barcode { margin-block: 8px; }
+.ai-receipt-barcode label { flex: 1 1 230px; min-width: 0; }
 .barcode-camera-preview {
   position: relative;
   overflow: hidden;

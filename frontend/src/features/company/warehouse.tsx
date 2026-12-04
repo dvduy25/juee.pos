@@ -5,6 +5,7 @@ import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Plus } from 'lucide-react';
 import { BarcodeCamera } from '@/components/barcode-camera';
+import { BarcodeLabelButton, printableBarcode } from '@/components/barcode-label';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { CsvExport } from '@/components/report-period';
@@ -15,7 +16,7 @@ import { usesRetail, usesTables } from '@/types/business';
 
 type Lot = { expiresOn?: string | null; quantity: number };
 type Item = { id: string; code: string; name: string; unit: string; onHand: number; minimum: number; revision: number; lots?: Lot[]; available?: number;
-  barcode?: string; categoryId?: string; size?: string; color?: string; unitCost?: number; expiresOn?: string | null; priorityExpiry?: string; countBasis?: CountBasis;
+  barcode?: string; internalBarcode?: string; categoryId?: string; size?: string; color?: string; unitCost?: number; expiresOn?: string | null; priorityExpiry?: string; countBasis?: CountBasis;
   ingredientShortage?: number };
 type ItemDetails = Item & { lots: Lot[]; today: string; soonUntil: string };
 type WarehouseList = { items: Item[]; total: number; low: number; empty: number; soon: number; expired: number; today: string; soonUntil: string };
@@ -179,8 +180,9 @@ function WarehouseWorkspace({ purpose }: { purpose: 'count' | 'catalog' | 'gener
         {query.data?.items.map(item => {
           const available = item.available ?? item.onHand;
           const stock = available === 0 ? 'EMPTY' : available <= item.minimum ? 'LOW' : 'AVAILABLE';
+          const barcode = printableBarcode(item.barcode, item.internalBarcode);
           return <div className="company-stock-item" key={item.id}>
-            <div className="list-row"><div className="company-item"><strong>{item.name}</strong><small>{item.code}{item.barcode && ` · ${item.barcode}`}</small></div>
+            <div className="list-row"><div className="company-item"><strong>{item.name}</strong><small>{item.code}{barcode && ` · ${barcode}`}</small></div>
               <div><strong>{quantity(item.onHand)} {item.unit}</strong>
                 <small>{item.unitCost != null ? t("Giá nhập bình quân {0}/{1}", currency.format(item.unitCost), item.unit) : t("Chưa có giá nhập")}</small>
                 {available !== item.onHand && <small>{t("Còn hạn")} {quantity(available)} {item.unit}</small>}
@@ -190,6 +192,7 @@ function WarehouseWorkspace({ purpose }: { purpose: 'count' | 'catalog' | 'gener
                 {stock === 'EMPTY' && item.onHand > 0 ? t("Hết hàng còn hạn") : t(stockLabels[stock])}</span>}
             </div>
             <div className="actions business-filters company-stock-actions">
+              {barcode && <BarcodeLabelButton name={item.name} labels={[{ code: barcode }]}/>}
               {item.lots?.some(lot => lot.expiresOn) && <button className="plain" type="button" aria-haspopup="dialog"
                 onClick={() => setDetails(item)}>{t("Chi tiết HSD")}</button>}
               {purpose === 'general' && <>

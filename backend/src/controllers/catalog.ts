@@ -21,6 +21,7 @@ import { idempotent } from '../services/sales';
 import { optimizeProductImage, productImageLimits, productImagePath, readProductImage } from '../services/product-image';
 import { categoryFields, createCategory, orderedCategories, validateCategory } from '../services/categories';
 import { moveServiceDisplayItem, serviceDisplayKinds, serviceDisplayRules } from '../services/service-display-order';
+import { assertCustomBarcode, internalBarcode } from '../services/item-barcode';
 
 const variantSchema = z.object({
   sku: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
@@ -176,7 +177,7 @@ export class CatalogController {
     }
     const service = input.productType === 'FOOD' && input.tableSessionId ? await TableSession.findOne({ ...scope, _id: input.tableSessionId, status: 'OPEN' })
       .select('buffet buffetProductIds').lean() : undefined;
-    return catalog(scope, { ...input, localRetail, showCost, showRecipes: membership.role === 'OWNER' || membership.role === 'MANAGER',
+    return catalog(scope, { ...input, localRetail, showCost, showBarcodes: true, showRecipes: membership.role === 'OWNER' || membership.role === 'MANAGER',
       includeArchived: showCost && input.archived === 'yes', menuFilter: buffetMenuFilter(service, input.buffetSection),
       ignoreRecipeStock: !!service?.buffet && input.buffetSection === 'included' });
   }
@@ -188,7 +189,7 @@ export class CatalogController {
     const showCost = ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'].includes(membership.role);
     const productType = read(z.enum(['FOOD', 'RETAIL']).optional(), rawType);
     return found((await catalog(scope, { productId: read(objectId, params.id), productType,
-      localRetail: serviceCounterModes.includes(branch.mode), showCost, includeArchived: showCost,
+      localRetail: serviceCounterModes.includes(branch.mode), showCost, showBarcodes: true, includeArchived: showCost,
       showRecipes: membership.role === 'OWNER' || membership.role === 'MANAGER' }))[0]);
   }
 
@@ -198,6 +199,7 @@ export class CatalogController {
     @UploadedFile() file?: { buffer: Buffer }) {
     const { variants, ingredients, deductStock, ...input } = read(productSchema.extend({ variants: z.array(variantSchema).min(1).max(30),
       ingredients: dishRecipeInput.optional(), deductStock: z.boolean().optional() }), productBody(req, body));
+    for (const variant of variants) assertCustomBarcode(variant.barcode);
     const imageFile = await this.uploadImage(req, params, 'products.write', file);
     return transaction(async session => {
       const { scope, actorId, branch } = await access(req, params.tenantId, params.branchId, 'products.write', session);
@@ -221,7 +223,7 @@ export class CatalogController {
         ...variant, sku: variantSku(variant.sku, branch.mode, input.productType) })), { session });
       await logChange(scope, actorId, 'PRODUCT_CREATE', product._id, session);
       return { ...product.toObject({ useProjection: true }), deductStock: deductStock !== false,
-        variants: items.map(item => item.toObject({ flattenMaps: true })) };
+        variants: items.map(item => ({ ...item.toObject({ flattenMaps: true }), internalBarcode: internalBarcode('S', item._id) })) };
     });
   }
 
@@ -474,6 +476,7 @@ export class CatalogController {
   @Post('products/:id/variants')
   async addVariant(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }, @Body() body: unknown) {
     const input = read(variantSchema, body);
+    assertCustomBarcode(input.barcode);
     const productId = read(objectId, params.id);
     return transaction(async session => {
       const { scope, actorId, branch } = await access(req, params.tenantId, params.branchId, 'products.write', session);
@@ -481,7 +484,7 @@ export class CatalogController {
       if (product.warehouseItemId) throw new ConflictException('Mỗi mặt hàng kho có một đơn vị bán.');
       const variant = await ProductVariant.insertOne({ tenantId: scope.tenantId, productId, ...input, sku: variantSku(input.sku, branch.mode, product.productType) }, { session });
       await logChange(scope, actorId, 'VARIANT_CREATE', variant._id, session);
-      return variant.toObject({ flattenMaps: true });
+      return { ...variant.toObject({ flattenMaps: true }), internalBarcode: internalBarcode('S', variant._id) };
     });
   }
 
@@ -494,10 +497,15 @@ export class CatalogController {
       const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
       const product = found(await Product.findOne({ ...productBranchFilter(scope), _id: productId }).select('warehouseItemId').session(session).lean());
       if (product.warehouseItemId) throw new ConflictException('Sửa giá trong sản phẩm bán lẻ và sửa thông tin hàng tại Kho hàng.');
-      const variant = found(await ProductVariant.findOneAndUpdate({ _id: variantId, productId, tenantId: scope.tenantId },
+      const filter = { _id: variantId, productId, tenantId: scope.tenantId };
+      if (input.barcode) {
+        const existing = found(await ProductVariant.findOne(filter).select('barcode').session(session).lean());
+        assertCustomBarcode(input.barcode, existing.barcode);
+      }
+      const variant = found(await ProductVariant.findOneAndUpdate(filter,
         { $set: input }, { session, returnDocument: 'after', runValidators: true }).select('-tracked').lean());
       await logChange(scope, actorId, 'VARIANT_UPDATE', variant._id, session);
-      return variant;
+      return { ...variant, internalBarcode: internalBarcode('S', variant._id) };
     });
   }
 

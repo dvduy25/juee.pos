@@ -436,6 +436,14 @@ test('service branches sell warehouse goods from reception and account for them 
         assert.equal(lookedUp.length, 1);
         assert.equal(lookedUp[0].variants[0].id, variantId);
         assert.ok(lookedUp[0].variants.every((row: { barcode: string }) => row.barcode === '8930123456789'));
+        assert.equal(lookedUp[0].scannedVariantIds.length, 3);
+        const largeCode = lookedUp[0].variants.find((row: { id: string }) => row.id === largeVariant.id).internalBarcode;
+        const scannedLarge = await expectJson(await request(`${root}/products?productType=RETAIL&code=${largeCode.toLowerCase()}`,
+          'GET', undefined, owner), 200);
+        assert.deepEqual(scannedLarge[0].scannedVariantIds, [largeVariant.id]);
+        const stockLookup = await expectJson(await request(`${root}/warehouse/items?code=${largeCode}`, 'GET', undefined, owner), 200);
+        assert.equal(stockLookup.items[0].id, item.id);
+        assert.match(stockLookup.items[0].internalBarcode, /^JUEE-K-[A-F0-9]{24}$/);
         const prices = new Map(lookedUp[0].variants.map((row: { attributes: { size: string }; basePrice: number }) => [row.attributes.size, row.basePrice]));
         assert.equal(prices.get('M'), 13000);
         assert.equal(prices.get('L'), 16000);
@@ -444,7 +452,7 @@ test('service branches sell warehouse goods from reception and account for them 
         await expectJson(await request(`${root}/retail-promotions`, 'POST', { code: promotionCode, name: 'Voucher tại quầy',
           kind: 'FIXED', value: 1900, minimum: 20000, productIds: [listing.id], enabled: true,
           startsAt: new Date(Date.now() - 60000).toISOString(), endsAt: new Date(Date.now() + 600000).toISOString() }, owner));
-        checkoutItems = [{ variantId, quantity: 1 }, { variantId: largeVariant.id, quantity: 1 }];
+        checkoutItems = [{ variantId, quantity: 1 }, { variantId: scannedLarge[0].scannedVariantIds[0], quantity: 1 }];
         expectedTotal = 24200;
         expectedNames = ['Nước suối · M', 'Nước suối · L'];
       }

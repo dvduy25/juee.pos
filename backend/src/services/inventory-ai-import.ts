@@ -9,9 +9,11 @@ import { listWarehouseProduct, productTypeFilter } from './catalog';
 import { dishRecipeInput, saveDishRecipe } from './dish-recipes';
 import { productImagePath, type readProductImage } from './product-image';
 import { purchaseHeader, purchaseLine, savePurchase } from './purchases';
+import { assertCustomBarcode, warehouseItemForInternalBarcode } from './item-barcode';
 
 const unit = z.string().trim().min(1).max(32);
-const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit });
+const retailBarcode = z.string().trim().min(1).max(80);
+const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit, barcode: retailBarcode.optional() });
 const receiptLine = z.union([receiptFields.extend({ itemId: objectId }), receiptFields.extend({ name: label })]);
 export const aiReceiptInput = purchaseHeader.extend({ lines: z.array(receiptLine).min(1).max(30) });
 const menuCategory = z.object({ id: objectId }).strict().nullable().optional();
@@ -22,7 +24,6 @@ export const aiMenuInput = z.object({
 type ReviewImages = ReadonlyMap<number, NonNullable<ReturnType<typeof readProductImage>>>;
 
 const retailCode = z.string().trim().min(1).max(60).transform(value => value.toUpperCase());
-const retailBarcode = z.string().trim().min(1).max(80);
 const retailLine = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('existing'), warehouseItemId: objectId, price: vnd }).strict(),
   z.object({ mode: z.literal('new'), name: label, unit, code: retailCode.optional(), barcode: retailBarcode.optional(), price: vnd }).strict(),
@@ -35,14 +36,14 @@ function normalized(value: string) {
 
 async function warehouseNames(scope: Scope, names: string[], session?: ClientSession) {
   const wanted = new Set(names.map(normalized));
-  const matches = new Map<string, { id: string; name: string; unit: string; code: string }[]>();
+  const matches = new Map<string, { id: string; name: string; unit: string; code: string; barcode?: string | null }[]>();
   if (!wanted.size) return matches;
-  const rows = WarehouseItem.find(scope).select('_id name unit code').session(session ?? null).lean().cursor();
+  const rows = WarehouseItem.find(scope).select('_id name unit code barcode').session(session ?? null).lean().cursor();
   for await (const item of rows) {
     const name = normalized(item.name);
     if (!wanted.has(name)) continue;
     const list = matches.get(name) ?? [];
-    list.push({ id: String(item._id), name: item.name, unit: item.unit, code: item.code });
+    list.push({ id: String(item._id), name: item.name, unit: item.unit, code: item.code, barcode: item.barcode });
     matches.set(name, list);
   }
   return matches;
@@ -60,10 +61,11 @@ export async function suggestWarehouseItems<T extends { name: string; unit: stri
 
 export async function receiveAiPurchase(scope: Scope, actorId: string, input: z.output<typeof aiReceiptInput>, session: ClientSession) {
   const existingIds = input.lines.flatMap(line => 'itemId' in line ? [line.itemId] : []);
-  const items = await WarehouseItem.find({ ...scope, _id: { $in: existingIds } }).select('_id unit').session(session).lean();
+  const items = await WarehouseItem.find({ ...scope, _id: { $in: existingIds } }).select('_id unit barcode').session(session).lean();
   const itemsById = new Map(items.map(item => [String(item._id), item]));
   const matchingNames = await warehouseNames(scope, input.lines.flatMap(line => 'name' in line ? [line.name] : []), session);
   const newItems = new Map<string, string>();
+  const reviewedBarcodes = new Map<string, string>();
   const lines: z.output<typeof purchaseLine>[] = [];
   for (const line of input.lines) {
     let itemId: string;
@@ -88,6 +90,24 @@ export async function receiveAiPurchase(scope: Scope, actorId: string, input: z.
         await logChange(scope, actorId, 'WAREHOUSE_ITEM_CREATE', id, session);
         itemId = id.toHexString();
         newItems.set(itemKey, itemId);
+      }
+    }
+    if (line.barcode) {
+      const internalItem = await warehouseItemForInternalBarcode(scope, line.barcode, session);
+      const previous = itemsById.get(itemId)?.barcode;
+      if (!internalItem?.equals(itemId)) {
+        assertCustomBarcode(line.barcode, previous);
+        const reviewed = reviewedBarcodes.get(itemId);
+        if (reviewed && reviewed !== line.barcode) throw new ConflictException('Cùng một mặt hàng đang có hai mã vạch trong phiếu nhập.');
+        if (!reviewed && line.barcode !== previous) {
+          if (await WarehouseItem.exists({ ...scope, _id: { $ne: itemId }, barcode: line.barcode }).session(session)) {
+            throw new ConflictException('Mã vạch đã được dùng cho mặt hàng khác trong kho chi nhánh.');
+          }
+          const item = found(await WarehouseItem.findOneAndUpdate({ ...scope, _id: itemId }, { $set: { barcode: line.barcode } },
+            { session, returnDocument: 'after' }).select('_id').lean());
+          await logChange(scope, actorId, 'WAREHOUSE_ITEM_BARCODE_SET', item._id, session);
+        }
+        reviewedBarcodes.set(itemId, line.barcode);
       }
     }
     lines.push({ itemId, quantity: line.quantity, unitCost: line.unitCost, taxBps: line.taxBps, expiresOn: line.expiresOn });
@@ -130,6 +150,7 @@ export async function saveAiRetail(scope: Scope, actorId: string, input: z.outpu
         throw new ConflictException(`Kho đã có “${line.name}” (${line.unit}). Chọn mặt hàng đó trong bảng duyệt.`);
       }
       const identifiers = [line.code, line.barcode].filter((value): value is string => !!value);
+      assertCustomBarcode(line.barcode);
       if (identifiers.length && await WarehouseItem.exists({ ...scope, $or: [{ code: { $in: identifiers.map(code => code.toUpperCase()) } },
         { barcode: { $in: identifiers } }] }).session(session)) {
         throw new ConflictException('Mã hàng hoặc mã vạch đã tồn tại.');

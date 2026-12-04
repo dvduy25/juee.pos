@@ -16,6 +16,7 @@ import { found, isDuplicate, localFilter } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { pageSchema } from '../validators/sales';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
+import { assertCustomBarcode, warehouseItemForInternalBarcode, withWarehouseBarcode } from '../services/item-barcode';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const code = z.string().trim().min(1).max(60).transform(value => value.toUpperCase());
@@ -42,7 +43,9 @@ export class WarehouseController {
     const { page, q, code, stock, alerts } = read(z.object({ page: pageSchema, q: z.string().trim().max(120).optional(),
       code: z.string().trim().min(1).max(80).optional(), stock: z.enum(['LOW', 'EMPTY', 'SOON', 'EXPIRED']).optional(), alerts: z.literal('yes').optional() }), query);
     const search = q ? localFilter(q) : undefined;
-    const byCode = code ? { $or: [{ barcode: code }, { code: code.toUpperCase() }] } : undefined;
+    const warehouseId = await warehouseItemForInternalBarcode(scope, code ?? q ?? '');
+    const internalMatch = warehouseId ? [{ _id: warehouseId }] : [];
+    const byCode = code ? { $or: [{ barcode: code }, { code: code.toUpperCase() }, ...internalMatch] } : undefined;
     const now = Date.now();
     const today = facilityToday(now);
     const soonUntil = facilityToday(now + 7 * 86400000);
@@ -59,13 +62,13 @@ export class WarehouseController {
     const expired = expires({ $lt: ['$$lot.expiresOn', today] });
     const filters = { LOW: low, EMPTY: empty, SOON: soon, EXPIRED: expired };
     const [items, total, lowStock, emptyStock, soonStock, expiredStock] = await Promise.all([
-      WarehouseItem.find({ ...scope, ...(byCode ?? (search ? { $or: [{ name: search }, { code: search }, { barcode: search }] } : {})),
+      WarehouseItem.find({ ...scope, ...(byCode ?? (search ? { $or: [{ name: search }, { code: search }, { barcode: search }, ...internalMatch] } : {})),
         ...(stock ? filters[stock] : {}) }).sort('name _id').skip((page - 1) * 50).limit(50).lean(),
       WarehouseItem.countDocuments(scope), WarehouseItem.countDocuments({ ...scope, ...low }), WarehouseItem.countDocuments({ ...scope, ...empty }),
       alerts ? WarehouseItem.countDocuments({ ...scope, ...soon }) : 0,
       alerts ? WarehouseItem.countDocuments({ ...scope, ...expired }) : 0,
     ]);
-    return { items: items.map(item => ({ ...item, lots: stockLots(item), available: availableStock(item, today) })),
+    return { items: items.map(item => ({ ...withWarehouseBarcode(item), lots: stockLots(item), available: availableStock(item, today) })),
       total, low: lowStock, empty: emptyStock, soon: soonStock, expired: expiredStock, today, soonUntil };
   }
 
@@ -75,11 +78,11 @@ export class WarehouseController {
     const filter = { ...scope, _id: read(objectId, route.id) };
     if (view === 'count') return transaction(async session => {
       const item = found(await WarehouseItem.findOne(filter).session(session).lean(), 'Không tìm thấy mặt hàng trong kho.');
-      return { ...item, lots: stockLots(item), countBasis: await warehouseCountBasis(scope, item._id, session) };
+      return { ...withWarehouseBarcode(item), lots: stockLots(item), countBasis: await warehouseCountBasis(scope, item._id, session) };
     });
     const item = found(await WarehouseItem.findOne(filter).lean(), 'Không tìm thấy mặt hàng trong kho.');
     const now = Date.now();
-    return { ...item, lots: stockLots(item), today: facilityToday(now), soonUntil: facilityToday(now + 7 * 86400000) };
+    return { ...withWarehouseBarcode(item), lots: stockLots(item), today: facilityToday(now), soonUntil: facilityToday(now + 7 * 86400000) };
   }
 
   @Patch('warehouse/items/:id/lots')
@@ -140,6 +143,7 @@ export class WarehouseController {
   @Post('warehouse/items')
   async createItem(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
     const input = read(fields, body);
+    assertCustomBarcode(input.barcode);
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'warehouse.write');
     return idempotent(scope, 'WAREHOUSE_ITEM_CREATE', key, { actorId, ...input }, async session => {
       await access(req, route.tenantId, route.branchId, 'warehouse.write', session);
@@ -149,7 +153,7 @@ export class WarehouseController {
       }
       const item = await WarehouseItem.insertOne({ ...scope, ...input }, { session });
       await logChange(scope, actorId, 'WAREHOUSE_ITEM_CREATE', item._id, session);
-      return item.toObject();
+      return withWarehouseBarcode(item.toObject());
     }).catch(duplicateItem);
   }
 
@@ -160,6 +164,7 @@ export class WarehouseController {
     return transaction(async session => {
       const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'warehouse.write', session);
       const item = found(await WarehouseItem.findOne({ ...scope, _id: id }).session(session), 'Không tìm thấy mặt hàng trong kho.');
+      assertCustomBarcode(input.barcode, item.barcode);
       if (item.revision !== expected) throw new ConflictException('Mặt hàng vừa thay đổi. Hãy kiểm tra lại.');
       if (item.lots?.length && input.expiresOn !== undefined) throw new ConflictException('Hãy dùng kiểm kê để sửa hạn sử dụng theo từng lô.');
       if (item.onHand > 0 && item.unit !== input.unit) throw new ConflictException('Đơn vị tính có thể đổi khi hết tồn.');
@@ -182,7 +187,7 @@ export class WarehouseController {
         { $set: { name: item.name, categoryId: item.categoryId ?? null },
           ...(previousCategory !== item.categoryId?.toString() ? { $unset: { retailPositions: 1 } } : {}) }, { session });
       await logChange(scope, actorId, 'WAREHOUSE_ITEM_UPDATE', item._id, session);
-      return item.toObject();
+      return withWarehouseBarcode(item.toObject());
     }).catch(duplicateItem);
   }
 

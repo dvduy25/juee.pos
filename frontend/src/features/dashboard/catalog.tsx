@@ -201,6 +201,10 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     } else add(product, variant);
   }
   function addScanned(product: Product, variant: Variant) {
+    if (food && product.modifierGroups?.length) {
+      choose(product, variant);
+      return;
+    }
     choose(product, variant);
     setScanMessage({ text: "Đã thêm {0} · {1}.", values: [retailVariantName(product.name, variant), variant.sku], error: false });
   }
@@ -217,15 +221,21 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     queueScan(code);
   }
   function queueScan(code: string) {
-    if (!canSelectItems) return;
+    if (!canSelectItems || (food && (scanning.current || dish))) return;
     setScanMessage(undefined);
     scanning.current++;
     setScanPending(true);
     scanQueue.current = scanQueue.current.then(async () => {
       try {
-        const [product] = await api<Product[]>(`${root}/products?productType=${productType}&code=${encodeURIComponent(code)}`);
-        const barcodes = product?.variants.filter(item => item.barcode === code) ?? [];
-        const matches = barcodes.length ? barcodes : product?.variants.filter(item => item.sku === code.toUpperCase()) ?? [];
+        const params = new URLSearchParams({ productType, code });
+        if (food && currentSession) {
+          params.set('tableSessionId', currentSession);
+          params.set('buffetSection', buffetSection);
+        }
+        const [product] = await api<Product[]>(`${root}/products?${params}`);
+        const barcodes = product?.variants.filter(item => item.barcode === code || item.internalBarcode === code.toUpperCase()) ?? [];
+        const matches = product?.scannedVariantIds ? product.variants.filter(item => product.scannedVariantIds?.includes(item.id)) :
+          barcodes.length ? barcodes : product?.variants.filter(item => item.sku === code.toUpperCase()) ?? [];
         const variant = matches[0];
         if (product && matches.length > 1 && matches.some(item => !item.paused)) {
           const key = nextSizeChoice.current++;
@@ -286,7 +296,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     </div>}
     <div className="menu-filters">
       <label className="menu-search"><Search size={15} aria-hidden="true"/><input type="search"
-        aria-label={food ? t("Tìm món") : t("Tìm sản phẩm")} placeholder={food ? t("Tìm món") : t("Tìm sản phẩm")}
+        aria-label={food ? t("Tìm món") : t("Tìm sản phẩm")} placeholder={food ? t("Tên món hoặc mã vạch") : t("Tên, SKU hoặc mã vạch")}
         value={q} onChange={event => { setQ(event.target.value); resetResults(); }} maxLength={100} autoComplete="off"/></label>
       {categorySelect}
     </div>
@@ -294,10 +304,10 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
   </div>;
   const catalog = <Panel className="pos-catalog no-print" title={food ? t("Thực đơn") : t("Chọn sản phẩm")} action={toolbar}>
     {atTable && !initialTable && !table && <p className="muted">{t("Chọn bàn hoặc Mang về để bắt đầu gọi món.")}</p>}
-    {productType === 'RETAIL' && <form onSubmit={scan}><div className="actions scan-controls"><label>{t("Quét mã vạch hoặc SKU")}<input name="scan" maxLength={80} autoComplete="off"
-      disabled={!canSelectItems} placeholder={t("Đặt con trỏ ở đây rồi quét")} required/></label>
-      <button className="button" disabled={!canSelectItems}>{t("Thêm vào giỏ")}</button>
-      <BarcodeCamera onRead={queueScan} disabled={!canSelectItems}/></div></form>}
+    <form onSubmit={scan}><div className="actions scan-controls"><label>{t("Nhập hoặc quét mã vạch")}<input name="scan" maxLength={80} autoComplete="off"
+      disabled={!canSelectItems || (food && scanPending)} placeholder={t("Mã vạch hoặc SKU")} required/></label>
+      <button className="button" disabled={!canSelectItems || (food && scanPending)}>{t("Thêm vào giỏ")}</button>
+      <BarcodeCamera onRead={queueScan} disabled={!canSelectItems || (food && scanPending)}/></div></form>
     {scanMessage && <p className={scanMessage.error ? 'error' : 'success'} role={scanMessage.error ? 'alert' : 'status'}>{t(scanMessage.text, ...scanMessage.values ?? [])}</p>}
     <State query={food && isFetchNextPageError ? { isLoading: false, error: null } : productQuery} empty={products?.length === 0}/>
     {serviceCounter && productQuery.isSuccess && products?.length === 0 && !q && !category && (role === 'OWNER' || role === 'MANAGER') &&
@@ -331,7 +341,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     </form></BusinessDialog>}
     <CategorySections items={products} grid="product-grid">{item => <article className="product-tile" key={item.id}>
       {item.images[0] && <img src={item.images[0]} alt="" loading="lazy"/>}<strong>{item.name}</strong>
-      {item.variants.map((variant, index) => <button type="button" className="plain" disabled={!canSelectItems || variant.paused} key={variant.id} onClick={() => choose(item, variant)}>
+      {item.variants.map((variant, index) => <button type="button" className="plain" disabled={!canSelectItems || variant.paused || (food && scanPending)} key={variant.id} onClick={() => choose(item, variant)}>
         <span>{productType === 'FOOD' ? foodVariantLabel(variant, index) : [variant.sku, variant.attributes?.size, variant.attributes?.color].filter(Boolean).join(' ')}</span>
         <strong>{isIncluded(item.id, item.buffetExtra) ? t("Trong gói buffet") : currency.format(salePrice(variant))}
           {!food && variant.retailPrice !== undefined && variant.retailPrice < (variant.branchPrice ?? variant.basePrice) &&
