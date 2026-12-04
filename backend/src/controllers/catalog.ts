@@ -6,14 +6,15 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { verifyOrigin } from '../middleware/auth';
 import { access, assertRestaurantMode, logChange, requireSharedCatalog } from '../middleware/business-access';
-import { found, isDuplicate, localFilter } from '../utils/db';
+import { found, isDuplicate } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { pageSchema } from '../validators/sales';
 import { transaction } from '../config/db';
 import { BranchProductPrice, BuffetPackage, Category, DishRecipe, HotelPackage, HotelRoom, MemberPlan, Product, ProductVariant, TableSession, TicketType, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
 
 import { scopedRoute } from '../routes/branch';
-import { catalog, listWarehouseProduct, moveCatalogItem, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction } from '../services/catalog';
+import { catalog, listWarehouseProduct, moveCatalogItem, productBranchFilter, productTypeFilter, saveRetailSize, saveStockDeduction,
+  warehouseListingItems, warehouseListingPageSize, warehouseListingStatuses } from '../services/catalog';
 import { dishRecipeInput, saveDishRecipe } from '../services/dish-recipes';
 import { buffetMenuFilter } from '../services/buffet';
 import { idempotent } from '../services/sales';
@@ -43,7 +44,6 @@ const productSchema = z.object({
 type ProductInput = z.output<typeof productSchema>;
 const retailListing = z.object({ description: z.string().trim().max(2000), price: vnd, retailDiscountPercent,
   deductStock: z.boolean().optional(), removeImage: z.literal(true).optional() }).strict();
-const warehouseListingStatuses = ['UNLISTED', 'LISTED', 'ARCHIVED'] as const;
 const bulkListingInput = z.object({
   items: z.array(z.object({ warehouseItemId: objectId, price: vnd }).strict()).min(1).max(50)
     .refine(items => new Set(items.map(item => item.warehouseItemId)).size === items.length, 'Mỗi mặt hàng chỉ được chọn một lần.'),
@@ -266,25 +266,17 @@ export class CatalogController {
   async warehouseListings(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query() query: unknown) {
     const { scope, branch } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
     assertRetailListingMode(branch.mode);
-    const { page, q, status } = read(z.object({ page: pageSchema, q: z.string().trim().max(120).optional(),
+    const filters = read(z.object({ page: pageSchema, q: z.string().trim().max(120).optional(),
       status: z.enum(warehouseListingStatuses).optional() }).strict(), query);
-    const search = q ? localFilter(q) : undefined;
-    const pagination = [{ $skip: (page - 1) * 50 }, { $limit: 51 }];
-    const items = await WarehouseItem.aggregate([
-      { $match: { ...scope, ...(search && { $or: [{ name: search }, { code: search }, { barcode: search }] }) } },
-      { $sort: { name: 1, _id: 1 } },
-      ...(!status ? pagination : []),
-      { $project: { name: 1, code: 1, onHand: 1, unit: 1, size: 1 } },
-      { $lookup: { from: Product.collection.name, localField: '_id', foreignField: 'warehouseItemId', as: 'listings',
-        pipeline: [{ $match: { tenantId: scope.tenantId, warehouseItemId: { $type: 'objectId' } } }, { $project: { status: 1 } }] } },
-      { $set: { listingStatus: { $cond: [
-        { $eq: [{ $size: '$listings' }, 0] }, 'UNLISTED',
-        { $cond: [{ $eq: [{ $arrayElemAt: ['$listings.status', 0] }, 'ARCHIVED'] }, 'ARCHIVED', 'LISTED'] },
-      ] } } },
-      ...(status ? [{ $match: { listingStatus: status } }, ...pagination] : []),
-      { $unset: 'listings' },
-    ]);
-    return { items: items.slice(0, 50), hasMore: items.length > 50 };
+    const items = await warehouseListingItems(scope, filters);
+    return { items: items.slice(0, warehouseListingPageSize), hasMore: items.length > warehouseListingPageSize };
+  }
+
+  @Get('retail-products/warehouse/unlisted')
+  async unlistedWarehouseProducts(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }) {
+    const { scope, branch } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
+    assertRetailListingMode(branch.mode);
+    return warehouseListingItems(scope, { status: 'UNLISTED' });
   }
 
   @Post('retail-products/bulk')

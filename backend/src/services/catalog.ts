@@ -26,6 +26,30 @@ export function productBranchFilter(scope: Scope, localRetail = false) {
   return { tenantId: scope.tenantId, retailBranchId: { $in: [null, scope.branchId] } };
 }
 
+export const warehouseListingStatuses = ['UNLISTED', 'LISTED', 'ARCHIVED'] as const;
+export const warehouseListingPageSize = 50;
+
+export function warehouseListingItems(scope: Scope, { q, status, page }: {
+  q?: string; status?: typeof warehouseListingStatuses[number]; page?: number;
+}) {
+  const search = q ? localFilter(q) : undefined;
+  const pagination = page === undefined ? [] : [{ $skip: (page - 1) * warehouseListingPageSize }, { $limit: warehouseListingPageSize + 1 }];
+  return WarehouseItem.aggregate([
+    { $match: { ...scope, ...(search && { $or: [{ name: search }, { code: search }, { barcode: search }] }) } },
+    { $sort: { name: 1, _id: 1 } },
+    ...(!status ? pagination : []),
+    { $project: { name: 1, code: 1, onHand: 1, unit: 1, size: 1 } },
+    { $lookup: { from: Product.collection.name, localField: '_id', foreignField: 'warehouseItemId', as: 'listings',
+      pipeline: [{ $match: { tenantId: scope.tenantId, warehouseItemId: { $type: 'objectId' } } }, { $project: { status: 1 } }] } },
+    { $set: { listingStatus: { $cond: [
+      { $eq: [{ $size: '$listings' }, 0] }, 'UNLISTED',
+      { $cond: [{ $eq: [{ $arrayElemAt: ['$listings.status', 0] }, 'ARCHIVED'] }, 'ARCHIVED', 'LISTED'] },
+    ] } } },
+    ...(status ? [{ $match: { listingStatus: status } }, ...pagination] : []),
+    { $unset: 'listings' },
+  ]);
+}
+
 export async function moveCatalogItem(scope: Scope, actorId: string, id: string, direction: 'up' | 'down',
   type: 'FOOD' | 'RETAIL', localRetail: boolean, session: ClientSession) {
   const filter = { ...productBranchFilter(scope, localRetail), ...productTypeFilter(type),

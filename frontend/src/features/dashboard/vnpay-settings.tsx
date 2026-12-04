@@ -49,6 +49,10 @@ export function VnpaySettings({ path, branch, close }: { path: string; branch: s
     {data && <>
       <div className="list-row"><span>{t(merchant ? "Đã liên kết" : "Chưa liên kết VNPAY")}</span>
         {merchant && <strong>{merchant.code} · {t(environmentLabels[merchant.environment])}</strong>}</div>
+      {!merchant && <div className="list-row service-list-row">
+        <span>{t("Đăng ký Cổng thanh toán VNPAY để được cấp mã Merchant và khóa bí mật.")}</span>
+        <a className="plain" href="https://vnpay.vn/lien-he" target="_blank" rel="noreferrer">{t("Liên hệ VNPAY")}</a>
+      </div>}
       {data.ipnUrl && <>
         <p className="muted">{t("Khai báo các địa chỉ sau với VNPAY và dùng thông tin Merchant do VNPAY cấp.")}</p>
         <div className="form-grid form-grid-business">

@@ -244,51 +244,98 @@ function RetailBranchSettings({ product }: { product: Product }) {
   </details>;
 }
 
+const retailListingBatchSize = 50;
+const maxRetailListingPrice = 1_000_000_000_000;
+
 function WarehouseListingDialog({ close, saved }: { close: () => void; saved: (count: number) => void }) {
   const { t } = useLanguage();
   const action = useAction();
   const [selected, setSelected] = useState<WarehouseListingItem[]>([]);
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [reviewing, setReviewing] = useState(false);
+  const [reviewPage, setReviewPage] = useState(1);
   const [deductStock, setDeductStock] = useState(true);
-  const single = selected.length === 1 ? selected[0] : undefined;
-  return <BusinessDialog title={t("Đăng bán từ kho")} className="retail-listing-dialog" close={close} pending={action.pending}>
-    <WarehouseListingPicker selected={selected} select={setSelected} hidden={reviewing} next={() => setReviewing(true)}/>
+  const [priceError, setPriceError] = useState('');
+  const [published, setPublished] = useState(0);
+  const [publishing, setPublishing] = useState(false);
+  const submitting = useRef(false);
+  const single = selected.length === 1 && published === 0 ? selected[0] : undefined;
+  const start = (reviewPage - 1) * retailListingBatchSize;
+  const visibleItems = selected.slice(start, start + retailListingBatchSize);
+
+  async function publish(form: FormData) {
+    if (submitting.current) return;
+    const missingPrice = selected.findIndex(item => {
+      const price = Number(prices[item.id]);
+      return !prices[item.id] || !Number.isSafeInteger(price) || price < 0 || price > maxRetailListingPrice;
+    });
+    if (missingPrice >= 0) {
+      action.clearFeedback();
+      setReviewPage(Math.floor(missingPrice / retailListingBatchSize) + 1);
+      setPriceError(t("Nhập giá bán hợp lệ cho {0}.", selected[missingPrice].name));
+      return;
+    }
+    setPriceError('');
+    submitting.current = true;
+    setPublishing(true);
+    try {
+      if (single) {
+        const body = withProductImage(form, { warehouseItemId: single.id, price: Number(prices[single.id]),
+          size: value(form, 'size') || undefined, description: value(form, 'description'),
+          retailDiscountPercent: amount(form, 'retailDiscountPercent'), deductStock });
+        if (await action.send('/retail-products', body, { idempotent: true, message: '' })) saved(1);
+        return;
+      }
+      let posted = published;
+      for (let offset = 0; offset < selected.length; offset += retailListingBatchSize) {
+        const items = selected.slice(offset, offset + retailListingBatchSize)
+          .map(item => ({ warehouseItemId: item.id, price: Number(prices[item.id]) }));
+        const result = await action.send<{ count: number }>('/retail-products/bulk', { items, deductStock }, { idempotent: true, message: '' });
+        if (!result) return;
+        posted += result.count;
+        setPublished(posted);
+        setSelected(selected.slice(offset + items.length));
+        setReviewPage(1);
+      }
+      saved(posted);
+    } finally {
+      submitting.current = false;
+      setPublishing(false);
+    }
+  }
+
+  return <BusinessDialog title={t("Đăng bán từ kho")} className="retail-listing-dialog" close={() => published ? saved(published) : close()}
+    pending={publishing}>
+    {!!published && <p className="success" role="status">{t("Đã đăng bán {0} mặt hàng.", published)}</p>}
+    <WarehouseListingPicker selected={selected} select={items => { setSelected(items); setReviewPage(1); }} hidden={reviewing}
+      next={() => setReviewing(true)}/>
     {selected.length > 0 && <div hidden={!reviewing}>
-      <form onSubmit={event => submit(event, form => {
-        if (single) {
-          const body = withProductImage(form, { warehouseItemId: single.id, price: amount(form, single.id),
-            size: value(form, 'size') || undefined, description: value(form, 'description'),
-            retailDiscountPercent: amount(form, 'retailDiscountPercent'), deductStock });
-          void action.send('/retail-products', body, { idempotent: true, message: '' }).then(result => { if (result) saved(1); });
-        } else {
-          const items = selected.map(item => ({ warehouseItemId: item.id, price: amount(form, item.id) }));
-          void action.send<{ count: number }>('/retail-products/bulk', { items, deductStock }, { idempotent: true, message: '' })
-            .then(result => { if (result) saved(result.count); });
-        }
-      })}>
+      <form onSubmit={event => submit(event, form => void publish(form))}>
+        {priceError && <p className="error" role="alert">{priceError}</p>}
         <div className="retail-review-items">
-          {selected.map(item => <div className="retail-review-row" key={item.id}>
+          {visibleItems.map(item => <div className="retail-review-row" key={item.id}>
             <div className="retail-listing-name"><strong>{item.name}</strong><small>{item.code}</small></div>
             <MoneyInput label={t("Giá bán trước thuế (đ)")} aria-label={t("Giá bán trước thuế của {0}", item.name)} name={item.id}
-              min="0" max="1000000000000" required value={prices[item.id] ?? ''} readOnly={action.pending}
-              onAmountChange={price => setPrices(current => ({ ...current, [item.id]: price }))}/>
+              min={0} max={maxRetailListingPrice} required value={prices[item.id] ?? ''} readOnly={publishing}
+              onAmountChange={price => { setPriceError(''); setPrices(current => ({ ...current, [item.id]: price })); }}/>
           </div>)}
         </div>
+        {!publishing && selected.length > retailListingBatchSize && <Pager page={reviewPage}
+          full={start + retailListingBatchSize < selected.length} onChange={setReviewPage}/>}
         {single && <div className="retail-review-details" key={single.id}>
           <label>{t("Kích cỡ (nếu có)")}<input name="size" maxLength={120} placeholder="S, M, L" defaultValue={single.size}/></label>
           <label>{t("Mô tả")}<textarea name="description" maxLength={2000}/></label>
           <RetailDiscountField/>
           <ProductImageField/>
         </div>}
-        <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
+        <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={publishing}/>
         {action.feedback}
         <div className="retail-listing-footer">
-          <button type="button" className="plain" disabled={action.pending} onClick={() => {
-            action.clearFeedback(); setReviewing(false);
+          <button type="button" className="plain" disabled={publishing} onClick={() => {
+            action.clearFeedback(); setPriceError(''); setReviewing(false);
           }}>{t("Quay lại chọn mặt hàng")}</button>
-          <button type="submit" className="button" disabled={action.pending}>
-            {action.pending ? t("Đang đăng bán…") : t("Đăng bán {0} mặt hàng", selected.length)}
+          <button type="submit" className="button" disabled={publishing}>
+            {publishing ? t("Đang đăng bán…") : t("Đăng bán {0} mặt hàng", selected.length)}
           </button>
         </div>
       </form>

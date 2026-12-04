@@ -456,7 +456,10 @@ test('service branches sell warehouse goods from reception and account for them 
       const { accessToken: cashier } = await expectJson(await request('/auth/work-mode', 'POST',
         { mode: 'STAFF', tenantId: site.id, branchId }, owner), 200);
       assert.equal((await request(`${root}/retail-products`, 'POST', { warehouseItemId: item.id, price: 1, description: '' }, cashier)).status, 403);
-      if (index === 0) assert.equal((await request(`${root}/retail-products/warehouse`, 'GET', undefined, cashier)).status, 403);
+      if (index === 0) {
+        assert.equal((await request(`${root}/retail-products/warehouse`, 'GET', undefined, cashier)).status, 403);
+        assert.equal((await request(`${root}/retail-products/warehouse/unlisted`, 'GET', undefined, cashier)).status, 403);
+      }
       assert.equal((await request(`${root}/retail-products/${listing.id}`, 'PATCH',
         { price: 12000, description: '', deductStock: false }, cashier)).status, 403);
       assert.equal((await request(sizes, 'POST', { size: 'S', price: 9000 }, cashier)).status, 403);
@@ -677,6 +680,16 @@ test('service branches sell warehouse goods from reception and account for them 
         const listed = await expectJson(await request(`${root}/products?productType=RETAIL&q=BULK-`, 'GET', undefined, manager), 200);
         assert.deepEqual(listed.map((row: { deductStock: boolean; variants: Array<{ basePrice: number }> }) => [row.deductStock, row.variants[0].basePrice]),
           [[false, 12500], [false, 29000]]);
+
+        const acrossPages = await WarehouseItem.insertMany(Array.from({ length: 51 }, (_, index) => {
+          const code = `PAGE-${String(index).padStart(2, '0')}`;
+          return { ...scope, name: code, code, unit: 'cái' };
+        }));
+        const firstPage = await stockStatus('UNLISTED');
+        assert.equal(firstPage.items.length, 50);
+        assert.equal(firstPage.hasMore, true);
+        const allUnlisted = await expectJson(await request(`${listingStock}/unlisted`, 'GET', undefined, manager), 200);
+        assert.deepEqual(allUnlisted.map(({ id }: { id: string }) => id), acrossPages.map(row => row.id));
       }
     }
   } finally {

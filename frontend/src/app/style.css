@@ -765,7 +765,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
   .retail-listing-dialog .menu-list-filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 }
 .retail-listing-items, .retail-review-items { display: grid; gap: 6px; max-height: min(44dvh, 440px); overflow: auto; padding: 2px; }
-.retail-select-page { justify-self: start; }
+.retail-listing-tools { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-block: 6px; }
 .retail-listing-row, .retail-review-row { display: grid; align-items: center; gap: 10px; padding: 10px;
   border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
 .retail-listing-row { grid-template-columns: auto minmax(0, 1fr) auto; }
