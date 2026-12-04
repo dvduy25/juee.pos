@@ -270,8 +270,8 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .business-panel { display: grid; align-content: start; gap: 14px; min-width: 0; }
 .business-panel + .business-panel, .columns + .business-panel { margin-top: 16px; }
 .columns > .business-panel + .business-panel { margin-top: 0; }
-.business-panel fieldset, .guest-item fieldset { border: 1px solid var(--line); padding: 8px 12px 12px; border-radius: 8px; }
-.business-panel legend, .guest-item legend { font-size: 13px; font-weight: 650; padding: 0 4px; }
+.business-panel fieldset, .guest-item fieldset, .dish-editor-dialog .dish-ingredients { border: 1px solid var(--line); padding: 8px 12px 12px; border-radius: 8px; }
+.business-panel legend, .guest-item legend, .dish-editor-dialog .dish-ingredients legend { font-size: 13px; font-weight: 650; padding: 0 4px; }
 .business-panel summary { cursor: pointer; }
 .business-details { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .business-details summary > * { margin-left: 8px; }
@@ -308,7 +308,8 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .menu-dish-tools > .business-details { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .menu-dish-tools > .business-details[open] { grid-column: 1 / -1; }
 .menu-dish-tools > .business-details > summary { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; cursor: pointer; }
-.menu-edit-dish { justify-content: flex-start; }
+.menu-dish-editor-trigger { justify-content: flex-start; text-align: start; }
+.menu-dish-editor-trigger svg { flex-shrink: 0; }
 .menu-empty { padding: 24px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; color: var(--muted); }
 .business-dialog.dish-editor-dialog { width: min(calc(100% - 24px), 720px); }
 .dish-editor-dialog h2 { overflow-wrap: anywhere; }

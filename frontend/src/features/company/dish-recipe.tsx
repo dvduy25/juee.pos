@@ -3,6 +3,7 @@
 import { useLanguage } from '@/i18n/language';
 import { useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { BusinessDialog } from '@/components/business-dialog';
 import { useAction } from '@/hooks/use-business';
 import { submit } from '@/lib/format';
 import type { Product, RecipeIngredient } from '@/types/catalog';
@@ -40,16 +41,20 @@ export function DishIngredientsFields({ initial = [], disabled = false }: { init
   </fieldset>;
 }
 
-export function DishRecipeForm({ product }: { product: Product }) {
+export function DishRecipeDialog({ product, close, saved }: { product: Product; close: () => void; saved: () => void }) {
   const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
   const action = useAction();
-  return <details className="business-details" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t("Định lượng tại chi nhánh")} {product.ingredients?.length ? `· ${product.ingredients.length} nguyên liệu` : t("· Chưa thiết lập")}</summary>
-    {open && <form onSubmit={event => submit(event, form => void action.send(`/products/${product.id}/recipe`,
-      { ingredients: readDishIngredients(form) }, { method: 'PATCH', message: 'Đã lưu định lượng cho chi nhánh.' }))}>
+  return <BusinessDialog title={t("Định lượng nguyên liệu · {0}", product.name)} close={close}
+    pending={action.pending} className="dish-editor-dialog">
+    <form onSubmit={event => submit(event, async form => {
+      const result = await action.send(`/products/${product.id}/recipe`, { ingredients: readDishIngredients(form) }, { method: 'PATCH' });
+      if (result) saved();
+    })}>
       <DishIngredientsFields initial={product.ingredients}/>
-      <button className="button" disabled={action.pending}>{t("Lưu định lượng")}</button>{action.feedback}
-    </form>}
-  </details>;
+      {action.feedback}
+      <div className="dish-editor-actions">
+        <button type="submit" className="button" disabled={action.pending}>{action.pending ? t("Đang lưu…") : t("Lưu định lượng")}</button>
+      </div>
+    </form>
+  </BusinessDialog>;
 }

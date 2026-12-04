@@ -3,7 +3,7 @@
 import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Pencil, Plus, Search, Utensils } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardList, Pencil, Plus, Search, Utensils } from 'lucide-react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -11,7 +11,7 @@ import { amount, currency, submit, value } from '@/lib/format';
 import { salePrice } from '@/lib/sale-price';
 import { foodVariantLabel, type Category, type Variant, type ModifierGroup, type Product } from '@/types/catalog';
 import { WarehousePicker } from './warehouse';
-import { DishIngredientsFields, DishRecipeForm, readDishIngredients } from './dish-recipe';
+import { DishIngredientsFields, DishRecipeDialog, readDishIngredients } from './dish-recipe';
 
 const maxImageSize = 4 * 1024 * 1024;
 
@@ -401,6 +401,8 @@ function groupInput(group: ModifierGroup) {
     options: group.options.map(option => ({ name: option.name, additionalPrice: option.additionalPrice })) };
 }
 
+type DishEditor = { kind: 'details' | 'recipe'; product: Product };
+
 export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
   const { t } = useLanguage();
   const [q, setQ] = useState('');
@@ -409,30 +411,37 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('active');
   const [creating, setCreating] = useState(false);
-  const [editingDish, setEditingDish] = useState<Product>();
+  const [dishEditor, setDishEditor] = useState<DishEditor>();
   const [deleting, setDeleting] = useState<Product>();
   const [notice, setNotice] = useState('');
   const newProduct = useRef<HTMLFormElement>(null);
   const addDish = useRef<HTMLButtonElement>(null);
-  const editDishButton = useRef<HTMLButtonElement>(null);
+  const dishEditorButton = useRef<HTMLButtonElement>(null);
   const menuSearch = useRef<HTMLInputElement>(null);
   const { role, membership } = useBusiness();
   const canEdit = role === 'OWNER' || membership.canEditSharedCatalog;
   const food = type === 'FOOD';
+  const canManageRecipe = food && (role === 'OWNER' || role === 'MANAGER');
   const products = useData<Product[]>(!food && code ? `/products?archived=yes&productType=RETAIL&code=${encodeURIComponent(code)}` :
     `/products?productType=${type}&page=${page}&q=${encodeURIComponent(q)}${status === 'archived' ? '&archived=yes&status=ARCHIVED' : ''}`);
   const categories = useData<Category[]>('/categories');
   const action = useAction();
-  const dishToEdit = editingDish && (products.data?.find(item => item.id === editingDish.id) ?? editingDish);
+  const dishToEdit = dishEditor && (products.data?.find(item => item.id === dishEditor.product.id) ?? dishEditor.product);
 
   function closeCreateDish() {
     setCreating(false);
     requestAnimationFrame(() => addDish.current?.focus());
   }
 
-  function closeEditDish() {
-    setEditingDish(undefined);
-    requestAnimationFrame(() => (editDishButton.current?.isConnected ? editDishButton.current : menuSearch.current)?.focus());
+  function openDishEditor(kind: DishEditor['kind'], product: Product, button: HTMLButtonElement) {
+    dishEditorButton.current = button;
+    setNotice('');
+    setDishEditor({ kind, product });
+  }
+
+  function closeDishEditor() {
+    setDishEditor(undefined);
+    requestAnimationFrame(() => (dishEditorButton.current?.isConnected ? dishEditorButton.current : menuSearch.current)?.focus());
   }
 
   return <div className={!food && canEdit ? 'columns' : undefined}>
@@ -506,15 +515,17 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
           </div>
         </div>
         <div className={food ? 'menu-dish-tools' : undefined}>
-          {canEdit && (food ? <button type="button" className="plain menu-edit-dish" aria-haspopup="dialog"
-            aria-label={t("Chỉnh sửa {0}", item.name)} onClick={event => {
-              editDishButton.current = event.currentTarget;
-              setNotice('');
-              setEditingDish(item);
-            }}><Pencil size={16} aria-hidden="true"/> {t("Chỉnh sửa")}</button> :
+          {canEdit && (food ? <button type="button" className="plain menu-dish-editor-trigger" aria-haspopup="dialog"
+            aria-label={t("Chỉnh sửa {0}", item.name)} onClick={event => openDishEditor('details', item, event.currentTarget)}>
+            <Pencil size={16} aria-hidden="true"/> {t("Chỉnh sửa")}</button> :
             <EditProduct product={item} categories={categories.data} food={false}/>)}
-          {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <>
-            <DishRecipeForm product={item}/>
+          {canManageRecipe && !item.warehouseItemId && <>
+            <button type="button" className="plain menu-dish-editor-trigger" aria-haspopup="dialog"
+              aria-label={t("Định lượng nguyên liệu · {0}", item.name)} onClick={event => openDishEditor('recipe', item, event.currentTarget)}>
+              <ClipboardList size={16} aria-hidden="true"/>
+              <span>{t("Định lượng tại chi nhánh")} {item.ingredients?.length
+                ? `· ${t("{0} nguyên liệu", item.ingredients.length)}` : t("· Chưa thiết lập")}</span>
+            </button>
             <DishStockDeduction product={item}/>
           </>}
           {!food && ['OWNER', 'MANAGER'].includes(role) && item.status === 'ACTIVE' && <details className="business-details">
@@ -541,10 +552,15 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
       setDeleting(undefined);
     }}/>}
   </Panel>
-  {food && canEdit && dishToEdit && <EditProduct key={dishToEdit.id} product={dishToEdit} categories={categories.data}
-    food close={closeEditDish} saved={name => {
+  {food && canEdit && dishEditor?.kind === 'details' && dishToEdit && <EditProduct key={dishToEdit.id} product={dishToEdit} categories={categories.data}
+    food close={closeDishEditor} saved={name => {
       setNotice(t("Đã lưu món {0}.", name));
-      closeEditDish();
+      closeDishEditor();
+    }}/>}
+  {canManageRecipe && dishEditor?.kind === 'recipe' && dishToEdit && !dishToEdit.warehouseItemId &&
+    <DishRecipeDialog key={dishToEdit.id} product={dishToEdit} close={closeDishEditor} saved={() => {
+      setNotice(t("Đã lưu định lượng cho chi nhánh."));
+      closeDishEditor();
     }}/>}
   {food && canEdit && creating && <CreateDish categories={categories.data} close={closeCreateDish} created={name => {
     setStatus('active'); setQ(''); setPage(1);
