@@ -82,7 +82,7 @@ export function ReviewReceipt({ draft, close, done, photo }: { draft: ReceiptDra
         unitCost: Number(form.get(`cost-${index}`)),
         taxBps: Math.round(Number(form.get(`tax-${index}`)) * 100),
         expiresOn: form.get(`expires-${index}`) || undefined,
-        barcode: String(form.get(`barcode-${index}`) ?? '').trim() || undefined,
+        barcode: String(form.get(`barcode-${index}`) ?? '').trim(),
       };
     });
     const result = await action.send('/warehouse/ai/receive', { supplier: form.get('supplier'),
@@ -91,7 +91,7 @@ export function ReviewReceipt({ draft, close, done, photo }: { draft: ReceiptDra
   }
 
   return <form onSubmit={commit} className="ai-review">
-    <ReviewHeader title={t("Duyệt phiếu nhập kho")}>{t("Kiểm tra mặt hàng, đơn vị và số lượng. Điền thuế suất nếu hóa đơn không ghi rõ.")}</ReviewHeader>
+    <ReviewHeader title={t("Duyệt phiếu nhập kho")}>{t("Hãy nhập hoặc quét mã vạch cho từng mặt hàng.")} {t("Điền thuế suất nếu hóa đơn không ghi rõ.")}</ReviewHeader>
     {photo}
     <fieldset disabled={action.pending} className="ai-review-fields">
       <div className="ai-review-meta">
@@ -143,8 +143,8 @@ function ReceiptRow({ line, index, remove }: { line: ReceiptLine; index: number;
       </div>}
     </div>
     <div className="actions scan-controls ai-receipt-barcode">
-      <label>{t("Mã vạch")}<input name={`barcode-${index}`} maxLength={80} autoComplete="off"
-        aria-label={t("Mã vạch của {0}", line.name)} placeholder={t("Nhập mã trên bao bì hoặc quét bằng camera")}
+      <label>{t("Mã vạch (bắt buộc)")}<input name={`barcode-${index}`} maxLength={80} autoComplete="off" required pattern={'.*\\S.*'}
+        aria-label={t("Mã vạch của {0}", line.name)} placeholder={t("Nhập hoặc quét mã vạch")}
         value={barcode ?? (mode === 'existing' ? item?.barcode ?? '' : '')} onChange={event => setBarcode(event.currentTarget.value)}/></label>
       <BarcodeCamera onRead={setBarcode}/>
     </div>

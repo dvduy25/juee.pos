@@ -13,7 +13,8 @@ import { assertCustomBarcode, warehouseItemForInternalBarcode } from './item-bar
 
 const unit = z.string().trim().min(1).max(32);
 const retailBarcode = z.string().trim().min(1).max(80);
-const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit, barcode: retailBarcode.optional() });
+const receiptBarcode = z.string().trim().min(1, 'Hãy nhập hoặc quét mã vạch cho từng mặt hàng.').max(80).default('');
+const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit, barcode: receiptBarcode });
 const receiptLine = z.union([receiptFields.extend({ itemId: objectId }), receiptFields.extend({ name: label })]);
 export const aiReceiptInput = purchaseHeader.extend({ lines: z.array(receiptLine).min(1).max(30) });
 const menuCategory = z.object({ id: objectId }).strict().nullable().optional();
@@ -92,23 +93,21 @@ export async function receiveAiPurchase(scope: Scope, actorId: string, input: z.
         newItems.set(itemKey, itemId);
       }
     }
-    if (line.barcode) {
-      const internalItem = await warehouseItemForInternalBarcode(scope, line.barcode, session);
+    const internalItem = await warehouseItemForInternalBarcode(scope, line.barcode, session);
+    if (!internalItem?.equals(itemId)) {
       const previous = itemsById.get(itemId)?.barcode;
-      if (!internalItem?.equals(itemId)) {
-        assertCustomBarcode(line.barcode, previous);
-        const reviewed = reviewedBarcodes.get(itemId);
-        if (reviewed && reviewed !== line.barcode) throw new ConflictException('Cùng một mặt hàng đang có hai mã vạch trong phiếu nhập.');
-        if (!reviewed && line.barcode !== previous) {
-          if (await WarehouseItem.exists({ ...scope, _id: { $ne: itemId }, barcode: line.barcode }).session(session)) {
-            throw new ConflictException('Mã vạch đã được dùng cho mặt hàng khác trong kho chi nhánh.');
-          }
-          const item = found(await WarehouseItem.findOneAndUpdate({ ...scope, _id: itemId }, { $set: { barcode: line.barcode } },
-            { session, returnDocument: 'after' }).select('_id').lean());
-          await logChange(scope, actorId, 'WAREHOUSE_ITEM_BARCODE_SET', item._id, session);
+      assertCustomBarcode(line.barcode, previous);
+      const reviewed = reviewedBarcodes.get(itemId);
+      if (reviewed && reviewed !== line.barcode) throw new ConflictException('Cùng một mặt hàng đang có hai mã vạch trong phiếu nhập.');
+      if (!reviewed && line.barcode !== previous) {
+        if (await WarehouseItem.exists({ ...scope, _id: { $ne: itemId }, barcode: line.barcode }).session(session)) {
+          throw new ConflictException('Mã vạch đã được dùng cho mặt hàng khác trong kho chi nhánh.');
         }
-        reviewedBarcodes.set(itemId, line.barcode);
+        const item = found(await WarehouseItem.findOneAndUpdate({ ...scope, _id: itemId }, { $set: { barcode: line.barcode } },
+          { session, returnDocument: 'after' }).select('_id').lean());
+        await logChange(scope, actorId, 'WAREHOUSE_ITEM_BARCODE_SET', item._id, session);
       }
+      reviewedBarcodes.set(itemId, line.barcode);
     }
     lines.push({ itemId, quantity: line.quantity, unitCost: line.unitCost, taxBps: line.taxBps, expiresOn: line.expiresOn });
   }

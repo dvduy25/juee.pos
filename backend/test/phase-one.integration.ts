@@ -293,8 +293,15 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const purchase = { supplier: 'Nhà cung cấp thử', method: 'CASH',
       lines: [{ itemId: rice.id, unit: 'kg', barcode: '0893001000101', ...amount },
         { name: 'Nước tương', unit: 'chai', barcode: '0893001000102', ...amount, quantity: '3' }] };
-    const attempt = { ...purchase, lines: [...purchase.lines, { itemId: otherRice.id, unit: 'kg', ...amount }] };
+    const attempt = { ...purchase, lines: [...purchase.lines, { itemId: otherRice.id, unit: 'kg', barcode: '0893001000104', ...amount }] };
     assert.equal((await request(receive, 'POST', attempt, owner, { 'Idempotency-Key': randomUUID() })).status, 404);
+    for (const barcode of [undefined, '   ']) {
+      const missingBarcode = { ...purchase, lines: [purchase.lines[0], { ...purchase.lines[1], barcode }] };
+      const response = await request(receive, 'POST', missingBarcode, owner, { 'Idempotency-Key': randomUUID() });
+      assert.equal(response.status, 400);
+      assert.deepEqual((await response.json()).message, ['Hãy nhập hoặc quét mã vạch cho từng mặt hàng.']);
+    }
+    assert.equal(await PurchaseReceipt.countDocuments(aiScope), 0);
     assert.equal(await WarehouseItem.countDocuments({ ...aiScope, name: 'Nước tương' }), 0);
     assert.equal((await WarehouseItem.findById(rice._id).orFail()).onHand, 1000);
     const duplicateReceipt = { ...purchase, lines: purchase.lines.map(line => ({ ...line, barcode: '0893001000103' })) };
