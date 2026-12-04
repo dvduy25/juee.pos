@@ -3,7 +3,7 @@
 import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Search, Utensils } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, Plus, Search, Utensils } from 'lucide-react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
@@ -328,24 +328,37 @@ function BranchPrice({ product, item }: { product: Product; item: Variant }) {
   </form>;
 }
 
-function EditProduct({ product, categories, food }: { product: Product; categories?: Category[]; food: boolean }) {
+function EditProduct({ product, categories, ...editor }: { product: Product; categories?: Category[] } & (
+  { food: true; close: () => void; saved: (name: string) => void } | { food: false }
+)) {
   const { t } = useLanguage();
   const action = useAction();
   const [imageFieldVersion, setImageFieldVersion] = useState(0);
   const [optionRows, setOptionRows] = useState([0]);
-  return <details className="business-details"><summary>{t("Chỉnh sửa")} {product.name}</summary>
+  const { food } = editor;
+  const fields = <>
+    <ProductFields product={product} categories={categories} type={food ? 'FOOD' : undefined} imageFieldVersion={imageFieldVersion}/>
+    {!food && <RetailDiscountField product={product}/>}
+    <label>{t("Trạng thái")}<select name="status" defaultValue={product.status}><option value="ACTIVE">{t("Đang bán")}</option><option value="ARCHIVED">{t("Ngừng bán")}</option></select></label>
+  </>;
+  const content = <>
     <form onSubmit={event => submit(event, form => {
       const patch = productInput(form);
       const body = withProductImage(form, { ...patch, categoryId: patch.categoryId ?? null,
         ...(food ? {} : { retailDiscountPercent: amount(form, 'retailDiscountPercent') }),
         status: value(form, 'status'), removeImage: form.has('removeImage') ? true : undefined });
       void action.send(`/products/${product.id}`, body, { method: 'PATCH' }).then(result => {
-        if (result) setImageFieldVersion(version => version + 1);
+        if (!result) return;
+        if (editor.food) editor.saved(patch.name);
+        else setImageFieldVersion(version => version + 1);
       });
-    })}><ProductFields product={product} categories={categories} type={food ? 'FOOD' : undefined} imageFieldVersion={imageFieldVersion}/>
-      {!food && <RetailDiscountField product={product}/>}
-      <label>{t("Trạng thái")}<select name="status" defaultValue={product.status}><option value="ACTIVE">{t("Đang bán")}</option><option value="ARCHIVED">{t("Ngừng bán")}</option></select></label>
-      <button className="button" disabled={action.pending}>{food ? t("Lưu món") : t("Lưu sản phẩm")}</button></form>
+    })}>
+      {food ? <><div className="dish-editor-fields">{fields}</div>
+        <div className="dish-editor-actions"><button type="submit" className="button" disabled={action.pending}>
+          {action.pending ? t("Đang lưu…") : t("Lưu món")}
+        </button></div>
+      </> : <>{fields}<button className="button" disabled={action.pending}>{t("Lưu sản phẩm")}</button></>}
+    </form>
     {product.variants.map((item, index) => <details className="business-details" key={item.id}><summary>{food ? foodVariantLabel(item, index) : t("Biến thể {0}", item.sku)}</summary>
       <form onSubmit={event => submit(event, form => void action.send(`/products/${product.id}/variants/${item.id}`,
         variantInput(form, item), { method: 'PATCH' }))}>
@@ -377,7 +390,10 @@ function EditProduct({ product, categories, food }: { product: Product; categori
           onClick={() => setOptionRows(rows => [...rows, rows[rows.length - 1] + 1])}>{t("Thêm dòng topping")}</button>
         <button className="button" disabled={action.pending}>{t("Thêm nhóm topping")}</button></form></details>}
     {action.feedback}
-  </details>;
+  </>;
+  return editor.food ? <BusinessDialog title={t("Chỉnh sửa món · {0}", product.name)} close={editor.close}
+    pending={action.pending} className="dish-editor-dialog">{content}</BusinessDialog> :
+    <details className="business-details"><summary>{t("Chỉnh sửa")} {product.name}</summary>{content}</details>;
 }
 
 function groupInput(group: ModifierGroup) {
@@ -393,10 +409,13 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('active');
   const [creating, setCreating] = useState(false);
+  const [editingDish, setEditingDish] = useState<Product>();
   const [deleting, setDeleting] = useState<Product>();
   const [notice, setNotice] = useState('');
   const newProduct = useRef<HTMLFormElement>(null);
   const addDish = useRef<HTMLButtonElement>(null);
+  const editDishButton = useRef<HTMLButtonElement>(null);
+  const menuSearch = useRef<HTMLInputElement>(null);
   const { role, membership } = useBusiness();
   const canEdit = role === 'OWNER' || membership.canEditSharedCatalog;
   const food = type === 'FOOD';
@@ -404,10 +423,16 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
     `/products?productType=${type}&page=${page}&q=${encodeURIComponent(q)}${status === 'archived' ? '&archived=yes&status=ARCHIVED' : ''}`);
   const categories = useData<Category[]>('/categories');
   const action = useAction();
+  const dishToEdit = editingDish && (products.data?.find(item => item.id === editingDish.id) ?? editingDish);
 
   function closeCreateDish() {
     setCreating(false);
     requestAnimationFrame(() => addDish.current?.focus());
+  }
+
+  function closeEditDish() {
+    setEditingDish(undefined);
+    requestAnimationFrame(() => (editDishButton.current?.isConnected ? editDishButton.current : menuSearch.current)?.focus());
   }
 
   return <div className={!food && canEdit ? 'columns' : undefined}>
@@ -420,7 +445,7 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
     <div className={food ? 'menu-list-filters' : 'form-grid form-grid-business'}>
       <label>{food ? t("Tìm món") : t("Tìm sản phẩm")}<span className={food ? 'menu-list-search' : undefined}>
         {food && <Search size={17} aria-hidden="true"/>}
-        <input value={q} maxLength={100} autoComplete="off" onChange={event => { setQ(event.target.value); setCode(''); setPage(1); }}
+        <input ref={menuSearch} value={q} maxLength={100} autoComplete="off" onChange={event => { setQ(event.target.value); setCode(''); setPage(1); }}
           placeholder={food ? t("Tên món") : t("Tên, SKU hoặc mã vạch")}/>
       </span></label>
       <label>{t("Trạng thái")}<select value={status} onChange={event => { setStatus(event.target.value); setCode(''); setPage(1); }}>
@@ -481,7 +506,13 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
           </div>
         </div>
         <div className={food ? 'menu-dish-tools' : undefined}>
-          {canEdit && <EditProduct product={item} categories={categories.data} food={food}/>}
+          {canEdit && (food ? <button type="button" className="plain menu-edit-dish" aria-haspopup="dialog"
+            aria-label={t("Chỉnh sửa {0}", item.name)} onClick={event => {
+              editDishButton.current = event.currentTarget;
+              setNotice('');
+              setEditingDish(item);
+            }}><Pencil size={16} aria-hidden="true"/> {t("Chỉnh sửa")}</button> :
+            <EditProduct product={item} categories={categories.data} food={false}/>)}
           {(role === 'OWNER' || role === 'MANAGER') && food && !item.warehouseItemId && <>
             <DishRecipeForm product={item}/>
             <DishStockDeduction product={item}/>
@@ -510,6 +541,11 @@ export function Catalog({ type }: { type: 'FOOD' | 'RETAIL' }) {
       setDeleting(undefined);
     }}/>}
   </Panel>
+  {food && canEdit && dishToEdit && <EditProduct key={dishToEdit.id} product={dishToEdit} categories={categories.data}
+    food close={closeEditDish} saved={name => {
+      setNotice(t("Đã lưu món {0}.", name));
+      closeEditDish();
+    }}/>}
   {food && canEdit && creating && <CreateDish categories={categories.data} close={closeCreateDish} created={name => {
     setStatus('active'); setQ(''); setPage(1);
     setNotice(t("Đã thêm món {0}.", name));
@@ -534,21 +570,21 @@ function CreateDish({ categories, close, created }: { categories?: Category[]; c
   const { t } = useLanguage();
   const action = useAction();
   const [deductStock, setDeductStock] = useState(true);
-  return <BusinessDialog title={t("Thêm món mới")} close={close} pending={action.pending} closeLabel="Hủy" className="dish-create-dialog">
+  return <BusinessDialog title={t("Thêm món mới")} close={close} pending={action.pending} closeLabel="Hủy" className="dish-editor-dialog">
     <form onSubmit={event => submit(event, form => {
       const product = productInput(form);
       void action.send('/products', withProductImage(form, {
         ...product, variants: [variantInput(form)], deductStock, ingredients: deductStock ? readDishIngredients(form) : undefined,
       })).then(result => { if (result) created(product.name); });
     })}>
-      <div className="dish-create-fields">
+      <div className="dish-editor-fields">
         <ProductFields categories={categories} type="FOOD"/>
         <VariantFields autoSku food/>
       </div>
       <StockDeductionSwitch food enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
       <DishIngredientsFields disabled={!deductStock}/>
       {action.feedback}
-      <div className="dish-create-actions">
+      <div className="dish-editor-actions">
         <button type="submit" className="button" disabled={action.pending}>{action.pending ? t("Đang lưu…") : t("Lưu món")}</button>
       </div>
     </form>
