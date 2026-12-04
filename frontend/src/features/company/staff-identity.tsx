@@ -62,7 +62,9 @@ export function StaffIdentityFields({ id, version, identity, required }: {
     <div className="staff-identity-avatar">
       {preview ? <span className="member-avatar"><img src={preview} alt={t("Ảnh đại diện đã chọn")}/></span> : <StaffAvatar id={id} version={version}/>}
       <label>{version ? t("Thay ảnh đại diện") : t("Ảnh đại diện")}
-        <input name="avatar" type="file" accept={imageTypes} required={required && !version} onChange={event => setAvatar(event.target.files?.[0])}/></label>
+        <input name="avatar" type="file" accept={imageTypes} required={required && !version} onChange={event => setAvatar(event.target.files?.[0])}/>
+        <small>{t("Chọn ảnh thấy rõ mặt để đối chiếu khi vào ca và ra ca.")}</small>
+      </label>
     </div>
     <label>{t("Ảnh giấy tờ (nếu có)")}<input name="documents" type="file" accept={imageTypes} multiple/>
       <small>{t("JPG, PNG hoặc WebP. Tối đa 8 ảnh giấy tờ mỗi hồ sơ, 4 MB mỗi ảnh và 8 MB mỗi lần lưu.")}</small></label>

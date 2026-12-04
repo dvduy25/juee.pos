@@ -377,7 +377,7 @@ function StaffFaceClock({ management = false, close, saved }: { management?: boo
   const [employeeId, setEmployeeId] = useState('');
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, management);
   const selected = !management || !!employeeId;
-  const clock = useData<ClockStatus>(`/staff-clock${employeeId ? `?employeeId=${employeeId}` : ''}`, undefined, selected);
+  const clock = useData<ClockStatus>(`/staff-clock${employeeId ? `?employeeId=${employeeId}` : ''}`, 10000, selected);
   const { open, branchName, photoVersion } = (selected ? clock.data : undefined) ?? {};
   const otherBranch = open && open.branchId !== branch.id;
   return <BusinessDialog title={t(management ? 'Quét mặt chấm công nhân viên' : 'Quét mặt chấm công')} close={close}
@@ -396,14 +396,14 @@ function StaffFaceClock({ management = false, close, saved }: { management?: boo
     {otherBranch ? <p className="notice">{t('Chọn chi nhánh đã check-in để check-out.')} {branchName}</p> :
       selected && clock.isSuccess && (photoVersion ? <>
         <p className="muted">{t(open ? 'Đang trong ca. Quét mặt để check-out.' : 'Quét mặt để check-in vào ca.')}</p>
-        <FaceCheckPanel key={`${employeeId}:${photoVersion}:${open?.id ?? ''}`} photoLabel="Ảnh hồ sơ nhân viên" photoVersion={photoVersion}
+        <FaceCheckPanel key={`${employeeId}:${photoVersion}:${open?.id ?? ''}`} photoLabel="Ảnh đại diện nhân viên" photoVersion={photoVersion}
           photoPath={management ? `/staff/${employeeId}/avatar` : '/staff-clock/photo'}
           confirmLabel={open ? 'Xác nhận check-out' : 'Xác nhận check-in'} pending={action.pending} confirm={async () => {
             const response = await action.send<Attendance>(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in',
               { photoVersion, ...(management && { employeeId }) }, { idempotent: true });
             if (response) saved(open ? 'Đã check-out.' : 'Đã check-in.');
           }}/>
-      </> : <p className="notice">{t('Hãy bổ sung ảnh chân dung trong hồ sơ nhân viên trước khi quét mặt.')}</p>)}
+      </> : <p className="notice">{t('Hãy lưu ảnh đại diện có khuôn mặt rõ trong Hồ sơ nhân viên để chấm công bằng camera.')}</p>)}
     {action.feedback}
   </BusinessDialog>;
 }
