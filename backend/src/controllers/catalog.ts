@@ -16,7 +16,7 @@ import { dishRecipeInput, saveDishRecipe } from '../services/dish-recipes';
 import { buffetMenuFilter } from '../services/buffet';
 import { idempotent } from '../services/sales';
 import { optimizeProductImage, productImageLimits, productImagePath, readProductImage } from '../services/product-image';
-import { orderedCategories, validateCategory } from '../services/categories';
+import { categoryFields, createCategory, orderedCategories, validateCategory } from '../services/categories';
 
 const variantSchema = z.object({
   sku: z.string().trim().min(1).max(80).transform(value => value.toUpperCase()).optional(),
@@ -24,9 +24,7 @@ const variantSchema = z.object({
   attributes: z.object({ size: label.optional(), color: label.optional() }).strict().optional(),
   basePrice: vnd, costPrice: vnd.default(0),
 }).strict();
-const categoryInput = z.object({ name: label }).strict().transform(({ name }) => ({
-  name, slug: name.toLowerCase().normalize('NFKC').replace(/\s+/g, '-'),
-}));
+const categoryInput = z.object({ name: label }).strict();
 const retailDiscountPercent = z.number().int().min(0).max(100).optional();
 const productSchema = z.object({
   name: label, description: z.string().trim().max(2000).optional(),
@@ -79,15 +77,10 @@ export class CatalogController {
 
   @Post('categories')
   async category(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }, @Body() body: unknown) {
-    const fields = read(categoryInput, body);
+    const { name } = read(categoryInput, body);
     return transaction(async session => {
       const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
-      const last = await Category.findOne({ tenantId: scope.tenantId, position: { $gte: 0 } })
-        .sort('-position').select('position').session(session).lean();
-      const position = last?.position == null ? undefined : last.position + 1;
-      const item = await Category.insertOne({ tenantId: scope.tenantId, ...fields, position }, { session });
-      await logChange(scope, actorId, 'CATEGORY_CREATE', item._id, session);
-      return item.toObject();
+      return createCategory(scope, actorId, name, session);
     }).catch(error => {
       if (isDuplicate(error)) throw new ConflictException('Tên danh mục đã được sử dụng.');
       throw error;
@@ -121,7 +114,7 @@ export class CatalogController {
   @Patch('categories/:id')
   async updateCategory(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }, @Body() body: unknown) {
     const id = read(objectId, params.id);
-    const fields = read(categoryInput, body);
+    const fields = categoryFields(read(categoryInput, body).name);
     return transaction(async session => {
       const { scope, actorId } = await access(req, params.tenantId, params.branchId, 'products.write', session);
       const item = found(await Category.findOneAndUpdate({ _id: id, tenantId: scope.tenantId }, { $set: fields },

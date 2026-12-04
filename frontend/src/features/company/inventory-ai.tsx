@@ -262,7 +262,7 @@ function InvoiceAssistant({ kind, provider }: { kind: AiDocumentKind; provider?:
       </fieldset>}
       {source === 'image' && <>
         <PhotoInput photo={photo} busy={busy} choose={choosePhoto}
-          hint={kind === 'menu' ? t("Chụp rõ tên và giá từng món.") : kind === 'retail'
+          hint={kind === 'menu' ? t("Chụp rõ tên, giá từng món và tiêu đề danh mục nếu có.") : kind === 'retail'
             ? t("Chụp rõ tên sản phẩm và giá bán. Đưa cả mã vạch vào ảnh nếu có.")
             : t("Chụp thẳng, đủ tên hàng và số lượng. Tránh bóng và lóa.")}/>
         {photoError && <p role="alert" className="error">{photoError}</p>}

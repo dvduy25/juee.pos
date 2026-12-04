@@ -7,7 +7,7 @@ import { Check, ClipboardCheck, Trash2 } from 'lucide-react';
 import { Pager, State } from '@/components/business-ui';
 import { ServicePaymentField } from '@/features/dashboard/service-payment';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
-import { foodVariantLabel, type Product } from '@/types/catalog';
+import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import { WarehousePicker } from './warehouse';
 
 type WarehouseMatch = { id: string; name: string; unit: string; code?: string };
@@ -15,8 +15,8 @@ type InvoiceLine = { name: string; unit: string | null; quantity: number | null;
 type ReceiptLine = InvoiceLine & { item: WarehouseMatch | null; needsMatch: boolean };
 export type IssueDraft = { supplier: string | null; reference: string | null; lines: InvoiceLine[] };
 export type ReceiptDraft = Omit<IssueDraft, 'lines'> & { lines: ReceiptLine[] };
-type MenuChoice = { id: string; name: string; label: string };
-type MenuLine = { name: string; price: number; variantId: string | null; needsMatch: boolean; choices: MenuChoice[] };
+type MenuChoice = { id: string; name: string; label: string; categoryId?: string };
+type MenuLine = { name: string; price: number; category?: string | null; variantId: string | null; needsMatch: boolean; choices: MenuChoice[] };
 export type MenuDraft = { lines: MenuLine[] };
 
 type ReviewProps = { close: () => void; done: (message: string) => void; photo?: ReactNode };
@@ -136,17 +136,20 @@ export function ReviewMenu({ draft, close, done, photo }: { draft: MenuDraft } &
   const { t } = useLanguage();
   const { role, membership, branch } = useBusiness();
   const shared = role === 'OWNER' || membership.canEditSharedCatalog;
+  const categories = useData<Category[]>('/categories', undefined, !!shared);
   const action = useAction();
   const [rows, setRows] = useState(() => draft.lines.map((line, index) => ({ line, index })));
 
   async function commit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const lines = rows.map(({ index }) => ({
-      name: form.get(`name-${index}`),
-      price: Number(form.get(`price-${index}`)),
-      variantId: form.get(`variant-${index}`) || undefined,
-    }));
+    const lines = rows.map(({ index }) => {
+      const selection = form.get(`category-${index}`);
+      const category = selection === 'create' ? { name: form.get(`category-name-${index}`) } :
+        selection === 'none' ? null : selection ? { id: selection } : undefined;
+      return { name: form.get(`name-${index}`), price: Number(form.get(`price-${index}`)),
+        variantId: form.get(`variant-${index}`) || undefined, category };
+    });
     const result = await action.send('/warehouse/ai/menu', { lines }, { idempotent: true });
     if (result) done('Đã lưu thay đổi thực đơn.');
   }
@@ -157,9 +160,10 @@ export function ReviewMenu({ draft, close, done, photo }: { draft: MenuDraft } &
         t("Quyền hiện tại cho phép sửa giá món có sẵn tại chi nhánh.")}</ReviewHeader>
     {photo}
     <fieldset disabled={action.pending} className="ai-review-fields">
+      {shared && categories.isError && <State query={categories}/>}
       <div className="ai-review-list">
         <h3>{rows.length} {t("món đề xuất")}</h3>
-        {rows.map(({ line, index }) => <MenuRow key={index} line={line} index={index} shared={!!shared}
+        {rows.map(({ line, index }) => <MenuRow key={index} line={line} index={index} shared={!!shared} categories={categories.data ?? []}
           remove={rows.length > 1 ? () => setRows(rows.filter(row => row.index !== index)) : undefined}/>)}
       </div>
     </fieldset>
@@ -168,11 +172,18 @@ export function ReviewMenu({ draft, close, done, photo }: { draft: MenuDraft } &
   </form>;
 }
 
-function MenuRow({ line, index, shared, remove }: { line: MenuLine; index: number; shared: boolean; remove?: () => void }) {
+function MenuRow({ line, index, shared, categories, remove }: {
+  line: MenuLine; index: number; shared: boolean; categories: Category[]; remove?: () => void;
+}) {
   const { t } = useLanguage();
   const [mode, setMode] = useState<RowMode>(line.variantId ? 'existing' : line.needsMatch || !shared ? '' : 'new');
   const [target, setTarget] = useState(line.choices.find(choice => choice.id === line.variantId));
   const [name, setName] = useState(target?.name ?? line.name);
+  const [chosenCategory, setChosenCategory] = useState<string>();
+  const suggestedSlug = line.category?.toLowerCase().normalize('NFKC').trim().replace(/\s+/g, '-');
+  const suggested = suggestedSlug ? categories.find(category => category.slug === suggestedSlug) : undefined;
+  const current = categories.find(category => category.id === target?.categoryId);
+  const categorySelection = chosenCategory ?? (mode === 'new' && line.category ? (suggested?.id ?? 'create') : '');
 
   return <article className="ai-review-line">
     <ReviewLineHeader name={line.name} status={mode === 'new' ? 'Thêm món mới'
@@ -182,12 +193,14 @@ function MenuRow({ line, index, shared, remove }: { line: MenuLine; index: numbe
         const next = event.target.value as RowMode;
         setMode(next);
         setName(next === 'existing' ? target?.name ?? line.name : line.name);
+        setChosenCategory(undefined);
       }}>
         <option value="">{t("Chọn cách xử lý")}</option><option value="existing">{t("Sửa món có sẵn")}</option>
         {shared && <option value="new">{t("Thêm món mới")}</option>}
       </select></label>
       {mode === 'existing' && <MenuPicker line={line} value={target} fieldName={`variant-${index}`} select={choice => {
         setTarget(choice); setName(choice.name);
+        setChosenCategory(undefined);
       }}/>}
     </div>
     <div className="ai-menu-values">
@@ -196,6 +209,20 @@ function MenuRow({ line, index, shared, remove }: { line: MenuLine; index: numbe
       <MoneyInput label={t("Giá bán (đ)")} name={`price-${index}`} min="0" max="1000000000000"
         defaultValue={line.price} required/>
     </div>
+    {shared && mode && <div className="ai-menu-category">
+      <label>{t("Danh mục")}
+        <select name={`category-${index}`} value={categorySelection} onChange={event => setChosenCategory(event.target.value)}>
+          <option value="">{mode === 'existing'
+            ? t("Giữ danh mục hiện tại") + (current ? ` · ${current.name}` : '') : t("Chưa phân loại")}</option>
+          {mode === 'existing' && <option value="none">{t("Chuyển về chưa phân loại")}</option>}
+          {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          <option value="create">{t("Tạo danh mục mới")}</option>
+        </select>
+      </label>
+      {categorySelection === 'create' && <label>{t("Tên danh mục mới")}<input name={`category-name-${index}`}
+        defaultValue={line.category ?? ''} maxLength={120} required/></label>}
+      {line.category && <small>{t("Danh mục AI đọc được")} <strong>{line.category}</strong></small>}
+    </div>}
   </article>;
 }
 
@@ -212,7 +239,9 @@ function MenuPicker({ line, value, fieldName, select }: {
   if (search) {
     for (const item of matches.data ?? []) {
       if (item.warehouseItemId || item.status !== 'ACTIVE') continue;
-      item.variants.forEach((variant, index) => options.set(variant.id, { id: variant.id, name: item.name, label: foodVariantLabel(variant, index) }));
+      item.variants.forEach((variant, index) => options.set(variant.id, {
+        id: variant.id, name: item.name, categoryId: item.categoryId, label: foodVariantLabel(variant, index),
+      }));
     }
   }
   return <>

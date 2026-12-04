@@ -324,6 +324,37 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await BranchProductPrice.findOne({ ...aiScope, variantId: bowl._id }).orFail()).price, 47000);
     assert.equal((await ProductVariant.findById(bowl._id).orFail()).basePrice, 45000);
     assert.equal(await Product.countDocuments({ tenantId: aiScope.tenantId, name: 'Bún bò', recipeRequired: true }), 1);
+    const categoryScope = { tenantId: aiScope.tenantId };
+    const existingCategory = await Category.insertOne({ ...categoryScope, name: 'Đồ uống thử', slug: 'đồ-uống-thử', position: 0 });
+    const categorizedMenu = { lines: [
+      { variantId: bowl.id, name: 'Phở bò', price: 47000, category: { name: 'Món nước thử' } },
+      { name: 'Miến gà thử', price: 50000, category: { name: 'MÓN  NƯỚC THỬ' } },
+      { name: 'Trà gừng thử', price: 18000, category: { id: existingCategory.id } },
+    ] };
+    const categoryKey = { 'Idempotency-Key': randomUUID() };
+    const categorized = await request(menuPath, 'POST', categorizedMenu, owner, categoryKey);
+    assert.equal(categorized.status, 201, await categorized.clone().text());
+    assert.equal((await request(menuPath, 'POST', categorizedMenu, owner, categoryKey)).status, 201);
+    const createdCategory = await Category.findOne({ ...categoryScope, slug: 'món-nước-thử' }).orFail();
+    assert.equal(createdCategory.name, 'Món nước thử');
+    assert.equal(createdCategory.position, 1);
+    assert.equal(await Category.countDocuments(categoryScope), 2);
+    assert.equal(await Product.countDocuments({ ...categoryScope, categoryId: createdCategory._id }), 2);
+    assert.ok(await Product.exists({ ...categoryScope, name: 'Trà gừng thử', categoryId: existingCategory._id }));
+    const outsideCategory = await Category.insertOne({ tenantId: ownerTenant, name: 'Danh mục bên ngoài', slug: 'danh-mục-bên-ngoài' });
+    const denied = await request(menuPath, 'POST', { lines: [{ ...categorizedMenu.lines[0], category: { id: outsideCategory.id } }] },
+      owner, { 'Idempotency-Key': randomUUID() });
+    assert.equal(denied.status, 404);
+    await Category.deleteOne({ _id: outsideCategory._id });
+    const alternateBowl = await ProductVariant.insertOne({ ...categoryScope, productId: dish._id, sku: 'AI-PHO-BO-L',
+      basePrice: 50000, costPrice: 24000 });
+    const conflict = await request(menuPath, 'POST', { lines: [
+      { ...categorizedMenu.lines[0], category: { name: 'Danh mục không được lưu' } },
+      { variantId: alternateBowl.id, name: 'Phở bò', price: 55000, category: { id: existingCategory.id } },
+    ] }, owner, { 'Idempotency-Key': randomUUID() });
+    assert.equal(conflict.status, 409);
+    assert.equal(await Category.countDocuments(categoryScope), 2);
+    assert.equal((await Product.findById(dish._id).orFail()).categoryId?.toString(), createdCategory.id);
     const retailScope = { tenantId: new mongoose.Types.ObjectId(ownerTenant), branchId: new mongoose.Types.ObjectId(added.id) };
     const retailBranch = `${root}/branches/${added.id}`;
     const retailPath = `${retailBranch}/warehouse/ai/retail`;

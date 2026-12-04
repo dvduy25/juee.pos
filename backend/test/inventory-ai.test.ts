@@ -28,6 +28,9 @@ test('photo extraction rejects incomplete invoices and menus before they reach r
     const payload = JSON.parse(String(init.body));
     assert.equal(payload.input[0].content[1].detail, 'high');
     assert.ok(payload.text.format.schema.required.includes('needsRetake'));
+    if (payload.text.format.name === 'restaurant_menu') {
+      assert.ok(payload.text.format.schema.properties.lines.items.required.includes('category'));
+    }
     return Response.json({ output: [{ content: [{ type: 'output_text', text: JSON.stringify(result) }] }] });
   });
   const credentials = { provider: 'openai', key: 'sk-test-key' } as const;
@@ -36,7 +39,8 @@ test('photo extraction rejects incomplete invoices and menus before they reach r
   await assert.rejects(extractInvoice(credentials, { image: photo, purchasePhoto: true }), /Chụp lại rõ/);
   result = { ...invoice, lines: [...invoice.lines, { name: 'Sữa', unit: null, quantity: null, unitCost: 5000, taxPercent: null }] };
   await assert.rejects(extractInvoice(credentials, { image: photo, purchasePhoto: true }), /Chụp lại rõ/);
-  const menu = { needsRetake: false, lines: [{ name: 'Phở bò', price: 42000 }] };
+  const menu = { needsRetake: false, lines: [{ name: 'Phở bò', price: 42000, category: 'Món nước' },
+    { name: 'Cà phê', price: 35000, category: null }] };
   result = menu;
   assert.deepEqual(await extractMenu(credentials, photo), menu.lines);
   result = { ...menu, lines: [...menu.lines, { name: 'Cà phê', price: null }] };
@@ -91,7 +95,7 @@ test('Gemini reads text and photo documents as validated drafts', async t => {
   output = { ...invoice, needsRetake: true };
   await assert.rejects(extractInvoice(credentials, { image: photo, purchasePhoto: true }), /Chụp lại rõ/);
 
-  const menu = [{ name: 'Phở', price: 30000 }];
+  const menu = [{ name: 'Phở', price: 30000, category: 'Món nước' }];
   output = { lines: menu, needsRetake: false };
   assert.deepEqual(await extractMenu(credentials, photo), menu);
   finishReason = 'MAX_TOKENS';

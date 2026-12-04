@@ -68,6 +68,7 @@ const menuDraft = z.object({
   lines: z.array(z.object({
     name: z.string().trim().min(1).max(120),
     price: z.number().int().nonnegative().max(1_000_000_000_000),
+    category: textField.transform(value => value || null).optional(),
   })).min(1).max(30),
 });
 const menuSchema = {
@@ -75,8 +76,8 @@ const menuSchema = {
   properties: {
     needsRetake: { type: 'boolean' },
     lines: { type: 'array', maxItems: 30, items: {
-      type: 'object', additionalProperties: false, required: ['name', 'price'],
-      properties: { name: nullableString, price: nullableNumber },
+      type: 'object', additionalProperties: false, required: ['name', 'price', 'category'],
+      properties: { name: nullableString, price: nullableNumber, category: nullableString },
     } },
   },
 };
@@ -239,7 +240,9 @@ export async function extractMenu(credentials: Credentials, image: Media) {
   const decoded = await readDocument(credentials, {
     name: 'restaurant_menu',
     schema: menuSchema,
-    instructions: 'Chép tên món và giá bán bằng VND cho từng dòng menu. Viết đầy đủ số tiền (ví dụ 35k thành 35000). Hậu tố kích cỡ chỉ thêm vào tên nếu ảnh ghi rõ và kích cỡ đó có giá riêng. Bỏ tiêu đề mục. ' + photoInstructions,
+    instructions: 'Chép tên món và giá bán bằng VND cho từng dòng menu. Viết đầy đủ số tiền (ví dụ 35k thành 35000). Hậu tố kích cỡ chỉ thêm vào tên nếu ảnh ghi rõ và kích cỡ đó có giá riêng. ' +
+      'Ghi tiêu đề nhóm đang chứa món vào category nếu ảnh thể hiện rõ, ví dụ Món chính hoặc Đồ uống. Dùng đúng tên nhóm trong ảnh. ' +
+      'Không tạo dòng món từ tiêu đề, tên quán hoặc khẩu hiệu. Đặt category=null nếu không nhìn thấy tiêu đề nhóm hoặc không rõ món thuộc nhóm nào. ' + photoInstructions,
   }, 'Đọc thực đơn trong ảnh đính kèm.', image);
   const parsed = menuDraft.safeParse(decoded);
   if (!parsed.success || parsed.data.needsRetake) {
