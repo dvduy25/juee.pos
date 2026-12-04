@@ -16,3 +16,11 @@ await Promise.all(['blazeface', 'facemesh', 'faceres'].map(async model => {
 await copyFile(join(human, 'LICENSE'), new URL('LICENSE.txt', output));
 await copyFile(new URL('./face-model-licenses.txt', import.meta.url), new URL('MODEL-LICENSES.txt', output));
 await copyFile(join(human, 'dist', 'human.esm.js'), new URL('../human.mjs', output));
+
+const wasm = dirname(require.resolve('@tensorflow/tfjs-backend-wasm'));
+const wasmOutput = new URL('../wasm/', output);
+await mkdir(wasmOutput, { recursive: true });
+await Promise.all(['', '-simd', '-threaded-simd'].map(suffix => {
+  const file = `tfjs-backend-wasm${suffix}.wasm`;
+  return copyFile(join(wasm, file), new URL(file, wasmOutput));
+}));

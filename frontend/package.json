@@ -21,6 +21,7 @@
     "recharts": "^3.0.0"
   },
   "devDependencies": {
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

@@ -114,7 +114,8 @@ export function MemberCheckIn() {
   const [faceBranch, setFaceBranch] = useState('');
   const [autoBranch, setAutoBranch] = useState('');
   const autoPreference = `juee:member-auto-check-in:${root}`;
-  const autoOn = autoBranch === root && permitted.includes('FACE');
+  const faceSelected = selectedMethod === 'FACE';
+  const autoOn = autoBranch === root && faceSelected;
   const [faceConfirmed, setFaceConfirmed] = useState(false);
   const [registration, setRegistration] = useState('');
   const recent = visits.data ?? [];
@@ -122,8 +123,20 @@ export function MemberCheckIn() {
     ? [last, ...recent] : recent;
   const code = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    try { setAutoBranch(sessionStorage.getItem(autoPreference) === 'on' ? root : ''); } catch { /* Camera can run without stored preferences. */ }
+    try {
+      if (sessionStorage.getItem(autoPreference) === 'on') {
+        setAutoBranch(root);
+        setMethod('FACE');
+      } else setAutoBranch('');
+    } catch { /* Camera can run without stored preferences. */ }
   }, [autoPreference, root]);
+  function setAutoCheckIn(enabled: boolean) {
+    setAutoBranch(enabled ? root : '');
+    try {
+      if (enabled) sessionStorage.setItem(autoPreference, 'on');
+      else sessionStorage.removeItem(autoPreference);
+    } catch { /* Camera can run without stored preferences. */ }
+  }
   if (!allowed) return <p className="error">{t("Bạn không có quyền check-in hội viên.")}</p>;
   return <div className="service-workspace">
     <div className="desk-page-title"><h1>Check-in</h1>
@@ -151,7 +164,12 @@ export function MemberCheckIn() {
           if (!result) code.current?.select();
         });
       })}>
-        <label>{t("Phương thức")}<select value={selectedMethod} onChange={event => { setMethod(event.target.value as Method); code.current?.focus(); }}>
+        <label>{t("Phương thức")}<select value={selectedMethod} onChange={event => {
+          const next = event.target.value as Method;
+          setMethod(next);
+          if (next !== 'FACE') setAutoCheckIn(false);
+          code.current?.focus();
+        }}>
           {permitted.map(key => <option key={key} value={key}>{t(methods[key])}</option>)}
         </select></label>
         <label>{selectedMethod === 'MEMBER_CODE' ? t("Mã hội viên") : selectedMethod === 'CARD' ? t("Mã thẻ") : t("Mã định danh trên máy")}
@@ -159,24 +177,17 @@ export function MemberCheckIn() {
         </label>
         <div className="actions member-face-actions">
           <button type="submit" className="button" disabled={action.pending}><ScanLine size={17}/> Check-in</button>
-          {permitted.includes('FACE') && <button type="button" className="plain" disabled={action.pending || autoOn} aria-haspopup="dialog" onClick={() => setFaceBranch(root)}>
+          {permitted.includes('FACE') && <button type="button" className="plain" disabled={action.pending} aria-haspopup="dialog" onClick={() => setFaceBranch(root)}>
             <ScanFace size={17} aria-hidden="true"/> {t('Quét mặt hội viên')}
           </button>}
         </div>
       </form>}{action.feedback}
-      {permitted.includes('FACE') && <label className="option-switch">
+      {faceSelected && <label className="option-switch">
         <Camera size={17} aria-hidden="true"/><span>{t('Tự check-in bằng camera')}</span>
-        <input type="checkbox" role="switch" checked={autoOn} onChange={event => {
-          const enabled = event.target.checked;
-          setAutoBranch(enabled ? root : '');
-          try {
-            if (enabled) sessionStorage.setItem(autoPreference, 'on');
-            else sessionStorage.removeItem(autoPreference);
-          } catch { /* Camera can run without stored preferences. */ }
-        }}/>
+        <input type="checkbox" role="switch" checked={autoOn} onChange={event => setAutoCheckIn(event.target.checked)}/>
         <span className="option-switch-track" aria-hidden="true"/>
       </label>}
-      {autoOn && <MemberAutoCheckIn paused={addingMember} onCheckedIn={visit => {
+      {autoOn && <MemberAutoCheckIn paused={addingMember || faceBranch === root} onCheckedIn={visit => {
         action.clearFeedback(); setFaceConfirmed(false); setLast(visit);
       }}/>}
       {faceConfirmed && <p className="success" role="status">{t('Đã ghi nhận check-in.')}</p>}
