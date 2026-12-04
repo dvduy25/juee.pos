@@ -8,7 +8,7 @@ import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, assertRestaurantMode, logChange, recordEvent, type Scope } from '../middleware/business-access';
 import { BookingRequest, Branch, BuffetPackage, DiningTable, HotelPackage, MemberPlan, Subscription, Tenant, TicketType,
-  bookingRequestStates, type BranchMode } from '../models';
+  bookingRequestStates, tableBranchModes, type BranchMode } from '../models';
 import { bookingCoverPath, readBookingCover, serveBookingCover } from '../services/booking-cover';
 import { productImageLimits } from '../services/product-image';
 import { idempotent } from '../services/sales';
@@ -140,6 +140,13 @@ export class PublicBookingsController {
       const endsAt = durationHours ? startsAt + durationHours * 3_600_000 : input.endsAt?.getTime() ?? NaN;
       if (mode === 'HOTEL' && (!Number.isFinite(endsAt) || endsAt <= startsAt || (!durationHours && endsAt > startsAt + 30 * dayMs))) {
         throw new BadRequestException('Thời gian trả phòng phải sau giờ nhận phòng và cách tối đa 30 ngày.');
+      }
+      // publicBranch takes a branch write lock inside this transaction, so concurrent requests see the first booking.
+      if (tableBranchModes.includes(mode) && await BookingRequest.exists({ ...scope, phone: details.phone,
+        status: { $in: ['PENDING', 'CONFIRMED'] }, startsAt: { $gt: new Date(now) },
+      }).session(session)) {
+        throw new ConflictException({ code: 'BOOKING_PHONE_ALREADY_BOOKED',
+          message: 'Số điện thoại này đã có yêu cầu đặt bàn tại chi nhánh. Vui lòng liên hệ chi nhánh để đổi lịch.' });
       }
       const booking = await BookingRequest.insertOne({ ...scope, ...details,
         option: option ? { optionId: option._id, name: option.name } : undefined,

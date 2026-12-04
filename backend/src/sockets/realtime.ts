@@ -12,13 +12,17 @@ import { scopedRoute } from '../routes/branch';
 export class RealtimeController {
   @Get('customer-activity')
   @Header('Cache-Control', 'no-store')
-  async customerActivity(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query('view') rawView?: string) {
+  async customerActivity(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query('view') rawView?: string,
+    @Query('billRequests') rawBillRequests?: string) {
     const view = read(z.enum(['kitchen', 'service']).default('service'), rawView);
+    const billRequests = read(z.literal('1').optional(), rawBillRequests);
     const kitchen = view === 'kitchen';
     const { scope, branch } = await access(req, route.tenantId, route.branchId, kitchen ? 'kitchen.work' : 'bookings.serve');
     if (kitchen) assertRestaurantMode(branch.mode);
     const earliest = Types.ObjectId.createFromTime(Math.floor((Date.now() - 30 * 60_000) / 1000));
     const types = kitchen ? ['order.qr.kitchen'] : ['booking.created', 'order.qr.created'];
+    // Older dashboards only have labels for the original notification types.
+    if (!kitchen && billRequests) types.push('table.payment.requested');
     const [events, pendingBookings] = await Promise.all([
       OutboxEvent.find({ ...scope, _id: { $gt: earliest }, type: { $in: types } }).select('type resourceId').sort('-_id').limit(50).lean(),
       kitchen ? 0 : BookingRequest.countDocuments({ ...scope, status: 'PENDING' }),

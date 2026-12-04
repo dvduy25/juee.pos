@@ -1,5 +1,6 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Headers, Param, Patch, PayloadTooLargeException, Post, Query, Req, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
+import { createHash } from 'node:crypto';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { transaction } from '../config/db';
@@ -9,7 +10,7 @@ import { BusinessAiSettings, WarehouseItem, inventoryAiProviders, retailBranchMo
 import { scopedRoute } from '../routes/branch';
 import { decryptAiKey, encryptAiKey, extractInvoice, extractMenu, extractRetailProducts } from '../services/inventory-ai';
 import { aiMenuInput, aiReceiptInput, aiRetailInput, receiveAiPurchase, saveAiMenu, saveAiRetail, suggestMenuItems, suggestRetailItems, suggestWarehouseItems } from '../services/inventory-ai-import';
-import { readProductImage } from '../services/product-image';
+import { optimizeProductImage, productImageLimits, readProductImage } from '../services/product-image';
 import { idempotent } from '../services/sales';
 import { recordWarehouseMovement, warehouseQuantity } from '../services/warehouse';
 import { found, isDuplicate } from '../utils/db';
@@ -20,6 +21,34 @@ const aiProvider = z.enum(inventoryAiProviders);
 const keyFields = { openai: 'encryptedKey', gemini: 'encryptedGeminiKey' } as const;
 const keySelection = '+encryptedKey +encryptedGeminiKey';
 const keyPatterns = { openai: /^sk-[A-Za-z0-9_-]{20,300}$/, gemini: /^(?!sk-)(?:AQ\.)?[A-Za-z0-9_-]{20,300}$/ };
+const reviewPhotos = FileFieldsInterceptor(Array.from({ length: 30 }, (_, index) => ({ name: `image-${index}`, maxCount: 1 })),
+  { limits: { ...productImageLimits, files: 30, fieldSize: 96_000 } });
+type ReviewFiles = Record<string, { buffer: Buffer }[]>;
+
+function reviewBody(req: Request, body: unknown) {
+  if (!req.is('multipart/form-data')) return body;
+  const { batch } = read(z.object({ batch: z.string() }).strict(), body);
+  try { return JSON.parse(batch) as unknown; }
+  catch { throw new BadRequestException('Thông tin bản duyệt không hợp lệ.'); }
+}
+
+async function reviewImages(files: ReviewFiles | undefined, lineCount: number) {
+  const uploaded = Object.entries(files ?? {}).map(([field, [file]]) => ({ index: Number(field.slice(6)), file }))
+    .sort((a, b) => a.index - b.index);
+  if (uploaded.some(({ index }) => index >= lineCount)) throw new BadRequestException('Ảnh phải thuộc một dòng trong bảng duyệt.');
+  if (uploaded.reduce((total, { file }) => total + file.buffer.length, 0) > 24 * 1024 * 1024) {
+    throw new PayloadTooLargeException('Tổng dung lượng ảnh trong một lần lưu vượt quá 24 MB.');
+  }
+  const images = new Map<number, NonNullable<ReturnType<typeof readProductImage>>>();
+  const imageHashes: { index: number; hash: string }[] = [];
+  for (const { index, file } of uploaded) {
+    const image = readProductImage(file);
+    if (!image) continue;
+    images.set(index, await optimizeProductImage(image));
+    imageHashes.push({ index, hash: createHash('sha256').update(file.buffer).digest('hex') });
+  }
+  return { images, imageHashes: imageHashes.length ? imageHashes : undefined };
+}
 
 function settingsStatus(settings?: { provider?: InventoryAiProvider | null; encryptedKey?: string | null; encryptedGeminiKey?: string | null } | null) {
   const provider = settings?.provider ?? 'openai';
@@ -123,29 +152,35 @@ export class InventoryAiController {
   }
 
   @Post('warehouse/ai/menu')
-  async menu(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+  @UseInterceptors(reviewPhotos)
+  async menu(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string,
+    @UploadedFiles() files?: ReviewFiles) {
     verifyOrigin(req);
-    const input = read(aiMenuInput, body);
+    const input = read(aiMenuInput, reviewBody(req, body));
     const { scope, actorId, branch } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
     assertRestaurantMode(branch.mode);
-    return idempotent(scope, 'AI_MENU_SAVE', key, { actorId, input }, async session => {
+    const { images, imageHashes } = await reviewImages(files, input.lines.length);
+    return idempotent(scope, 'AI_MENU_SAVE', key, { actorId, input, imageHashes }, async session => {
       const current = await access(req, route.tenantId, route.branchId, 'catalog.branch-write', session);
       assertRestaurantMode(current.branch.mode);
-      return saveAiMenu(scope, actorId, current.membership, input, session);
+      return saveAiMenu(scope, actorId, current.membership, input, session, images);
     });
   }
 
   @Post('warehouse/ai/retail')
-  async retail(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+  @UseInterceptors(reviewPhotos)
+  async retail(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string,
+    @UploadedFiles() files?: ReviewFiles) {
     verifyOrigin(req);
-    const input = read(aiRetailInput, body);
+    const input = read(aiRetailInput, reviewBody(req, body));
     const { scope, actorId, branch } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
     assertRetailMode(branch.mode);
-    return idempotent(scope, 'AI_RETAIL_SAVE', key, { actorId, input }, async session => {
+    const { images, imageHashes } = await reviewImages(files, input.lines.length);
+    return idempotent(scope, 'AI_RETAIL_SAVE', key, { actorId, input, imageHashes }, async session => {
       const current = await access(req, route.tenantId, route.branchId, 'catalog.branch-write', session);
       assertRetailMode(current.branch.mode);
       if (input.lines.some(line => line.mode === 'new')) await access(req, route.tenantId, route.branchId, 'warehouse.write', session);
-      return saveAiRetail(scope, actorId, input, session);
+      return saveAiRetail(scope, actorId, input, session, images);
     }).catch(error => {
       if (isDuplicate(error)) throw new ConflictException('Mã hàng, mã vạch hoặc sản phẩm đã tồn tại. Hãy kiểm tra bảng duyệt.');
       throw error;

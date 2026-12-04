@@ -115,6 +115,10 @@
 .ai-menu-values { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .ai-menu-category { display: grid; gap: 8px; min-width: 0; }
 .ai-menu-category small { color: var(--muted); overflow-wrap: anywhere; }
+.ai-row-image, .ai-row-recipe { display: grid; gap: 8px; min-width: 0; }
+.ai-row-image > .plain { justify-self: start; }
+.ai-row-image .product-image-preview { width: min(100%, 160px); }
+.ai-row-recipe .dish-ingredients { margin: 0; border: 1px solid var(--line); border-radius: 8px; }
 .ai-review :is(input, select), .ai-review label { min-width: 0; }
 .ai-review select { width: 100%; }
 .ai-review-actions { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 12px; }

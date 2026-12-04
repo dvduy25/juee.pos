@@ -6,17 +6,20 @@ import { BranchProductPrice, Category, Product, ProductVariant, WarehouseItem, t
 import { found } from '../utils/db';
 import { label, objectId, vnd } from '../validators/common';
 import { listWarehouseProduct, productTypeFilter } from './catalog';
-import { categoryFields, createCategory } from './categories';
+import { dishRecipeInput, saveDishRecipe } from './dish-recipes';
+import { productImagePath, type readProductImage } from './product-image';
 import { purchaseHeader, purchaseLine, savePurchase } from './purchases';
 
 const unit = z.string().trim().min(1).max(32);
 const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit });
 const receiptLine = z.union([receiptFields.extend({ itemId: objectId }), receiptFields.extend({ name: label })]);
 export const aiReceiptInput = purchaseHeader.extend({ lines: z.array(receiptLine).min(1).max(30) });
-const menuCategory = z.union([z.object({ id: objectId }).strict(), z.object({ name: label }).strict()]).nullable().optional();
+const menuCategory = z.object({ id: objectId }).strict().nullable().optional();
 export const aiMenuInput = z.object({
-  lines: z.array(z.object({ name: label, price: vnd, variantId: objectId.optional(), category: menuCategory }).strict()).min(1).max(30),
+  lines: z.array(z.object({ name: label, price: vnd, variantId: objectId.optional(), category: menuCategory,
+    ingredients: dishRecipeInput.optional() }).strict()).min(1).max(30),
 }).strict();
+type ReviewImages = ReadonlyMap<number, NonNullable<ReturnType<typeof readProductImage>>>;
 
 const retailCode = z.string().trim().min(1).max(60).transform(value => value.toUpperCase());
 const retailBarcode = z.string().trim().min(1).max(80);
@@ -113,10 +116,10 @@ export async function suggestRetailItems(scope: Scope, lines: {
   });
 }
 
-export async function saveAiRetail(scope: Scope, actorId: string, input: z.output<typeof aiRetailInput>, session: ClientSession) {
+export async function saveAiRetail(scope: Scope, actorId: string, input: z.output<typeof aiRetailInput>, session: ClientSession, images: ReviewImages) {
   const names = await warehouseNames(scope, input.lines.flatMap(line => line.mode === 'new' ? [line.name] : []), session);
   const createdNames = new Set<string>();
-  for (const line of input.lines) {
+  for (const [index, line] of input.lines.entries()) {
     let warehouseItemId: string;
     if (line.mode === 'existing') warehouseItemId = line.warehouseItemId;
     else {
@@ -138,7 +141,7 @@ export async function saveAiRetail(scope: Scope, actorId: string, input: z.outpu
       warehouseItemId = id.toHexString();
       createdNames.add(nameKey);
     }
-    await listWarehouseProduct(scope, actorId, { warehouseItemId, price: line.price, description: '' }, session);
+    await listWarehouseProduct(scope, actorId, { warehouseItemId, price: line.price, description: '' }, session, images.get(index));
   }
   return { count: input.lines.length };
 }
@@ -177,49 +180,29 @@ export async function suggestMenuItems(scope: Scope, lines: { name: string; pric
   return lines.map(line => {
     const sameName = matches.get(normalized(line.name)) ?? [];
     const choices = sameName.flatMap(product => (variantsByProduct.get(product.id) ?? []).map(variant => ({
-      id: String(variant._id), name: product.name, categoryId: product.categoryId, label: variant.attributes?.get('size') || variant.sku,
+      id: String(variant._id), productId: product.id, name: product.name, categoryId: product.categoryId, label: variant.attributes?.get('size') || variant.sku,
     })));
     return { ...line, choices: choices.slice(0, 12), variantId: sameName.length === 1 && choices.length === 1 ? choices[0].id : null,
       needsMatch: sameName.length > 0 };
   });
 }
 
-async function resolveMenuCategories(scope: Scope, actorId: string, requested: z.output<typeof menuCategory>[], session: ClientSession) {
-  const ids = new Set<string>();
-  const namesBySlug = new Map<string, string>();
-  for (const category of requested) {
-    if (!category) continue;
-    if ('id' in category) ids.add(category.id);
-    else {
-      const { slug, name } = categoryFields(category.name);
-      if (!namesBySlug.has(slug)) namesBySlug.set(slug, name);
-    }
-  }
-  const existing = ids.size || namesBySlug.size ? await Category.find({ tenantId: scope.tenantId,
-    $or: [{ _id: { $in: [...ids] } }, { slug: { $in: [...namesBySlug.keys()] } }],
-  }).select('_id slug').session(session).lean() : [];
+async function resolveMenuCategories(scope: Scope, requested: z.output<typeof menuCategory>[], session: ClientSession) {
+  const ids = [...new Set(requested.flatMap(category => category ? [category.id] : []))];
+  const existing = ids.length ? await Category.find({ tenantId: scope.tenantId, _id: { $in: ids } })
+    .select('_id').session(session).lean() : [];
   const byId = new Map(existing.map(item => [String(item._id), item._id]));
-  for (const id of ids) found(byId.get(id), 'Danh mục không tồn tại.');
-  const bySlug = new Map(existing.map(item => [item.slug, item._id]));
-  for (const [slug, name] of namesBySlug) {
-    if (bySlug.has(slug)) continue;
-    const item = await createCategory(scope, actorId, name, session);
-    bySlug.set(slug, item._id);
-  }
-  return requested.map(category => {
-    if (!category) return category;
-    return 'id' in category ? byId.get(category.id) : bySlug.get(categoryFields(category.name).slug);
-  });
+  return requested.map(category => category ? found(byId.get(category.id), 'Danh mục không tồn tại.') : category);
 }
 
 export async function saveAiMenu(scope: Scope, actorId: string, membership: { role: Role; branchIds: Types.ObjectId[] },
-  input: z.output<typeof aiMenuInput>, session: ClientSession) {
+  input: z.output<typeof aiMenuInput>, session: ClientSession, images: ReviewImages) {
   const variantIds = input.lines.flatMap(line => line.variantId ? [line.variantId] : []);
   if (new Set(variantIds).size !== variantIds.length) throw new ConflictException('Mỗi phiên bản món chỉ được sửa trong một dòng.');
   const variants = await ProductVariant.find({ tenantId: scope.tenantId, _id: { $in: variantIds } }).select('_id productId').session(session).lean();
   const byVariant = new Map(variants.map(variant => [String(variant._id), variant]));
   const products = await Product.find({ ...sharedMenu(scope), _id: { $in: variants.map(variant => variant.productId) } })
-    .select('_id name categoryId').session(session).lean();
+    .select('_id name categoryId images').session(session).lean();
   const byProduct = new Map(products.map(product => [String(product._id), product]));
   const edits = input.lines.map(line => {
     const variant = line.variantId ? found(byVariant.get(line.variantId), 'Không tìm thấy phiên bản món.') : undefined;
@@ -227,7 +210,9 @@ export async function saveAiMenu(scope: Scope, actorId: string, membership: { ro
     return { ...line, variant, product };
   });
   const nameEdits = edits.filter(line => !line.product || line.name !== line.product.name);
-  if (nameEdits.length || edits.some(line => line.category !== undefined)) await requireSharedCatalog(scope.tenantId, membership, session);
+  if (nameEdits.length || images.size || edits.some(line => line.category !== undefined)) {
+    await requireSharedCatalog(scope.tenantId, membership, session);
+  }
   const matchingNames = await menuNames(scope, nameEdits.map(line => line.name), session);
   const targetNames = new Map<string, string>();
   const namesByProduct = new Map<string, string>();
@@ -250,12 +235,23 @@ export async function saveAiMenu(scope: Scope, actorId: string, membership: { ro
     }
   }
 
-  const categoryIds = await resolveMenuCategories(scope, actorId, edits.map(line => line.category), session);
+  const categoryIds = await resolveMenuCategories(scope, edits.map(line => line.category), session);
   const categoriesByProduct = new Map<string, Types.ObjectId | null>();
+  const recipeUpdates = new Set<string>();
+  const imageUpdates = new Set<string>();
   for (const [index, line] of edits.entries()) {
-    const categoryId = categoryIds[index];
-    if (!line.product || categoryId === undefined) continue;
+    if (!line.product) continue;
     const id = String(line.product._id);
+    if (line.ingredients) {
+      if (recipeUpdates.has(id)) throw new ConflictException('Mỗi món chỉ nhập định lượng ở một dòng.');
+      recipeUpdates.add(id);
+    }
+    if (images.has(index)) {
+      if (imageUpdates.has(id)) throw new ConflictException('Mỗi món chỉ chọn ảnh ở một dòng.');
+      imageUpdates.add(id);
+    }
+    const categoryId = categoryIds[index];
+    if (categoryId === undefined) continue;
     const previous = categoriesByProduct.get(id);
     if (previous !== undefined && String(previous) !== String(categoryId)) {
       throw new ConflictException('Các phiên bản của cùng một món phải có chung danh mục.');
@@ -264,12 +260,16 @@ export async function saveAiMenu(scope: Scope, actorId: string, membership: { ro
   }
 
   for (const [index, line] of edits.entries()) {
+    const imageFile = images.get(index);
+    let productId: Types.ObjectId;
     if (line.product && line.variant) {
-      const categoryId = categoriesByProduct.get(String(line.product._id));
+      productId = line.product._id;
+      const categoryId = categoriesByProduct.get(String(productId));
       const categoryChanged = categoryId !== undefined && String(categoryId) !== String(line.product.categoryId ?? null);
-      if (line.name !== line.product.name || categoryChanged) {
-        await Product.updateOne({ _id: line.product._id, tenantId: scope.tenantId }, {
-          $set: { name: line.name, ...(categoryId && { categoryId }) },
+      if (line.name !== line.product.name || categoryChanged || imageFile) {
+        await Product.updateOne({ _id: productId, tenantId: scope.tenantId }, {
+          $set: { name: line.name, ...(categoryId && { categoryId }),
+            ...(imageFile && { imageFile, images: [productImagePath(String(productId), imageFile.version), ...(line.product.images ?? []).slice(1)] }) },
           ...(categoryId === null && { $unset: { categoryId: 1 } }),
         }, { session });
         await logChange(scope, actorId, 'PRODUCT_UPDATE', line.product._id, session);
@@ -279,11 +279,21 @@ export async function saveAiMenu(scope: Scope, actorId: string, membership: { ro
       await BranchProductPrice.updateOne({ ...scope, variantId: line.variant._id }, { $set: { price: line.price } }, { upsert: true, session });
       await logChange(scope, actorId, 'BRANCH_PRICE_SET', line.variant._id, session, { price: line.price });
     } else {
-      const product = await Product.insertOne({ tenantId: scope.tenantId, name: line.name, productType: 'FOOD',
-        categoryId: categoryIds[index] ?? undefined, recipeRequired: true, buffetExtra: true }, { session });
+      const product = new Product({ tenantId: scope.tenantId, name: line.name, productType: 'FOOD',
+        categoryId: categoryIds[index] ?? undefined, recipeRequired: true, buffetExtra: true });
+      productId = product._id;
+      if (imageFile) {
+        product.images = [productImagePath(product.id, imageFile.version)];
+        product.imageFile = imageFile;
+      }
+      await product.save({ session });
       await ProductVariant.insertOne({ tenantId: scope.tenantId, productId: product._id, sku: `MON-${product.id.toUpperCase()}`,
         basePrice: line.price, costPrice: 0 }, { session });
       await logChange(scope, actorId, 'PRODUCT_CREATE', product._id, session);
+    }
+    if (line.ingredients) {
+      await saveDishRecipe(scope, productId, line.ingredients, session);
+      await logChange(scope, actorId, 'DISH_RECIPE_UPDATE', productId, session);
     }
   }
   return { count: edits.length };

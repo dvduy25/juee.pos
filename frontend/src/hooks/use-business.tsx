@@ -29,6 +29,7 @@ export function useAction() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const keys = useRef(new Map<string, string>());
+  const uploadKeys = useRef(new WeakMap<File, string>());
   const active = useRef(false);
 
   function clearFeedback() {
@@ -41,12 +42,25 @@ export function useAction() {
   } = {}): Promise<T | undefined> {
     if (active.current) return;
     active.current = true; setPending(true); clearFeedback();
-    const signature = JSON.stringify([path, data]);
-    let key = keys.current.get(signature);
-    if (options.idempotent && !key) { key = requestKey(); keys.current.set(signature, key); }
+    let signature: string | undefined;
+    let key: string | undefined;
     try {
+      if (options.idempotent) {
+        const payload = data instanceof FormData ? Array.from(data.entries(), ([name, entry]) => {
+          if (typeof entry === 'string') return [name, entry];
+          let uploadKey = uploadKeys.current.get(entry);
+          if (!uploadKey) {
+            uploadKey = requestKey();
+            uploadKeys.current.set(entry, uploadKey);
+          }
+          return [name, { uploadKey }];
+        }) : data;
+        signature = JSON.stringify([path, payload]);
+        key = keys.current.get(signature) ?? requestKey();
+        keys.current.set(signature, key);
+      }
       const result = await api<T>((options.absolute ? '' : root) + path, options.method ?? 'POST', data, key ? { 'Idempotency-Key': key } : undefined);
-      keys.current.delete(signature);
+      if (signature) keys.current.delete(signature);
       options.reset?.reset();
       setNotice(options.message ?? 'Đã lưu.');
       await client.invalidateQueries({ queryKey: ['business', root] });

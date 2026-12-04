@@ -9,14 +9,19 @@ import { useLanguage } from '@/i18n/language';
 import { dashboardHref } from './navigation';
 
 type View = 'service' | 'kitchen';
-type Arrival = { id: string; type: 'booking.created' | 'order.qr.created' | 'order.qr.kitchen'; resourceId: string };
-type Activity = { events: Arrival[]; pendingBookings: number };
 const labels = {
   'booking.created': 'Có yêu cầu đặt trước mới',
   'order.qr.created': 'Có món gọi qua QR',
   'order.qr.kitchen': 'Có món QR mới vào bếp',
+  'table.payment.requested': 'Khách yêu cầu tính tiền qua QR',
 } as const;
+type Arrival = { id: string; type: keyof typeof labels; resourceId: string };
+type Activity = { events: Arrival[]; pendingBookings: number };
 const preferenceKey = 'juee:customer-alert-sound';
+
+function alertKey(event: Arrival) {
+  return event.type === 'table.payment.requested' ? `${event.type}:${event.resourceId}` : event.type;
+}
 
 function chime(context: AudioContext) {
   const start = context.currentTime + 0.015;
@@ -41,7 +46,7 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
   const [soundReady, setSoundReady] = useState(false);
   const query = useQuery({
     queryKey: ['business', root, '/customer-activity', view],
-    queryFn: () => api<Activity>(`${root}/customer-activity?view=${view}`),
+    queryFn: () => api<Activity>(`${root}/customer-activity?view=${view}${view === 'service' ? '&billRequests=1' : ''}`),
     enabled, refetchInterval: 5000, refetchIntervalInBackground: soundOn,
   });
   const scope = `${root}:${view}`;
@@ -81,11 +86,20 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
     if (previous?.scope !== scope) return;
     const fresh = query.data.events.filter(event => !previous.ids.has(event.id));
     if (!fresh.length) return;
-    if (fresh.some(event => event.type === 'order.qr.created')) {
+    if (fresh.some(event => event.type === 'order.qr.created' || event.type === 'table.payment.requested')) {
       void client.invalidateQueries({ queryKey: ['business', root, '/tables'], exact: true });
     }
-    const latestByType = new Map(fresh.reverse().map(event => [event.type, event]));
-    setAlert({ scope, events: [...latestByType.values()] });
+    fresh.reverse();
+    setAlert(previous => {
+      const recent = previous?.scope === scope ? previous.events : [];
+      const latest = new Map(recent.map(event => [alertKey(event), event]));
+      for (const event of fresh) {
+        const key = alertKey(event);
+        latest.delete(key);
+        latest.set(key, event);
+      }
+      return { scope, events: [...latest.values()].slice(-6) };
+    });
     if (!preference.current) return;
     pendingSound.current = true;
     void unlockSound(false, false);
@@ -136,6 +150,13 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
     else pendingSound.current = false;
   }
 
+  function dismiss(id: string) {
+    setAlert(previous => {
+      const events = previous?.events.filter(event => event.id !== id);
+      return previous && events?.length ? { ...previous, events } : undefined;
+    });
+  }
+
   const canRing = soundOn && soundReady;
   const toggleLabel = t(canRing ? 'Tắt chuông thông báo' : 'Bật chuông thông báo');
   const control = enabled && <button className="desk-icon customer-alert-control" type="button" aria-label={toggleLabel}
@@ -150,8 +171,8 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
       const href = event.type === 'booking.created' ? dashboardHref('table-bookings') : event.type === 'order.qr.kitchen' ? dashboardHref('kitchen') :
         `${dashboardHref('tables')}?session=${encodeURIComponent(event.resourceId)}`;
       return <div className="customer-alert" key={event.id}><Bell size={17} aria-hidden="true"/>
-        <Link href={href} onClick={() => setAlert(undefined)}>{t(labels[event.type])}</Link>
-        <button className="icon" type="button" aria-label={t("Đóng")} onClick={() => setAlert(undefined)}><X size={16} aria-hidden="true"/></button>
+        <Link href={href} onClick={() => dismiss(event.id)}>{t(labels[event.type])}</Link>
+        <button className="icon" type="button" aria-label={t("Đóng")} onClick={() => dismiss(event.id)}><X size={16} aria-hidden="true"/></button>
       </div>;
     })}
   </div>;

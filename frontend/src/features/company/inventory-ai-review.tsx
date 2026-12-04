@@ -1,6 +1,7 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { ProductImageField } from '@/components/product-image-field';
 import { useLanguage } from '@/i18n/language';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Check, ClipboardCheck, Trash2 } from 'lucide-react';
@@ -9,18 +10,33 @@ import { ServicePaymentField } from '@/features/dashboard/service-payment';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import { WarehousePicker } from './warehouse';
+import { DishIngredientsFields, readDishIngredients } from './dish-recipe';
 
 type WarehouseMatch = { id: string; name: string; unit: string; code?: string };
 type InvoiceLine = { name: string; unit: string | null; quantity: number | null; unitCost: number | null; taxPercent: number | null };
 type ReceiptLine = InvoiceLine & { item: WarehouseMatch | null; needsMatch: boolean };
 export type IssueDraft = { supplier: string | null; reference: string | null; lines: InvoiceLine[] };
 export type ReceiptDraft = Omit<IssueDraft, 'lines'> & { lines: ReceiptLine[] };
-type MenuChoice = { id: string; name: string; label: string; categoryId?: string };
+type MenuChoice = { id: string; productId?: string; name: string; label: string; categoryId?: string };
 type MenuLine = { name: string; price: number; category?: string | null; variantId: string | null; needsMatch: boolean; choices: MenuChoice[] };
 export type MenuDraft = { lines: MenuLine[] };
 
 type ReviewProps = { close: () => void; done: (message: string) => void; photo?: ReactNode };
 type RowMode = '' | 'existing' | 'new';
+
+function reviewPayload<T>(form: FormData, rows: { index: number }[], lines: T[]) {
+  const batch = { lines };
+  const images = new FormData();
+  rows.forEach(({ index }, position) => {
+    const file = form.get(`image-${index}`);
+    if (file instanceof File && file.name) images.append(`image-${position}`, file);
+  });
+  if (!images.keys().next().done) {
+    images.set('batch', JSON.stringify(batch));
+    return images;
+  }
+  return batch;
+}
 
 function ReviewActions({ pending, confirm, close }: { pending: boolean; confirm: string; close: () => void }) {
   const { t } = useLanguage();
@@ -145,19 +161,19 @@ export function ReviewMenu({ draft, close, done, photo }: { draft: MenuDraft } &
     const form = new FormData(event.currentTarget);
     const lines = rows.map(({ index }) => {
       const selection = form.get(`category-${index}`);
-      const category = selection === 'create' ? { name: form.get(`category-name-${index}`) } :
-        selection === 'none' ? null : selection ? { id: selection } : undefined;
+      const category = selection === 'none' ? null : selection ? { id: selection } : undefined;
       return { name: form.get(`name-${index}`), price: Number(form.get(`price-${index}`)),
-        variantId: form.get(`variant-${index}`) || undefined, category };
+        variantId: form.get(`variant-${index}`) || undefined, category,
+        ingredients: form.has(`recipe-${index}`) ? readDishIngredients(form, `recipe-${index}-`) : undefined };
     });
-    const result = await action.send('/warehouse/ai/menu', { lines }, { idempotent: true });
+    const result = await action.send('/warehouse/ai/menu', reviewPayload(form, rows, lines), { idempotent: true });
     if (result) done('Đã lưu thay đổi thực đơn.');
   }
 
   return <form onSubmit={commit} className="ai-review">
     <ReviewHeader title={t("Duyệt thực đơn")}>{t("Giá sửa áp dụng tại")} {branch.name}.
-      {shared ? t("Món mới cần bổ sung định lượng nguyên liệu trong mục Thực đơn trước khi bán.") :
-        t("Quyền hiện tại cho phép sửa giá món có sẵn tại chi nhánh.")}</ReviewHeader>
+      {shared ? t("Kiểm tra danh mục, ảnh và định lượng của từng món trước khi lưu.") :
+        t("Bạn có thể chỉnh giá và định lượng của món có sẵn tại chi nhánh.")}</ReviewHeader>
     {photo}
     <fieldset disabled={action.pending} className="ai-review-fields">
       {shared && categories.isError && <State query={categories}/>}
@@ -180,10 +196,13 @@ function MenuRow({ line, index, shared, categories, remove }: {
   const [target, setTarget] = useState(line.choices.find(choice => choice.id === line.variantId));
   const [name, setName] = useState(target?.name ?? line.name);
   const [chosenCategory, setChosenCategory] = useState<string>();
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const recipeTarget = mode === 'existing' ? target?.productId : undefined;
+  const recipe = useData<Product>(`/products/${recipeTarget ?? ''}?productType=FOOD`, undefined, recipeOpen && !!recipeTarget);
   const suggestedSlug = line.category?.toLowerCase().normalize('NFKC').trim().replace(/\s+/g, '-');
   const suggested = suggestedSlug ? categories.find(category => category.slug === suggestedSlug) : undefined;
   const current = categories.find(category => category.id === target?.categoryId);
-  const categorySelection = chosenCategory ?? (mode === 'new' && line.category ? (suggested?.id ?? 'create') : '');
+  const categorySelection = chosenCategory ?? (mode === 'new' ? suggested?.id ?? '' : '');
 
   return <article className="ai-review-line">
     <ReviewLineHeader name={line.name} status={mode === 'new' ? 'Thêm món mới'
@@ -194,6 +213,7 @@ function MenuRow({ line, index, shared, categories, remove }: {
         setMode(next);
         setName(next === 'existing' ? target?.name ?? line.name : line.name);
         setChosenCategory(undefined);
+        setRecipeOpen(false);
       }}>
         <option value="">{t("Chọn cách xử lý")}</option><option value="existing">{t("Sửa món có sẵn")}</option>
         {shared && <option value="new">{t("Thêm món mới")}</option>}
@@ -201,6 +221,7 @@ function MenuRow({ line, index, shared, categories, remove }: {
       {mode === 'existing' && <MenuPicker line={line} value={target} fieldName={`variant-${index}`} select={choice => {
         setTarget(choice); setName(choice.name);
         setChosenCategory(undefined);
+        setRecipeOpen(false);
       }}/>}
     </div>
     <div className="ai-menu-values">
@@ -216,12 +237,21 @@ function MenuRow({ line, index, shared, categories, remove }: {
             ? t("Giữ danh mục hiện tại") + (current ? ` · ${current.name}` : '') : t("Chưa phân loại")}</option>
           {mode === 'existing' && <option value="none">{t("Chuyển về chưa phân loại")}</option>}
           {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-          <option value="create">{t("Tạo danh mục mới")}</option>
         </select>
       </label>
-      {categorySelection === 'create' && <label>{t("Tên danh mục mới")}<input name={`category-name-${index}`}
-        defaultValue={line.category ?? ''} maxLength={120} required/></label>}
       {line.category && <small>{t("Danh mục AI đọc được")} <strong>{line.category}</strong></small>}
+    </div>}
+    {shared && (mode === 'new' || target && mode === 'existing') && <div className="ai-row-image">
+      <ProductImageField key={mode === 'new' ? 'new' : target?.id} name={`image-${index}`} label="Ảnh món ăn" clearable/>
+    </div>}
+    {(mode === 'new' || recipeTarget) && <div className="ai-row-recipe">
+      <label className="check"><input type="checkbox" name={`recipe-${index}`} checked={recipeOpen}
+        onChange={event => setRecipeOpen(event.target.checked)}/>
+        {t(mode === 'new' ? "Thêm định lượng nguyên liệu" : "Cập nhật định lượng nguyên liệu")}
+      </label>
+      {recipeOpen && recipeTarget && <State query={recipe}/>}
+      {recipeOpen && (mode === 'new' || recipe.data) && <DishIngredientsFields
+        prefix={`recipe-${index}-`} initial={mode === 'existing' ? recipe.data?.ingredients : undefined}/>}
     </div>}
   </article>;
 }
@@ -240,7 +270,7 @@ function MenuPicker({ line, value, fieldName, select }: {
     for (const item of matches.data ?? []) {
       if (item.warehouseItemId || item.status !== 'ACTIVE') continue;
       item.variants.forEach((variant, index) => options.set(variant.id, {
-        id: variant.id, name: item.name, categoryId: item.categoryId, label: foodVariantLabel(variant, index),
+        id: variant.id, productId: item.id, name: item.name, categoryId: item.categoryId, label: foodVariantLabel(variant, index),
       }));
     }
   }
@@ -326,7 +356,7 @@ export function ReviewRetail({ draft, close, done, photo }: { draft: RetailDraft
         barcode: String(form.get(`barcode-${index}`) ?? '').trim() || undefined,
       };
     });
-    const result = await action.send('/warehouse/ai/retail', { lines }, { idempotent: true });
+    const result = await action.send('/warehouse/ai/retail', reviewPayload(form, rows, lines), { idempotent: true });
     if (result) done('Đã lưu sản phẩm bán lẻ.');
   }
 
@@ -365,5 +395,6 @@ function RetailRow({ line, index, remove }: { line: RetailLine; index: number; r
     </div>}
     <MoneyInput label={t("Giá bán trước thuế (đ)")} name={`price-${index}`} min="0" max="1000000000000"
       defaultValue={line.price ?? ''} required/>
+    <div className="ai-row-image"><ProductImageField name={`image-${index}`} clearable/></div>
   </article>;
 }

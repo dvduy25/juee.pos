@@ -181,8 +181,17 @@ test('service branches sell warehouse goods from reception and account for them 
       const queue = `${root}/booking-requests`;
       await expectJson(await request(`${queue}/settings`, 'PATCH', { enabled: true }, owner), 200);
       const started = new Date(Date.now() + 3600000).toISOString();
-      const booking = await expectJson(await request(`/bookings/${site.id}/${site.branches[0].id}`, 'POST',
-        { guestName: 'Khách đặt bàn', phone: '0912345678', startsAt: started, partySize: 3 }));
+      const bookingPath = `/bookings/${site.id}/${site.branches[0].id}`;
+      const bookingData = { guestName: 'Khách đặt bàn', phone: '0912345678', startsAt: started, partySize: 3 };
+      const bookingAttempts = [bookingData, { ...bookingData, phone: '+84 912 345 678' }]
+        .map(data => ({ data, key: randomUUID() }));
+      const bookingResults = await Promise.all(bookingAttempts.map(({ data, key }) => request(bookingPath, 'POST', data, undefined, key)));
+      assert.deepEqual(bookingResults.map(result => result.status).sort(), [201, 409]);
+      const createdIndex = bookingResults.findIndex(result => result.status === 201);
+      const booking = await expectJson(bookingResults[createdIndex]);
+      assert.equal((await expectJson(bookingResults[1 - createdIndex], 409)).code, 'BOOKING_PHONE_ALREADY_BOOKED');
+      const created = bookingAttempts[createdIndex];
+      assert.deepEqual(await expectJson(await request(bookingPath, 'POST', created.data, undefined, created.key)), booking);
       assert.equal((await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200)).pendingBookings, 1);
       assert.equal((await request(`${queue}/pending`)).status, 401);
       assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 1);
@@ -192,11 +201,23 @@ test('service branches sell warehouse goods from reception and account for them 
       const free = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn đặt trước' }, owner));
       await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: tableId }, owner), 409);
       await expectJson(await request(`${queue}/${booking.id}?desk=1`, 'PATCH', { status: 'CONFIRMED', tableId: free.id }, owner), 200);
+      const duplicate = await expectJson(await request(bookingPath, 'POST', {
+        ...bookingData, startsAt: new Date(Date.now() + 7200000).toISOString(),
+      }), 409);
+      assert.equal(duplicate.code, 'BOOKING_PHONE_ALREADY_BOOKED');
       const board = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
       assert.equal(board.pendingBookings, 0);
       assert.deepEqual(board.qrOrdering, { enabled: false, legacy: true, requiresApproval: true });
       assert.equal((await expectJson(await request(`${queue}/pending`, 'GET', undefined, owner), 200)).count, 0);
       assert.equal(board.tables.find((table: { id: string }) => table.id === free.id).reservation.guests, 3);
+      const retryData = { ...bookingData, phone: '0912223334' };
+      const oldBooking = { ...retryData, tenantId: site.id, branchId: site.branches[0].id, phone: '+84912223334' };
+      await BookingRequest.insertMany([
+        { ...oldBooking, status: 'DECLINED' },
+        { ...oldBooking, startsAt: new Date(Date.now() - 3600000), status: 'CONFIRMED' },
+      ]);
+      const allowed = await expectJson(await request(bookingPath, 'POST', retryData));
+      await expectJson(await request(`${queue}/${allowed.id}?desk=1`, 'PATCH', { status: 'DECLINED' }, owner), 200);
       await expectJson(await request(`${queue}/settings?desk=1`, 'PATCH', { enabled: false, reason: 'FULL' }, owner), 200);
       assert.equal((await expectJson(await request(`/bookings/${site.id}/${site.branches[0].id}`), 404)).message, 'Đã hết bàn');
       const automatic = await expectJson(await request(`${root}/tables`, 'POST', { name: 'Bàn tự gọi món' }, owner));
@@ -238,6 +259,7 @@ test('service branches sell warehouse goods from reception and account for them 
       const openBoard = await expectJson(await request(`${root}/tables`, 'GET', undefined, owner), 200);
       assert.equal(openBoard.tables.find((table: { id: string }) => table.id === automatic.id).sessionId, joined.serviceId);
       assert.equal(await Order.countDocuments({ tableSessionId: joined.serviceId }), 0);
+      await expectJson(await request('/guest/table-payment/request', 'POST', undefined, `Guest ${joined.token}`), 409);
       const mismatch = await expectJson(await request(autoName, 'POST', { name: 'Khách Bình', position: qrPosition() }), 409);
       assert.equal(mismatch.code, 'TABLE_GUEST_NAME_MISMATCH');
       assert.ok(!JSON.stringify(mismatch).includes('Khách An'));
@@ -280,7 +302,18 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.deepEqual(await expectJson(await request('/guest/orders', 'POST', { items: qrItems, position: qrPosition() },
         `Guest ${rejoined.token}`, directKey)), direct);
       assert.equal(await KitchenTicket.countDocuments({ orderId: direct.id }), 1);
-      assert.deepEqual(activeQrIds(await qrBoard()), [queued.id, direct.id].sort());
+      const requestBill = () => request('/guest/table-payment/request', 'POST', undefined, `Guest ${rejoined.token}`);
+      const billRequests = await Promise.all([requestBill(), requestBill()]);
+      for (const response of billRequests) assert.deepEqual(await expectJson(response), { ok: true });
+      const billBoard = await qrBoard();
+      assert.deepEqual(activeQrIds(billBoard), [queued.id, direct.id].sort());
+      assert.ok(billBoard.sessions.find((item: { id: string }) => item.id === joined.serviceId)?.paymentRequestedAt);
+      const billActivity = await expectJson(await request(`${root}/customer-activity?billRequests=1`, 'GET', undefined, owner), 200);
+      assert.deepEqual(billActivity.events.filter((item: { type: string }) => item.type === 'table.payment.requested')
+        .map((item: { resourceId: string }) => item.resourceId), [joined.serviceId]);
+      const anotherRoot = `/tenants/${site.id}/branches/${anotherBranch.id}`;
+      const anotherActivity = await expectJson(await request(`${anotherRoot}/customer-activity?billRequests=1`, 'GET', undefined, owner), 200);
+      assert.ok(anotherActivity.events.every((item: { type: string }) => item.type !== 'table.payment.requested'));
       const kitchenActivity = await expectJson(await request(`${root}/customer-activity?view=kitchen`, 'GET', undefined, owner), 200);
       assert.deepEqual(kitchenActivity.events.map((item: { type: string; resourceId: string }) => [item.type, item.resourceId]),
         [['order.qr.kitchen', direct.id]]);

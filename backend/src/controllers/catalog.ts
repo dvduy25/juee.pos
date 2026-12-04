@@ -168,10 +168,14 @@ export class CatalogController {
   }
 
   @Get('products/:id')
-  async product(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string }) {
+  async product(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string },
+    @Query('productType') rawType?: string) {
     const { scope, membership, branch } = await access(req, params.tenantId, params.branchId, 'catalog.read');
     const showCost = ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'].includes(membership.role);
-    return found((await catalog(scope, { productId: read(objectId, params.id), localRetail: serviceCounterModes.includes(branch.mode), showCost, includeArchived: showCost }))[0]);
+    const productType = read(z.enum(['FOOD', 'RETAIL']).optional(), rawType);
+    return found((await catalog(scope, { productId: read(objectId, params.id), productType,
+      localRetail: serviceCounterModes.includes(branch.mode), showCost, includeArchived: showCost,
+      showRecipes: membership.role === 'OWNER' || membership.role === 'MANAGER' }))[0]);
   }
 
   @Post('products')

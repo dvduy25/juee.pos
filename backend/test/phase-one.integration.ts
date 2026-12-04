@@ -315,31 +315,55 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(menuDraft[1].variantId, null);
     assert.equal(await BranchProductPrice.countDocuments(aiScope), 0);
     const menuPath = `${restaurantBranch}/warehouse/ai/menu`;
-    const aiMenu = { lines: [{ variantId: bowl.id, name: 'Phở bò', price: 47000 }, { name: 'Bún bò', price: 51000 }] };
+    const aiPicture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII=', 'base64');
+    function reviewPhoto(batch: unknown, line: number) {
+      const body = new FormData();
+      body.set('batch', JSON.stringify(batch));
+      body.set(`image-${line}`, new Blob([aiPicture], { type: 'image/png' }), 'sample.png');
+      return body;
+    }
+    const aiMenu = { lines: [{ variantId: bowl.id, name: 'Phở bò', price: 47000 },
+      { name: 'Bún bò', price: 51000, ingredients: [{ itemId: rice.id, quantity: '0.25' }] }] };
     const menuKey = { 'Idempotency-Key': randomUUID() };
-    const menuResult = await request(menuPath, 'POST', aiMenu, owner, menuKey);
+    const menuResult = await request(menuPath, 'POST', reviewPhoto(aiMenu, 1), owner, menuKey);
     assert.equal(menuResult.status, 201, await menuResult.clone().text());
     assert.deepEqual(await menuResult.json(), { count: 2 });
-    assert.equal((await request(menuPath, 'POST', aiMenu, owner, menuKey)).status, 201);
+    assert.equal((await request(menuPath, 'POST', reviewPhoto(aiMenu, 1), owner, menuKey)).status, 201);
+    assert.equal((await request(menuPath, 'POST', reviewPhoto(aiMenu, 0), owner, menuKey)).status, 409);
     assert.equal((await BranchProductPrice.findOne({ ...aiScope, variantId: bowl._id }).orFail()).price, 47000);
     assert.equal((await ProductVariant.findById(bowl._id).orFail()).basePrice, 45000);
-    assert.equal(await Product.countDocuments({ tenantId: aiScope.tenantId, name: 'Bún bò', recipeRequired: true }), 1);
+    const bunBo = await Product.findOne({ tenantId: aiScope.tenantId, name: 'Bún bò', recipeRequired: true }).orFail();
+    assert.match(bunBo.images[0], /^\/api\/v1\/product-images\//);
+    const recipeDetails = await (await request(`${restaurantBranch}/products/${bunBo.id}?productType=FOOD`, 'GET', undefined, owner)).json();
+    assert.deepEqual(recipeDetails.ingredients.map((ingredient: { itemId: string; quantity: number }) =>
+      [ingredient.itemId, ingredient.quantity]), [[rice.id, 250]]);
+    assert.deepEqual(Buffer.from(await (await request(bunBo.images[0].slice('/api/v1'.length))).arrayBuffer()), aiPicture);
+    const invalidReview = { lines: [{ name: 'Món thử không hợp lệ', price: 35000, ingredients: [{ itemId: otherRice.id, quantity: '1' }] }] };
+    assert.equal((await request(menuPath, 'POST', reviewPhoto(invalidReview, 0), owner, { 'Idempotency-Key': randomUUID() })).status, 409);
+    assert.equal(await Product.countDocuments({ tenantId: aiScope.tenantId, name: 'Món thử không hợp lệ' }), 0);
     const categoryScope = { tenantId: aiScope.tenantId };
     const existingCategory = await Category.insertOne({ ...categoryScope, name: 'Đồ uống thử', slug: 'đồ-uống-thử', position: 0 });
+    const manualCategory = await request(`${restaurantBranch}/categories`, 'POST', { name: 'Món nước thử' }, owner);
+    assert.equal(manualCategory.status, 201);
+    const foodCategory = await manualCategory.json();
+    const automaticCategory = await request(menuPath, 'POST', { lines: [
+      { name: 'Món không được lưu', price: 50000, category: { name: 'Danh mục AI thử' } },
+    ] }, owner, { 'Idempotency-Key': randomUUID() });
+    assert.equal(automaticCategory.status, 400);
+    assert.equal(await Category.countDocuments(categoryScope), 2);
+    assert.equal(await Product.countDocuments({ ...categoryScope, name: 'Món không được lưu' }), 0);
     const categorizedMenu = { lines: [
-      { variantId: bowl.id, name: 'Phở bò', price: 47000, category: { name: 'Món nước thử' } },
-      { name: 'Miến gà thử', price: 50000, category: { name: 'MÓN  NƯỚC THỬ' } },
+      { variantId: bowl.id, name: 'Phở bò', price: 47000, category: { id: foodCategory.id } },
+      { name: 'Miến gà thử', price: 50000, category: { id: foodCategory.id } },
       { name: 'Trà gừng thử', price: 18000, category: { id: existingCategory.id } },
     ] };
     const categoryKey = { 'Idempotency-Key': randomUUID() };
     const categorized = await request(menuPath, 'POST', categorizedMenu, owner, categoryKey);
     assert.equal(categorized.status, 201, await categorized.clone().text());
     assert.equal((await request(menuPath, 'POST', categorizedMenu, owner, categoryKey)).status, 201);
-    const createdCategory = await Category.findOne({ ...categoryScope, slug: 'món-nước-thử' }).orFail();
-    assert.equal(createdCategory.name, 'Món nước thử');
-    assert.equal(createdCategory.position, 1);
+    assert.equal(foodCategory.position, 1);
     assert.equal(await Category.countDocuments(categoryScope), 2);
-    assert.equal(await Product.countDocuments({ ...categoryScope, categoryId: createdCategory._id }), 2);
+    assert.equal(await Product.countDocuments({ ...categoryScope, categoryId: foodCategory.id }), 2);
     assert.ok(await Product.exists({ ...categoryScope, name: 'Trà gừng thử', categoryId: existingCategory._id }));
     const outsideCategory = await Category.insertOne({ tenantId: ownerTenant, name: 'Danh mục bên ngoài', slug: 'danh-mục-bên-ngoài' });
     const denied = await request(menuPath, 'POST', { lines: [{ ...categorizedMenu.lines[0], category: { id: outsideCategory.id } }] },
@@ -349,12 +373,12 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const alternateBowl = await ProductVariant.insertOne({ ...categoryScope, productId: dish._id, sku: 'AI-PHO-BO-L',
       basePrice: 50000, costPrice: 24000 });
     const conflict = await request(menuPath, 'POST', { lines: [
-      { ...categorizedMenu.lines[0], category: { name: 'Danh mục không được lưu' } },
+      categorizedMenu.lines[0],
       { variantId: alternateBowl.id, name: 'Phở bò', price: 55000, category: { id: existingCategory.id } },
     ] }, owner, { 'Idempotency-Key': randomUUID() });
     assert.equal(conflict.status, 409);
     assert.equal(await Category.countDocuments(categoryScope), 2);
-    assert.equal((await Product.findById(dish._id).orFail()).categoryId?.toString(), createdCategory.id);
+    assert.equal((await Product.findById(dish._id).orFail()).categoryId?.toString(), foodCategory.id);
     const retailScope = { tenantId: new mongoose.Types.ObjectId(ownerTenant), branchId: new mongoose.Types.ObjectId(added.id) };
     const retailBranch = `${root}/branches/${added.id}`;
     const retailPath = `${retailBranch}/warehouse/ai/retail`;
@@ -381,16 +405,17 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(await WarehouseItem.countDocuments({ ...retailScope, code: fresh.code }), 0);
     const confirmed = { lines: [fresh, existing] };
     const retailKey = { 'Idempotency-Key': randomUUID() };
-    const retailResult = await request(retailPath, 'POST', confirmed, owner, retailKey);
+    const retailResult = await request(retailPath, 'POST', reviewPhoto(confirmed, 0), owner, retailKey);
     assert.equal(retailResult.status, 201, await retailResult.clone().text());
     assert.deepEqual(await retailResult.json(), { count: 2 });
-    assert.equal((await request(retailPath, 'POST', confirmed, owner, retailKey)).status, 201);
+    assert.equal((await request(retailPath, 'POST', reviewPhoto(confirmed, 0), owner, retailKey)).status, 201);
     assert.equal((await request(retailPath, 'POST', { lines: [existing] }, owner, { 'Idempotency-Key': randomUUID() })).status, 409);
     const newStock = await WarehouseItem.findOne({ ...retailScope, code: fresh.code }).orFail();
     assert.equal(newStock.onHand, 0);
     assert.equal((await WarehouseItem.findById(retailStock.id).orFail()).onHand, 3000);
     const newListings = await Product.find({ retailBranchId: added.id, warehouseItemId: { $in: [newStock.id, retailStock.id] } });
     assert.equal(newListings.length, 2);
+    assert.match(newListings.find(product => String(product.warehouseItemId) === newStock.id)?.images[0] ?? '', /^\/api\/v1\/product-images\//);
     for (const product of newListings) {
       const variant = await ProductVariant.findOne({ productId: product.id }).orFail();
       assert.equal(variant.basePrice, String(product.warehouseItemId) === retailStock.id ? 24000 : 75000);

@@ -889,8 +889,11 @@ export class GuestController {
       if (!tableSession.buffet && !await Order.exists({ ...scope, tableSessionId: tableSession._id, status: { $in: ['PLACED', 'ACCEPTED'] } }).session(session)) {
         throw new ConflictException('Bàn không có món hoặc suất buffet đang chờ thanh toán.');
       }
-      if (!tableSession.paymentRequestedAt) await TableSession.updateOne({ ...scope, _id: tableSession._id },
-        { $set: { paymentRequestedAt: new Date() } }, { session });
+      if (!tableSession.paymentRequestedAt) {
+        await TableSession.updateOne({ ...scope, _id: tableSession._id },
+          { $set: { paymentRequestedAt: new Date() } }, { session });
+        await recordEvent(scope, 'table.payment.requested', tableSession._id, session);
+      }
       return { ok: true };
     });
   }

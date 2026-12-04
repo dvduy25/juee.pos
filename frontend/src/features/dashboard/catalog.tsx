@@ -436,7 +436,8 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
     <div className="columns pos-desk">
       <div ref={menu} className="order-menu" role="region" aria-label={t(takeaway ? "Thực đơn mang về" : "Thực đơn gọi món")} tabIndex={0}>{catalog}</div>
       <TableOrders key={`${tableId}:${viewedSession}`} session={viewedSession || undefined} unsentItems={unsentItems}
-        initiallyOpen={takeaway || !!activeService?.checkoutBillId || (!!viewedSession && staleTable) || !!hasNewQr} takeaway={takeaway}
+        initiallyOpen={takeaway || !!activeService?.checkoutBillId || !!activeService?.paymentRequestedAt ||
+          (!!viewedSession && staleTable) || !!hasNewQr} takeaway={takeaway}
         service={activeService} quantity={quantity}>{cartPanel}</TableOrders>
     </div>
   </div>;

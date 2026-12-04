@@ -1,8 +1,9 @@
 'use client';
 
 import { MoneyInput } from '@/components/money-input';
+import { ProductImageField } from '@/components/product-image-field';
 import { useLanguage } from '@/i18n/language';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ClipboardList, Pencil, Plus, Search, Utensils } from 'lucide-react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
@@ -12,40 +13,6 @@ import { salePrice } from '@/lib/sale-price';
 import { foodVariantLabel, type Category, type Variant, type ModifierGroup, type Product } from '@/types/catalog';
 import { WarehousePicker } from './warehouse';
 import { DishIngredientsFields, DishRecipeDialog, readDishIngredients } from './dish-recipe';
-
-const maxImageSize = 4 * 1024 * 1024;
-
-function ProductImageField({ current }: { current?: string }) {
-  const { t } = useLanguage();
-  const input = useRef<HTMLInputElement>(null);
-  const [preview, setPreview] = useState('');
-  const [remove, setRemove] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const form = input.current?.form;
-    const reset = () => { input.current?.setCustomValidity(''); setPreview(''); setRemove(false); setError(''); };
-    form?.addEventListener('reset', reset);
-    return () => form?.removeEventListener('reset', reset);
-  }, []);
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  const src = preview || (remove ? '' : current);
-  return <>
-    <label>{t("Ảnh sản phẩm")}<input ref={input} name="image" type="file" accept="image/jpeg,image/png,image/webp" className="product-image-input"
-      onChange={event => {
-        const field = event.currentTarget;
-        const file = field.files?.[0];
-        const message = file && file.size > maxImageSize ? t("Tệp ảnh vượt quá 4 MB.") : '';
-        field.setCustomValidity(message);
-        setError(message);
-        setPreview(file && !message ? URL.createObjectURL(file) : '');
-        if (file) setRemove(false);
-      }}/><small>{t("JPG, PNG hoặc WebP, tối đa 4 MB.")}</small></label>
-    {error && <p className="error" role="alert">{error}</p>}
-    {src && <img className="product-image-preview" src={src} alt={t("Xem trước ảnh sản phẩm")}/>}
-    {current && !preview && <label className="check"><input name="removeImage" type="checkbox" checked={remove}
-      onChange={event => setRemove(event.target.checked)}/> {t("Xóa ảnh hiện tại")}</label>}
-  </>;
-}
 
 function VariantFields({ variant, autoSku = false, food }: { variant?: Variant; autoSku?: boolean; food: boolean }) {
   const { t } = useLanguage();

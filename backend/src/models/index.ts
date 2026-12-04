@@ -96,6 +96,7 @@ const bookingRequests = new Schema({
   tableId: Schema.Types.ObjectId,
 }, { collection: 'BookingRequest', timestamps: true });
 bookingRequests.index({ tenantId: 1, branchId: 1, status: 1, createdAt: -1, _id: -1 });
+bookingRequests.index({ tenantId: 1, branchId: 1, phone: 1, status: 1, startsAt: 1 });
 export const BookingRequest = model('BookingRequest', bookingRequests);
 
 export const warehouseOperations = ['RECEIPT', 'ISSUE', 'COUNT'] as const;
