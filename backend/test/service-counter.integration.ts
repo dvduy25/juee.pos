@@ -456,6 +456,7 @@ test('service branches sell warehouse goods from reception and account for them 
       const { accessToken: cashier } = await expectJson(await request('/auth/work-mode', 'POST',
         { mode: 'STAFF', tenantId: site.id, branchId }, owner), 200);
       assert.equal((await request(`${root}/retail-products`, 'POST', { warehouseItemId: item.id, price: 1, description: '' }, cashier)).status, 403);
+      if (index === 0) assert.equal((await request(`${root}/retail-products/warehouse`, 'GET', undefined, cashier)).status, 403);
       assert.equal((await request(`${root}/retail-products/${listing.id}`, 'PATCH',
         { price: 12000, description: '', deductStock: false }, cashier)).status, 403);
       assert.equal((await request(sizes, 'POST', { size: 'S', price: 9000 }, cashier)).status, 403);
@@ -654,6 +655,28 @@ test('service branches sell warehouse goods from reception and account for them 
         await expectJson(await request(`${root}/payments/${manualPaid.payment.id}/refunds`, 'POST',
           { amount: 14000, reason: 'Khách hoàn hàng' }, manager));
         assert.equal(await WarehouseMovement.countDocuments({ ...scope, itemId: manualItem.id }), 0);
+
+        const listingStock = `${root}/retail-products/warehouse`;
+        const batchPath = `${root}/retail-products/bulk`;
+        const [batchItemA, batchItemB] = await WarehouseItem.insertMany(['A', 'B'].map(code => ({ ...scope,
+          name: `Đăng nhiều ${code}`, code: `BULK-${code}`, unit: 'cái', minimum: 0 })));
+        const items = [{ warehouseItemId: batchItemA.id, price: 12500 }, { warehouseItemId: batchItemB.id, price: 29000 }];
+        const stockStatus = (status: string, q = '') => request(`${listingStock}?status=${status}&q=${q}`, 'GET', undefined, manager)
+          .then(response => expectJson(response, 200));
+        assert.deepEqual((await stockStatus('UNLISTED')).items.map(({ id }: { id: string }) => id), [batchItemA.id, batchItemB.id]);
+        assert.deepEqual((await stockStatus('LISTED', '8930123456789')).items.map(({ id }: { id: string }) => id), [item.id]);
+        await expectJson(await request(manualProduct, 'DELETE', undefined, manager), 200);
+        assert.deepEqual((await stockStatus('ARCHIVED')).items.map(({ id }: { id: string }) => id), [manualItem.id]);
+        assert.equal((await request(batchPath, 'POST', { items: [...items, { warehouseItemId: manualItem.id, price: 1 }] }, manager)).status, 409);
+        assert.equal(await Product.countDocuments({ warehouseItemId: { $in: [batchItemA._id, batchItemB._id] } }), 0);
+        const batchKey = randomUUID();
+        const listBatch = () => request(batchPath, 'POST', { items, deductStock: false }, manager, batchKey).then(response => expectJson(response));
+        assert.deepEqual(await listBatch(), { count: 2 });
+        assert.deepEqual(await listBatch(), { count: 2 });
+        assert.deepEqual((await stockStatus('UNLISTED')).items, []);
+        const listed = await expectJson(await request(`${root}/products?productType=RETAIL&q=BULK-`, 'GET', undefined, manager), 200);
+        assert.deepEqual(listed.map((row: { deductStock: boolean; variants: Array<{ basePrice: number }> }) => [row.deductStock, row.variants[0].basePrice]),
+          [[false, 12500], [false, 29000]]);
       }
     }
   } finally {

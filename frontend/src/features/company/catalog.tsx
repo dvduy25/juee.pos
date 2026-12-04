@@ -13,7 +13,7 @@ import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { amount, currency, submit, value } from '@/lib/format';
 import { salePrice } from '@/lib/sale-price';
 import { foodVariantLabel, type Category, type Variant, type ModifierGroup, type Product } from '@/types/catalog';
-import { WarehousePicker } from './warehouse';
+import { WarehouseListingPicker, type WarehouseListingItem } from './warehouse-listing-picker';
 import { DishIngredientsFields, DishRecipeDialog, readDishIngredients } from './dish-recipe';
 
 function VariantFields({ variant, autoSku = false, food }: { variant?: Variant; autoSku?: boolean; food: boolean }) {
@@ -134,12 +134,14 @@ export function RetailCatalog() {
   const [sizeProductId, setSizeProductId] = useState('');
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Product>();
+  const [notice, setNotice] = useState('');
   const action = useAction();
   const categories = useData<Category[]>('/categories', 15000);
   const categoryFilter = category ? `&categoryId=${encodeURIComponent(category)}` : '';
   const products = useData<Product[]>(`/products?productType=RETAIL&categoryOrder=1&page=${page}&q=${encodeURIComponent(q)}${categoryFilter}${archived ? '&archived=yes&status=ARCHIVED' : ''}`);
   const sizing = products.data?.find(item => item.id === sizeProductId);
-  return <Panel title={t("Sản phẩm bán lẻ")} action={<button className="button" onClick={() => setCreating(true)}>{t("Đăng bán từ kho")}</button>}>
+  return <Panel title={t("Sản phẩm bán lẻ")} action={<button className="button" type="button" aria-haspopup="dialog"
+    onClick={() => { setNotice(''); setCreating(true); }}>{t("Đăng bán từ kho")}</button>}>
     <div className="menu-list-filters">
       <label>{t("Tìm sản phẩm")}<input value={q} maxLength={100} onChange={event => { setQ(event.target.value); setPage(1); }}/></label>
       <label>{t("Danh mục")}<select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}>
@@ -151,6 +153,7 @@ export function RetailCatalog() {
       </select></label>
     </div>
     <State query={products} empty={products.data?.length === 0}/>{action.feedback}
+    {notice && <p className="success" role="status">{notice}</p>}
     {!!products.data?.length && !categories.data && <State query={categories}/>}
     {categories.data && <CategorySections items={products.data} grid="menu-dish-list">{item => <div key={item.id}>
       <div className="list-row service-list-row">
@@ -177,8 +180,13 @@ export function RetailCatalog() {
         item.status === 'ACTIVE' && <RetailBranchSettings product={item}/>)}
     </div>}</CategorySections>}
     <Pager page={page} full={products.data?.length === 50} onChange={setPage}/>
-    {(creating || editing) && <RetailListingForm key={editing?.id ?? 'new'} product={editing}
-      close={() => { setEditing(undefined); setCreating(false); }}/>}
+    {creating && <WarehouseListingDialog close={() => setCreating(false)} saved={count => {
+      setPage(1);
+      setArchived(false);
+      setNotice(t("Đã đăng bán {0} mặt hàng.", count));
+      setCreating(false);
+    }}/>}
+    {editing && <RetailListingForm key={editing.id} product={editing} close={() => setEditing(undefined)}/>}
     {sizing && <RetailSizes product={sizing} close={() => setSizeProductId('')}/>}
     {deleting && <ArchiveProduct product={deleting} food={false} close={() => setDeleting(undefined)} removed={() => {
       if (page > 1 && products.data?.length === 1) setPage(page - 1);
@@ -236,31 +244,79 @@ function RetailBranchSettings({ product }: { product: Product }) {
   </details>;
 }
 
-function RetailListingForm({ product, close }: { product?: Product; close: () => void }) {
+function WarehouseListingDialog({ close, saved }: { close: () => void; saved: (count: number) => void }) {
   const { t } = useLanguage();
   const action = useAction();
-  const [deductStock, setDeductStock] = useState(product?.deductStock !== false);
-  return <BusinessDialog title={product ? t("Sửa thông tin bán · {0}", product.name) : t("Đăng bán từ kho")} close={close} pending={action.pending}>
+  const [selected, setSelected] = useState<WarehouseListingItem[]>([]);
+  const [prices, setPrices] = useState<Record<string, string>>({});
+  const [reviewing, setReviewing] = useState(false);
+  const [deductStock, setDeductStock] = useState(true);
+  const single = selected.length === 1 ? selected[0] : undefined;
+  return <BusinessDialog title={t("Đăng bán từ kho")} className="retail-listing-dialog" close={close} pending={action.pending}>
+    <WarehouseListingPicker selected={selected} select={setSelected} hidden={reviewing} next={() => setReviewing(true)}/>
+    {selected.length > 0 && <div hidden={!reviewing}>
+      <form onSubmit={event => submit(event, form => {
+        if (single) {
+          const body = withProductImage(form, { warehouseItemId: single.id, price: amount(form, single.id),
+            size: value(form, 'size') || undefined, description: value(form, 'description'),
+            retailDiscountPercent: amount(form, 'retailDiscountPercent'), deductStock });
+          void action.send('/retail-products', body, { idempotent: true, message: '' }).then(result => { if (result) saved(1); });
+        } else {
+          const items = selected.map(item => ({ warehouseItemId: item.id, price: amount(form, item.id) }));
+          void action.send<{ count: number }>('/retail-products/bulk', { items, deductStock }, { idempotent: true, message: '' })
+            .then(result => { if (result) saved(result.count); });
+        }
+      })}>
+        <div className="retail-review-items">
+          {selected.map(item => <div className="retail-review-row" key={item.id}>
+            <div className="retail-listing-name"><strong>{item.name}</strong><small>{item.code}</small></div>
+            <MoneyInput label={t("Giá bán trước thuế (đ)")} aria-label={t("Giá bán trước thuế của {0}", item.name)} name={item.id}
+              min="0" max="1000000000000" required value={prices[item.id] ?? ''} readOnly={action.pending}
+              onAmountChange={price => setPrices(current => ({ ...current, [item.id]: price }))}/>
+          </div>)}
+        </div>
+        {single && <div className="retail-review-details" key={single.id}>
+          <label>{t("Kích cỡ (nếu có)")}<input name="size" maxLength={120} placeholder="S, M, L" defaultValue={single.size}/></label>
+          <label>{t("Mô tả")}<textarea name="description" maxLength={2000}/></label>
+          <RetailDiscountField/>
+          <ProductImageField/>
+        </div>}
+        <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
+        {action.feedback}
+        <div className="retail-listing-footer">
+          <button type="button" className="plain" disabled={action.pending} onClick={() => {
+            action.clearFeedback(); setReviewing(false);
+          }}>{t("Quay lại chọn mặt hàng")}</button>
+          <button type="submit" className="button" disabled={action.pending}>
+            {action.pending ? t("Đang đăng bán…") : t("Đăng bán {0} mặt hàng", selected.length)}
+          </button>
+        </div>
+      </form>
+    </div>}
+  </BusinessDialog>;
+}
+
+function RetailListingForm({ product, close }: { product: Product; close: () => void }) {
+  const { t } = useLanguage();
+  const action = useAction();
+  const [deductStock, setDeductStock] = useState(product.deductStock !== false);
+  return <BusinessDialog title={t("Sửa thông tin bán · {0}", product.name)} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       const body = withProductImage(form, {
-        ...(product ? {} : { warehouseItemId: value(form, 'warehouseItemId'), size: value(form, 'size') || undefined }),
         description: value(form, 'description'), price: amount(form, 'price'), retailDiscountPercent: amount(form, 'retailDiscountPercent'),
-        deductStock: deductStock !== (product?.deductStock !== false) ? deductStock : undefined,
+        deductStock: deductStock !== (product.deductStock !== false) ? deductStock : undefined,
         ...(form.has('removeImage') ? { removeImage: true } : {}),
       });
-      void action.send(product ? `/retail-products/${product.id}` : '/retail-products', body,
-        { method: product ? 'PATCH' : 'POST' }).then(result => { if (result) close(); });
+      void action.send(`/retail-products/${product.id}`, body,
+        { method: 'PATCH' }).then(result => { if (result) close(); });
     })}>
-      {!product && <><WarehousePicker/>
-        <label>{t("Kích cỡ (nếu có)")}<input name="size" maxLength={120} placeholder="S, M, L"/></label>
-      </>}
-      <label>{t("Mô tả")}<textarea name="description" maxLength={2000} defaultValue={product?.description}/></label>
-      <MoneyInput label={product && product.variants.length > 1 ? t("Giá bán trước thuế · {0} (đ)", product.variants[0]?.attributes?.size || t("Mặc định"))
-        : t("Giá bán trước thuế (đ)")} name="price" min="0" max="1000000000000" required defaultValue={product?.variants[0]?.basePrice}/>
+      <label>{t("Mô tả")}<textarea name="description" maxLength={2000} defaultValue={product.description}/></label>
+      <MoneyInput label={product.variants.length > 1 ? t("Giá bán trước thuế · {0} (đ)", product.variants[0]?.attributes?.size || t("Mặc định"))
+        : t("Giá bán trước thuế (đ)")} name="price" min="0" max="1000000000000" required defaultValue={product.variants[0]?.basePrice}/>
       <RetailDiscountField product={product}/>
       <StockDeductionSwitch enabled={deductStock} onChange={setDeductStock} pending={action.pending}/>
-      <ProductImageField current={product?.images[0]}/>
-      <button className="button" disabled={action.pending}>{product ? t("Lưu thông tin bán") : t("Đăng bán")}</button>
+      <ProductImageField current={product.images[0]}/>
+      <button className="button" disabled={action.pending}>{t("Lưu thông tin bán")}</button>
     </form>{action.feedback}
   </BusinessDialog>;
 }

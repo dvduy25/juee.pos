@@ -1,12 +1,14 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Header, Headers, Param, Patch, Post, Query, Req, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { ClientSession } from 'mongoose';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { verifyOrigin } from '../middleware/auth';
 import { access, assertRestaurantMode, logChange, requireSharedCatalog } from '../middleware/business-access';
-import { found, isDuplicate } from '../utils/db';
+import { found, isDuplicate, localFilter } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
+import { pageSchema } from '../validators/sales';
 import { transaction } from '../config/db';
 import { BranchProductPrice, BuffetPackage, Category, DishRecipe, HotelPackage, HotelRoom, MemberPlan, Product, ProductVariant, TableSession, TicketType, UnavailableProduct, WarehouseItem, retailBranchModes, serviceCounterModes, tableBranchModes, type BranchMode } from '../models';
 
@@ -41,6 +43,12 @@ const productSchema = z.object({
 type ProductInput = z.output<typeof productSchema>;
 const retailListing = z.object({ description: z.string().trim().max(2000), price: vnd, retailDiscountPercent,
   deductStock: z.boolean().optional(), removeImage: z.literal(true).optional() }).strict();
+const warehouseListingStatuses = ['UNLISTED', 'LISTED', 'ARCHIVED'] as const;
+const bulkListingInput = z.object({
+  items: z.array(z.object({ warehouseItemId: objectId, price: vnd }).strict()).min(1).max(50)
+    .refine(items => new Set(items.map(item => item.warehouseItemId)).size === items.length, 'Mỗi mặt hàng chỉ được chọn một lần.'),
+  deductStock: z.boolean().optional(),
+}).strict();
 
 const retailSize = z.object({ size: label, price: vnd }).strict();
 
@@ -58,6 +66,10 @@ function productBody(req: Request, body: unknown) {
   } catch {
     throw new BadRequestException('Thông tin sản phẩm không hợp lệ.');
   }
+}
+
+function assertRetailListingMode(mode: BranchMode) {
+  if (!retailBranchModes.includes(mode)) throw new ConflictException('Chỉ đăng bán hàng kho tại quầy bán lẻ.');
 }
 
 @Controller(scopedRoute)
@@ -250,19 +262,69 @@ export class CatalogController {
     });
   }
 
+  @Get('retail-products/warehouse')
+  async warehouseListings(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query() query: unknown) {
+    const { scope, branch } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
+    assertRetailListingMode(branch.mode);
+    const { page, q, status } = read(z.object({ page: pageSchema, q: z.string().trim().max(120).optional(),
+      status: z.enum(warehouseListingStatuses).optional() }).strict(), query);
+    const search = q ? localFilter(q) : undefined;
+    const pagination = [{ $skip: (page - 1) * 50 }, { $limit: 51 }];
+    const items = await WarehouseItem.aggregate([
+      { $match: { ...scope, ...(search && { $or: [{ name: search }, { code: search }, { barcode: search }] }) } },
+      { $sort: { name: 1, _id: 1 } },
+      ...(!status ? pagination : []),
+      { $project: { name: 1, code: 1, onHand: 1, unit: 1, size: 1 } },
+      { $lookup: { from: Product.collection.name, localField: '_id', foreignField: 'warehouseItemId', as: 'listings',
+        pipeline: [{ $match: { tenantId: scope.tenantId, warehouseItemId: { $type: 'objectId' } } }, { $project: { status: 1 } }] } },
+      { $set: { listingStatus: { $cond: [
+        { $eq: [{ $size: '$listings' }, 0] }, 'UNLISTED',
+        { $cond: [{ $eq: [{ $arrayElemAt: ['$listings.status', 0] }, 'ARCHIVED'] }, 'ARCHIVED', 'LISTED'] },
+      ] } } },
+      ...(status ? [{ $match: { listingStatus: status } }, ...pagination] : []),
+      { $unset: 'listings' },
+    ]);
+    return { items: items.slice(0, 50), hasMore: items.length > 50 };
+  }
+
+  @Post('retail-products/bulk')
+  async listWarehouseProducts(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Body() body: unknown,
+    @Headers('idempotency-key') key?: string) {
+    verifyOrigin(req);
+    const { items, deductStock } = read(bulkListingInput, body);
+    const { scope, branch, actorId } = await access(req, route.tenantId, route.branchId, 'catalog.branch-write');
+    assertRetailListingMode(branch.mode);
+    return idempotent(scope, 'RETAIL_LIST_BULK', key, { actorId, items, deductStock }, async session => {
+      const current = await access(req, route.tenantId, route.branchId, 'catalog.branch-write', session);
+      assertRetailListingMode(current.branch.mode);
+      for (const item of items) await listWarehouseProduct(scope, actorId, { ...item, description: '', deductStock }, session);
+      return { count: items.length };
+    }).catch(error => {
+      if (isDuplicate(error)) throw new ConflictException('Một mặt hàng đã được đăng bán. Hãy kiểm tra lại danh sách đã chọn.');
+      throw error;
+    });
+  }
+
   @Post('retail-products')
   @UseInterceptors(FileInterceptor('image', { limits: productImageLimits }))
   async listWarehouseProduct(@Req() req: Request, @Param() params: { tenantId: string; branchId: string }, @Body() body: unknown,
-    @UploadedFile() file?: { buffer: Buffer }) {
+    @UploadedFile() file?: { buffer: Buffer }, @Headers('idempotency-key') key?: string) {
     const input = read(retailListing.extend({ warehouseItemId: objectId, size: label.optional() }), productBody(req, body));
     const image = await this.uploadImage(req, params, 'catalog.branch-write', file);
-    return transaction(async session => {
+    const save = async (session: ClientSession) => {
       const { scope, branch, actorId } = await access(req, params.tenantId, params.branchId, 'catalog.branch-write', session);
-      if (!retailBranchModes.includes(branch.mode)) throw new ConflictException('Chỉ đăng bán hàng kho tại quầy bán lẻ.');
+      assertRetailListingMode(branch.mode);
       const productId = await listWarehouseProduct(scope, actorId, input, session, image);
-      if (input.deductStock === false) await saveStockDeduction(scope, productId, false, session);
       return { _id: productId };
-    }).catch(error => {
+    };
+    const request = async () => {
+      if (!key) return transaction(save);
+      const { scope, branch, actorId } = await access(req, params.tenantId, params.branchId, 'catalog.branch-write');
+      assertRetailListingMode(branch.mode);
+      const imageHash = file && createHash('sha256').update(file.buffer).digest('hex');
+      return idempotent(scope, 'RETAIL_LIST', key, { actorId, input, imageHash }, save);
+    };
+    return request().catch(error => {
       if (isDuplicate(error)) throw new ConflictException('Mặt hàng đã có trong danh sách sản phẩm.');
       throw error;
     });

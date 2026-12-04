@@ -760,6 +760,30 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .service-tools .menu-search input { min-height: 34px; padding: 3px 7px 3px 27px; }
 .warehouse-picker { display: grid; gap: 8px; margin-bottom: 8px; }
 .warehouse-picker select { width: 100%; }
+.business-dialog.retail-listing-dialog { width: min(calc(100% - 24px), 740px); }
+@media (min-width: 561px) {
+  .retail-listing-dialog .menu-list-filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+.retail-listing-items, .retail-review-items { display: grid; gap: 6px; max-height: min(44dvh, 440px); overflow: auto; padding: 2px; }
+.retail-select-page { justify-self: start; }
+.retail-listing-row, .retail-review-row { display: grid; align-items: center; gap: 10px; padding: 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.retail-listing-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.retail-listing-row[data-selected='true'] { border-color: var(--accent); background: var(--tint); }
+.retail-listing-row input[type='checkbox'] { width: 18px; height: 18px; min-height: 0; margin: 0; }
+.retail-listing-row .retail-unlisted { color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
+.retail-listing-name { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.retail-listing-name small { font-weight: 450; color: var(--muted); }
+.retail-review-row { grid-template-columns: minmax(0, 1fr) minmax(0, 220px); }
+.retail-review-details { display: grid; gap: 12px; }
+.retail-listing-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--line); margin-top: 8px; }
+.retail-listing-footer .actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .retail-listing-row { grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; }
+  .retail-listing-row .badge { grid-column: 2; justify-self: start; }
+  .retail-review-row { grid-template-columns: minmax(0, 1fr); }
+}
 .dish-ingredients { display: grid; gap: 10px; min-width: 0; }
 .dish-ingredients[hidden] { display: none; }
 .dish-stock-setting { min-width: 0; }

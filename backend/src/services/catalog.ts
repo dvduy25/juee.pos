@@ -162,11 +162,11 @@ export async function catalog(scope: Scope, opts: {
 }
 
 export async function listWarehouseProduct(scope: Scope, actorId: string,
-  input: { warehouseItemId: string; price: number; description: string; size?: string; retailDiscountPercent?: number }, session: ClientSession,
+  input: { warehouseItemId: string; price: number; description: string; size?: string; retailDiscountPercent?: number; deductStock?: boolean }, session: ClientSession,
   image?: NonNullable<ReturnType<typeof readProductImage>>) {
   const item = found(await WarehouseItem.findOne({ ...scope, _id: input.warehouseItemId }).session(session).lean(), 'Mặt hàng không thuộc kho chi nhánh.');
   if (await Product.exists({ warehouseItemId: item._id }).session(session)) {
-    throw new ConflictException('Mặt hàng đã có trong danh sách sản phẩm. Kiểm tra cả hàng ngừng bán.');
+    throw new ConflictException(`${item.name} đã có trong danh sách sản phẩm. Kiểm tra cả hàng ngừng bán.`);
   }
   const product = new Product({ tenantId: scope.tenantId, retailBranchId: scope.branchId, warehouseItemId: item._id,
     productType: 'RETAIL', name: item.name, description: input.description, categoryId: item.categoryId, retailDiscountPercent: input.retailDiscountPercent });
@@ -177,6 +177,7 @@ export async function listWarehouseProduct(scope: Scope, actorId: string,
   await product.save({ session });
   await ProductVariant.insertOne({ tenantId: scope.tenantId, productId: product._id,
     sku: `WH-${item._id}`, attributes: input.size ? { size: input.size } : undefined, basePrice: input.price, costPrice: 0 }, { session });
+  if (input.deductStock === false) await saveStockDeduction(scope, product._id, false, session);
   await logChange(scope, actorId, 'PRODUCT_CREATE', product._id, session, { warehouseItemId: item._id });
   return product._id;
 }
