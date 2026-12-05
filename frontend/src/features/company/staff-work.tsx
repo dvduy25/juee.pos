@@ -14,6 +14,7 @@ import { employeeName, StaffDirectory, type Employee } from './staff';
 import { StaffPayroll } from './payroll';
 import { StaffDevices, staffClockLabels, type DeviceMethod } from './staff-devices';
 import { StaffCalendar, type CalendarCounts } from './staff-calendar';
+import { StaffOwnPhoto } from './staff-own-photo';
 
 const dayMs = 86_400_000;
 const vietnamDay = (now = Date.now()) => vietnamLocalTime(now).slice(0, 10);
@@ -25,7 +26,9 @@ type Schedule = { id: string; membershipId: string; staffName: string; title: st
 type Attendance = { id: string; branchId: string; staffName: string; status: 'OPEN' | 'CLOSED';
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; checkedInAt: string; checkedOutAt?: string; closeReason?: string };
-type ClockStatus = { open: Attendance | null; branchName?: string; photoVersion?: string };
+type ClockStatus = { open: Attendance | null; branchName?: string; photoVersion?: string; canSetPhoto?: boolean };
+type FaceDirection = 'in' | 'out';
+const faceClockLabels = { in: 'Quét mặt check-in', out: 'Quét mặt check-out' } as const;
 
 export function StaffWorkspace({ management = false }: { management?: boolean }) {
   const { t } = useLanguage();
@@ -296,7 +299,7 @@ function PersonalClock() {
   const { branch } = useBusiness();
   const clock = useData<ClockStatus>('/staff-clock', 10000);
   const action = useAction();
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState<FaceDirection>();
   const [faceNotice, setFaceNotice] = useState('');
   const open = clock.data?.open;
   const otherBranch = open && open.branchId !== branch.id;
@@ -313,14 +316,17 @@ function PersonalClock() {
           idempotent: true, message: open ? 'Đã check-out.' : 'Đã check-in.',
           });
         }}><Clock3 size={17}/>{open ? 'Check-out' : 'Check-in'}</button>
-        <button type="button" className="plain" aria-haspopup="dialog" disabled={action.pending || !!otherBranch} onClick={() => {
-          action.clearFeedback(); setFaceNotice(''); setScanning(true);
-        }}><ScanFace size={17} aria-hidden="true"/> {t('Quét mặt chấm công')}</button>
+        {(['in', 'out'] as const).map(direction => <button key={direction} type="button" className="plain" aria-haspopup="dialog"
+          disabled={action.pending || (direction === 'in' ? !!open : !open || !!otherBranch)} onClick={() => {
+            action.clearFeedback(); setFaceNotice(''); setScanning(direction);
+          }}><ScanFace size={17} aria-hidden="true"/> {t(faceClockLabels[direction])}</button>)}
       </div>
     </div>}
     {action.feedback}
     {faceNotice && <p className="success" role="status">{t(faceNotice)}</p>}
-    {scanning && <StaffFaceClock close={() => setScanning(false)} saved={message => { setScanning(false); setFaceNotice(message); }}/>}
+    {scanning && <StaffFaceClock direction={scanning} close={() => setScanning(undefined)} saved={message => {
+      setScanning(undefined); setFaceNotice(message);
+    }}/>}
   </Panel>;
 }
 
@@ -331,14 +337,13 @@ function AttendanceHistory({ management }: { management: boolean }) {
   const [page, setPage] = useState(1);
   const [closing, setClosing] = useState<Attendance>();
   const [checkingIn, setCheckingIn] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState<FaceDirection>();
   const [faceNotice, setFaceNotice] = useState('');
   const query = useData<Attendance[]>(`/staff-attendance?day=${day}&view=${management ? 'branch' : 'mine'}&page=${page}`, 10000);
   return <Panel title={management ? `Chấm công chi nhánh · ${branch.name}` : t("Lịch sử chấm công của tôi")} action={management &&
     <div className="actions member-face-actions">
-      <button type="button" className="plain" aria-haspopup="dialog" onClick={() => { setFaceNotice(''); setScanning(true); }}>
-        <ScanFace size={17} aria-hidden="true"/> {t('Quét mặt chấm công nhân viên')}
-      </button>
+      {(['in', 'out'] as const).map(direction => <button key={direction} type="button" className="plain" aria-haspopup="dialog"
+        onClick={() => { setFaceNotice(''); setScanning(direction); }}><ScanFace size={17} aria-hidden="true"/> {t(faceClockLabels[direction])}</button>)}
       <button type="button" className="button" onClick={() => setCheckingIn(true)}><Clock3 size={17}/> {t("Check-in nhân viên")}</button>
     </div>}>
     {faceNotice && <p className="success" role="status">{t(faceNotice)}</p>}
@@ -363,24 +368,39 @@ function AttendanceHistory({ management }: { management: boolean }) {
       setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setCheckingIn(false);
     }}/>}
     {closing && <CloseAttendance item={closing} close={() => setClosing(undefined)}/>}
-    {scanning && <StaffFaceClock management close={() => setScanning(false)} saved={message => {
-      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setScanning(false); setFaceNotice(message);
+    {scanning && <StaffFaceClock management direction={scanning} close={() => setScanning(undefined)} saved={message => {
+      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setScanning(undefined); setFaceNotice(message);
     }}/>}
   </Panel>;
 }
 
-function StaffFaceClock({ management = false, close, saved }: { management?: boolean; close: () => void; saved: (message: string) => void }) {
+function StaffFaceClock({ management = false, direction, close, saved }: {
+  management?: boolean; direction: FaceDirection; close: () => void; saved: (message: string) => void;
+}) {
   const { t } = useLanguage();
   const { branch } = useBusiness();
   const action = useAction();
   const [search, setSearch] = useState('');
   const [employeeId, setEmployeeId] = useState('');
+  const [changingPhoto, setChangingPhoto] = useState(false);
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, management);
   const selected = !management || !!employeeId;
   const clock = useData<ClockStatus>(`/staff-clock${employeeId ? `?employeeId=${employeeId}` : ''}`, 10000, selected);
-  const { open, branchName, photoVersion } = (selected ? clock.data : undefined) ?? {};
+  const { open, branchName, photoVersion, canSetPhoto } = (selected ? clock.data : undefined) ?? {};
+  const checkout = direction === 'out';
   const otherBranch = open && open.branchId !== branch.id;
-  return <BusinessDialog title={t(management ? 'Quét mặt chấm công nhân viên' : 'Quét mặt chấm công')} close={close}
+  const wrongDirection = checkout ? !open : !!open;
+  const showPhotoForm = !management && canSetPhoto && (!photoVersion || changingPhoto);
+  const clockReady = selected && clock.isSuccess;
+  let notice = '';
+  if (otherBranch) notice = 'Chọn chi nhánh đã check-in để check-out.';
+  else if (wrongDirection) notice = checkout ? 'Chưa có ca đang mở để check-out.' : 'Ca đang mở. Hãy quét mặt check-out khi ra ca.';
+  else if (!photoVersion && !showPhotoForm) {
+    notice = employees.data?.find(employee => employee.id === employeeId)?.role === 'OWNER' ?
+      'Chủ doanh nghiệp có thể lưu ảnh đại diện trong mục Chấm công của tôi.' :
+      'Hãy lưu ảnh đại diện có khuôn mặt rõ trong Hồ sơ nhân viên để chấm công bằng camera.';
+  }
+  return <BusinessDialog title={t(faceClockLabels[direction])} close={close}
     pending={action.pending} className="member-face-dialog">
     {management && <>
       <label>{t('Tìm nhân viên')}<input type="search" maxLength={120} value={search} disabled={action.pending}
@@ -393,17 +413,27 @@ function StaffFaceClock({ management = false, close, saved }: { management?: boo
       </select></label>
     </>}
     {selected && <State query={clock}/>}
-    {otherBranch ? <p className="notice">{t('Chọn chi nhánh đã check-in để check-out.')} {branchName}</p> :
-      selected && clock.isSuccess && (photoVersion ? <>
-        <p className="muted">{t(open ? 'Đang trong ca. Quét mặt để check-out.' : 'Quét mặt để check-in vào ca.')}</p>
-        <FaceCheckPanel key={`${employeeId}:${photoVersion}:${open?.id ?? ''}`} photoLabel="Ảnh đại diện nhân viên" photoVersion={photoVersion}
-          photoPath={management ? `/staff/${employeeId}/avatar` : '/staff-clock/photo'}
-          confirmLabel={open ? 'Xác nhận check-out' : 'Xác nhận check-in'} pending={action.pending} confirm={async () => {
-            const response = await action.send<Attendance>(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in',
-              { photoVersion, ...(management && { employeeId }) }, { idempotent: true });
-            if (response) saved(open ? 'Đã check-out.' : 'Đã check-in.');
-          }}/>
-      </> : <p className="notice">{t('Hãy lưu ảnh đại diện có khuôn mặt rõ trong Hồ sơ nhân viên để chấm công bằng camera.')}</p>)}
+    {clockReady && notice && <p className="notice">{t(notice)} {otherBranch && branchName}</p>}
+    {clockReady && !notice && showPhotoForm && <StaffOwnPhoto replacing={!!photoVersion} pending={action.pending}
+      cancel={() => setChangingPhoto(false)} save={async image => {
+        const form = new FormData();
+        form.set('image', image);
+        const response = await action.send('/staff-clock/photo', form, { message: 'Đã lưu ảnh đại diện.' });
+        if (response) setChangingPhoto(false);
+      }}/>}
+    {clockReady && !notice && !showPhotoForm && photoVersion && <>
+      <p className="muted">{t(checkout ? 'Đang trong ca. Quét mặt để check-out.' : 'Quét mặt để check-in vào ca.')}</p>
+      <FaceCheckPanel key={`${employeeId}:${photoVersion}:${open?.id ?? ''}`} photoLabel="Ảnh đại diện nhân viên" photoVersion={photoVersion}
+        photoPath={management ? `/staff/${employeeId}/avatar` : '/staff-clock/photo'}
+        confirmLabel={checkout ? 'Xác nhận check-out' : 'Xác nhận check-in'} pending={action.pending} stopOnMatch confirm={async () => {
+          if (checkout && !open) return;
+          const response = await action.send<Attendance>(checkout && open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in',
+            { photoVersion, ...(management && { employeeId }) }, { idempotent: true });
+          if (response) saved(checkout ? 'Đã check-out.' : 'Đã check-in.');
+        }}/>
+      {!management && canSetPhoto && <button type="button" className="plain" disabled={action.pending}
+        onClick={() => { action.clearFeedback(); setChangingPhoto(true); }}>{t('Thay ảnh đại diện')}</button>}
+    </>}
     {action.feedback}
   </BusinessDialog>;
 }

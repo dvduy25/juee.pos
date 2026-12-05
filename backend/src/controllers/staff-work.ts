@@ -1,18 +1,20 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, Param, Patch,
-  Post, Query, Req } from '@nestjs/common';
+  Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, logChange, type Scope } from '../middleware/business-access';
-import { Branch, StaffAttendance, StaffSchedule, staffShiftKinds } from '../models';
+import { Branch, Membership, StaffAttendance, StaffSchedule, staffShiftKinds } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
 import { idempotent } from '../services/sales';
 import { clockIn, clockOut, staffEmployee } from '../services/staff-attendance';
-import { staffAvatarImage } from '../services/staff-identity';
+import { saveStaffIdentity, staffAvatarImage } from '../services/staff-identity';
+import { productImageLimits, readProductImage } from '../services/product-image';
 import { expandStaffShiftRange, expandStaffShifts, staffShiftOnDate, staffShiftStatus } from '../services/staff-shifts';
 import { found } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
@@ -282,7 +284,8 @@ export class StaffWorkController {
     const worker = await staffEmployee(scope, employeeId ?? membership._id);
     const open = await StaffAttendance.findOne({ tenantId: scope.tenantId, membershipId: worker.memberId, status: 'OPEN' }).lean();
     const branch = open && await Branch.findOne({ tenantId: scope.tenantId, _id: open.branchId }).select('name').lean();
-    return { open, branchName: branch?.name, photoVersion: worker.photoVersion };
+    return { open, branchName: branch?.name, photoVersion: worker.photoVersion,
+      canSetPhoto: !employeeId && (!worker.photoVersion || membership.role === 'OWNER') };
   }
 
   @Get('staff-clock/photo')
@@ -290,6 +293,25 @@ export class StaffWorkController {
   async ownPhoto(@Req() req: Request, @Param() route: Route) {
     const { scope, membership } = await access(req, route.tenantId, route.branchId, 'staff.clock');
     return staffAvatarImage(scope.tenantId, membership._id);
+  }
+
+  @Post('staff-clock/photo')
+  @UseInterceptors(FileInterceptor('image', { limits: { ...productImageLimits, fields: 0 } }))
+  async setOwnPhoto(@Req() req: Request, @Param() route: Route, @UploadedFile() file?: { buffer: Buffer }) {
+    verifyOrigin(req);
+    const avatar = readProductImage(file);
+    if (!avatar) throw new BadRequestException('Hãy chọn ảnh đại diện của bạn.');
+    return transaction(async session => {
+      const { scope, membership, actorId } = await access(req, route.tenantId, route.branchId, 'staff.clock', session);
+      const worker = await staffEmployee(scope, membership._id, session);
+      if (worker.photoVersion && membership.role !== 'OWNER') {
+        throw new ForbiddenException('Ảnh đại diện đã có. Hãy nhờ quản lý cập nhật trong Hồ sơ nhân viên.');
+      }
+      await saveStaffIdentity(scope, membership._id, { avatar, documents: [] }, session);
+      await Membership.updateOne({ _id: membership._id, tenantId: scope.tenantId }, { $set: { staffAvatarVersion: avatar.version } }, { session });
+      await logChange(scope, actorId, 'STAFF_UPDATE_OWN_AVATAR', membership._id, session);
+      return { photoVersion: avatar.version };
+    });
   }
 
   @Post('staff-clock/check-in')

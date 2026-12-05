@@ -1,14 +1,17 @@
 import { ConflictException } from '@nestjs/common';
 import type { ClientSession, Types } from 'mongoose';
 import { logChange, type Scope } from '../middleware/business-access';
-import { Membership, StaffAttendance, StaffSchedule, User, type staffDeviceMethods } from '../models';
+import { Membership, StaffAttendance, StaffIdentity, StaffSchedule, User, type staffDeviceMethods } from '../models';
 import { found, mongoId } from '../utils/db';
 
 export async function staffEmployee(scope: Scope, membershipId: string | Types.ObjectId, session?: ClientSession) {
   const member = found(await Membership.findOne({ tenantId: scope.tenantId, _id: membershipId, disabled: { $ne: true }, archivedAt: null,
     $or: [{ role: 'OWNER' }, { branchIds: scope.branchId }] }).session(session ?? null).lean(), 'Không tìm thấy nhân viên đang làm việc tại chi nhánh.');
   const user = !member.staffName && member.userId ? await User.findById(member.userId).select('name').session(session ?? null).lean() : null;
-  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên', photoVersion: member.staffAvatarVersion ?? undefined };
+  const identity = !member.staffAvatarVersion ? await StaffIdentity.findOne({ tenantId: scope.tenantId, membershipId: member._id })
+    .select('avatar.version').session(session ?? null).lean() : null;
+  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên',
+    photoVersion: member.staffAvatarVersion || identity?.avatar?.version };
 }
 
 type Source = { at: Date; actorId?: string; method: 'MANUAL' | typeof staffDeviceMethods[number]; deviceId?: Types.ObjectId };
