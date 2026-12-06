@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
+import sharp from 'sharp';
 import { connectDatabase } from '../src/config/db';
 import { hotelNoon } from '../src/services/hotel-stays';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
@@ -278,6 +279,27 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
 
     const [restaurant] = await (await request(`/tenants/${restaurantId}/branches`, 'GET', undefined, owner)).json();
     const restaurantBranch = `/tenants/${restaurantId}/branches/${restaurant.id}`;
+    const menuPhotos = `${restaurantBranch}/menu-photos`;
+    const menuUpload = new FormData();
+    const menuBytes = await sharp({ create: { width: 20, height: 30, channels: 3, background: '#993322' } }).png().toBuffer();
+    menuUpload.set('image', new Blob([new Uint8Array(menuBytes)], { type: 'image/png' }), 'menu.png');
+    const menuPhotoKey = { 'Idempotency-Key': randomUUID() };
+    const menuResponse = await request(menuPhotos, 'POST', menuUpload, owner, menuPhotoKey);
+    assert.equal(menuResponse.status, 201);
+    const menuPhoto = await menuResponse.json();
+    assert.deepEqual(await (await request(menuPhotos, 'POST', menuUpload, owner, menuPhotoKey)).json(), menuPhoto);
+    assert.deepEqual(await (await request(menuPhotos, 'GET', undefined, owner)).json(), [menuPhoto]);
+    const menuImage = `${menuPhotos}/${menuPhoto.id}/${menuPhoto.version}`;
+    assert.equal((await request(menuImage)).status, 401);
+    const imageResponse = await request(menuImage, 'GET', undefined, owner);
+    assert.equal(imageResponse.headers.get('content-type'), 'image/webp');
+    assert.equal(Buffer.from(await imageResponse.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
+    const replacedMenu = await (await request(menuImage, 'PATCH', menuUpload, owner)).json();
+    assert.equal(replacedMenu.id, menuPhoto.id);
+    assert.notEqual(replacedMenu.version, menuPhoto.version);
+    assert.equal((await request(menuImage, 'GET', undefined, owner)).status, 404);
+    assert.equal((await request(`${menuPhotos}/${replacedMenu.id}/${replacedMenu.version}`, 'DELETE', undefined, owner)).status, 200);
+    assert.deepEqual(await (await request(menuPhotos, 'GET', undefined, owner)).json(), []);
     const aiScope = { tenantId: new mongoose.Types.ObjectId(restaurantId), branchId: new mongoose.Types.ObjectId(restaurant.id) };
     const rice = await WarehouseItem.insertOne({ ...aiScope, code: 'TEST-RICE', name: 'Gạo thơm', unit: 'kg', onHand: 1000 });
     const otherRice = await WarehouseItem.insertOne({ tenantId: ownerTenant, branchId: primary.id, code: 'TEST-OTHER-RICE',
@@ -628,6 +650,12 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(employeePhotoResponse.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await employeePhotoResponse.arrayBuffer()), avatarFixture);
     assert.equal((await request(employeePhotoPath, 'GET', undefined, staff)).status, 403);
+    const staffGallery = `${secondRoot}/staff-clock/face-gallery`;
+    const gallery = await (await request(staffGallery, 'GET', undefined, delegatedManager)).json();
+    assert.deepEqual(gallery.profiles.find((profile: { id: string }) => profile.id === employeeProfile.id),
+      { id: employeeProfile.id, name: profilePayload.staffName, photoVersion: employeeProfile.staffAvatarVersion });
+    assert.equal((await request(staffGallery, 'GET', undefined, staff)).status, 403);
+    assert.equal((await request(`${branchRoot}/staff-clock/face-gallery`, 'GET', undefined, delegatedManager)).status, 403);
     const staffDocumentPath = `${staffProfiles}/${employeeProfile.id}/documents/${employeeIdentity.documents[0].id}`;
     const verifiedDocument = await request(staffDocumentPath, 'GET', undefined, owner);
     assert.equal(verifiedDocument.status, 200);

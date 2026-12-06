@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Clock3, Coffee, CreditCard, Dumbbell, History, IdCard, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
+import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Clock3, Coffee, CreditCard, Dumbbell, History, IdCard, ImageIcon, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
 import type { Branch, WorkspaceMode } from '@/types/business';
 import { usesMemberships, usesServiceCounter, usesTables } from '@/types/business';
 
@@ -19,6 +19,7 @@ export const navigation = {
   products: { label: 'Sản phẩm', icon: Package, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   categories: { label: 'Danh mục', icon: Tags, roles: ['OWNER', 'MANAGER', 'INVENTORY', 'ACCOUNTANT'] },
   tables: { label: 'Bàn', icon: LayoutGrid, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
+  'menu-photos': { label: 'Xem menu', icon: ImageIcon, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   'table-bookings': { label: 'Khách đặt bàn', icon: CalendarDays, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   kitchen: { label: 'Màn hình bếp', icon: ChefHat, roles: ['OWNER', 'MANAGER', 'KITCHEN', 'WAITER', 'CASHIER'] },
   customers: { label: 'Khách hàng', icon: Users, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
@@ -44,7 +45,7 @@ export const counterSections: Section[] = ['pos', 'orders', 'payments'];
 const serviceCounter: Group = { label: 'Bán hàng hóa', sections: ['pos', 'orders'] };
 const common: Group = { label: 'Quản lý', sections: ['staff-attendance', 'company'] };
 const foodMenus: Group[] = [
-  { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'takeaway', 'kitchen', 'payments'] }, common,
+  { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'menu-photos', 'takeaway', 'kitchen', 'payments'] }, common,
 ];
 const facilityMenus: Group[] = [
   { label: 'Tiếp đón', sections: ['overview', 'members', 'member-classes', 'member-visits', 'table-bookings', 'payments'] }, serviceCounter, common,

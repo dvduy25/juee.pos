@@ -1,22 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Camera } from 'lucide-react';
 import { State } from '@/components/business-ui';
 import { useAction, useBusiness } from '@/hooks/use-business';
+import { useFaceProfiles, useFaceScan, type FaceProfile } from '@/hooks/use-face-scan';
 import { useMemberCamera } from '@/hooks/use-member-camera';
 import { useLanguage } from '@/i18n/language';
-import { captureMemberFace, identifyMemberFace, loadFaceEngine, memberFaceTemplate, type FaceIdentification } from '@/lib/member-face';
-import { api, apiBlob, ApiError } from '@/services/api-client';
+import { api } from '@/services/api-client';
 import { MemberPhoto } from './member-photo';
 import type { Visit } from './members';
 
 type GalleryMember = { id: string; name: string; photoVersion: string };
-type Descriptor = NonNullable<Awaited<ReturnType<typeof memberFaceTemplate>>>;
-type FaceProfile = GalleryMember & { descriptor: Descriptor };
 type Recognition = { profile: FaceProfile; status: 'review' | 'saving' | 'saved' | 'retry' | 'recent' };
-type ScanHint = FaceIdentification<FaceProfile>['status'] | 'waiting';
+type ScanHint = ReturnType<typeof useFaceScan>['hint'];
 const scanHints: Partial<Record<ScanHint, string>> = {
   'no-face': 'Đưa mặt vào giữa khung và nhìn thẳng vào camera.',
   'multiple-faces': 'Mời từng hội viên đứng trước camera để check-in.',
@@ -24,50 +21,17 @@ const scanHints: Partial<Record<ScanHint, string>> = {
   ambiguous: 'Có nhiều ảnh hồ sơ tương tự. Hãy chọn hội viên để xác nhận.',
 };
 
-async function loadTemplate(root: string, member: GalleryMember, signal: AbortSignal) {
-  const url = URL.createObjectURL(await apiBlob(`${root}/members/${member.id}/photo`));
-  try {
-    signal.throwIfAborted();
-    const image = new Image();
-    image.src = url;
-    if (!await image.decode().then(() => true, () => false)) return;
-    signal.throwIfAborted();
-    const frame = captureMemberFace(image);
-    if (frame) return memberFaceTemplate(frame);
-  } finally { URL.revokeObjectURL(url); }
-}
-
 function useFaceGallery(enabled: boolean) {
   const { root } = useBusiness();
-  const known = useRef(new Map<string, { version: string; descriptor?: Descriptor }>());
-  return useQuery({
-    queryKey: ['member-face-gallery', root],
-    enabled, gcTime: 0, refetchInterval: 90_000, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      const profiles: FaceProfile[] = [];
-      const latest = new Map<string, { version: string; descriptor?: Descriptor }>();
-      let [page] = await Promise.all([api<GalleryMember[]>(`${root}/member-face-gallery`), loadFaceEngine()]);
-      for (;;) {
-        signal.throwIfAborted();
-        for (const member of page) {
-          signal.throwIfAborted();
-          const cached = known.current.get(member.id);
-          const descriptor = cached?.version === member.photoVersion ? cached.descriptor : await loadTemplate(root, member, signal).catch(error => {
-            if (!(error instanceof ApiError && error.status === 404)) throw error;
-            return undefined;
-          });
-          const entry = { version: member.photoVersion, descriptor };
-          known.current.set(member.id, entry);
-          latest.set(member.id, entry);
-          if (descriptor) profiles.push({ ...member, descriptor });
-        }
-        if (page.length < 50) break;
-        page = await api<GalleryMember[]>(`${root}/member-face-gallery?after=${page[page.length - 1].id}`);
-      }
+  return useFaceProfiles(['member-face-gallery', root], enabled, async function* (signal) {
+    let after = '';
+    for (;;) {
+      const page = await api<GalleryMember[]>(`${root}/member-face-gallery${after ? `?after=${after}` : ''}`);
       signal.throwIfAborted();
-      known.current = latest;
-      return profiles;
-    },
+      for (const member of page) yield { ...member, photoPath: `${root}/members/${member.id}/photo` };
+      if (page.length < 50) return;
+      after = page[page.length - 1].id;
+    }
   });
 }
 
@@ -77,12 +41,8 @@ export function MemberAutoCheckIn({ paused, onCheckedIn }: { paused: boolean; on
   const action = useAction();
   const gallery = useFaceGallery(!paused);
   const [recognized, setRecognized] = useState<Recognition>();
-  const [hint, setHint] = useState<ScanHint>('waiting');
-  const [scanError, setScanError] = useState(false);
   const saving = useRef(false);
   const recent = useRef(new Map<string, number>());
-  const current = useRef({ profiles: gallery.data, record, clearFeedback: action.clearFeedback });
-  current.current = { profiles: gallery.data, record, clearFeedback: action.clearFeedback };
   const ready = !paused && status === 'ready' && !gallery.error && !!gallery.data?.length;
 
   async function record(profile: FaceProfile) {
@@ -107,7 +67,7 @@ export function MemberAutoCheckIn({ paused, onCheckedIn }: { paused: boolean; on
   }
 
   useEffect(() => {
-    if (paused) stop();
+    if (paused) { stop(); setRecognized(undefined); }
     else start();
     return stop;
   }, [paused, start, stop]);
@@ -127,64 +87,12 @@ export function MemberAutoCheckIn({ paused, onCheckedIn }: { paused: boolean; on
     return () => { closed = true; document.removeEventListener('visibilitychange', keepAwake); void lock?.release().catch(() => undefined); };
   }, [paused, status]);
 
-  useEffect(() => {
-    if (!ready) return;
-    let closed = false;
-    let timer: number;
-    let candidate = '';
-    let missed = 0;
-    let seen = 0;
-    let confident = 0;
-    let stage: 'waiting' | 'review' | 'submitted' = 'waiting';
-    async function scan() {
-      try {
-        const video = preview.current;
-        const profiles = current.current.profiles;
-        if (saving.current || !video?.srcObject || !profiles || document.visibilityState !== 'visible') return;
-        const stream = video.srcObject;
-        const frame = captureMemberFace(video);
-        if (!frame) return;
-        const match = await identifyMemberFace(frame, profiles);
-        if (closed || video.srcObject !== stream || profiles !== current.current.profiles) return;
-        setScanError(false);
-        if (!('profile' in match)) {
-          setHint(match.status);
-          if (match.status === 'multiple-faces' || match.status === 'ambiguous' || ++missed >= 2) {
-            candidate = '';
-            seen = confident = 0;
-            stage = 'waiting';
-            setRecognized(undefined);
-          }
-          return;
-        }
-        missed = 0;
-        setHint(match.status);
-        if (candidate !== match.profile.id) {
-          candidate = match.profile.id;
-          seen = confident = 0;
-          stage = 'waiting';
-          setRecognized(undefined);
-          current.current.clearFeedback();
-        }
-        seen++;
-        if (match.status === 'match') confident++;
-        else confident = 0;
-        if (confident >= 2 && stage !== 'submitted') {
-          stage = 'submitted';
-          void current.current.record(match.profile);
-        } else if (seen >= 2 && stage === 'waiting') {
-          stage = 'review';
-          setRecognized({ profile: match.profile, status: 'review' });
-        }
-      } catch {
-        if (!closed) setScanError(true);
-      } finally {
-        if (!closed) timer = window.setTimeout(scan, candidate && stage !== 'submitted' ? 120 : 280);
-      }
-    }
-    void scan();
-    return () => { closed = true; window.clearTimeout(timer); setRecognized(undefined); setHint('waiting'); };
-  }, [preview, ready]);
+  const { hint, failed: scanError } = useFaceScan({
+    preview, ready, profiles: gallery.data, busy: () => saving.current,
+    reset: changed => { setRecognized(undefined); if (changed) action.clearFeedback(); },
+    review: profile => setRecognized({ profile, status: 'review' }),
+    match: profile => void record(profile),
+  });
 
   return <div className="member-auto-check-in">
     <div className="member-face-image member-photo-camera-preview">

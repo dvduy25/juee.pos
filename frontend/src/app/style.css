@@ -712,6 +712,21 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .member-avatar-portrait { position: relative; justify-self: center; width: min(100%, 340px); height: auto; aspect-ratio: 4 / 5; max-height: 56dvh; border-radius: 12px; background: var(--surface); }
 .member-avatar-portrait img { position: absolute; inset: 0; object-fit: contain; }
 .business-dialog.member-face-dialog { width: min(calc(100% - 24px), 650px); }
+.business-dialog.menu-photo-dialog { width: min(calc(100% - 24px), 960px); }
+.menu-photo-viewer { display: grid; gap: 10px; min-width: 0; }
+.menu-photo-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.menu-photo-controls .actions { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.menu-photo-frame { overflow: auto; max-height: min(72dvh, 900px); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.menu-photo-picture { display: grid; place-items: center; min-width: 0; }
+.menu-photo-frame img { display: block; max-width: 100%; max-height: min(68dvh, 860px); object-fit: contain; }
+.menu-photo-zoom .menu-photo-picture { min-width: 820px; }
+.menu-photo-zoom img { width: 100%; max-height: none; }
+.menu-photo-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0; }
+.menu-photo-library li { display: grid; gap: 6px; min-width: 0; }
+.menu-photo-library .actions { flex-wrap: wrap; }
+.menu-photo-thumbnail.plain { display: block; width: 100%; padding: 0; overflow: hidden; }
+.menu-photo-thumbnail .menu-photo-picture { width: 100%; aspect-ratio: 4 / 3; background: var(--tint); }
+.menu-photo-thumbnail img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .member-face-candidates { display: grid; gap: 6px; max-height: min(360px, 48dvh); overflow: auto; }
 .member-face-previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(6px, 2vw, 14px); }
 .member-face-previews figure { display: grid; gap: 6px; margin: 0; text-align: center; }

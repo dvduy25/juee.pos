@@ -22,6 +22,7 @@ import { salePrice } from '@/lib/sale-price';
 import { tableMenuHref, tableState, takeawayMenuHref, usesServiceCounter, usesTables, type BuffetSection, type DiningSession, type TableResponse } from '@/types/business';
 import { TableOrders, TableService, TakeawayOrderDetail, TakeawayQueue } from './sales';
 import { dashboardHref } from './navigation';
+import { MenuPhotosButton } from './menu-photos';
 import { RetailDiscountCode, useRetailDiscount } from './retail-promotions';
 import { AutoPrintSwitch, printPaidReceipt } from './receipt-print';
 import { CashTender } from './cash-tender';
@@ -300,6 +301,7 @@ function Counter({ productType, initialTable, expectedSession, takeaway }: {
         value={q} onChange={event => { setQ(event.target.value); resetResults(); }} maxLength={100} autoComplete="off"/></label>
       {categorySelect}
     </div>
+    {food && <MenuPhotosButton/>}
     {cartLink}
   </div>;
   const catalog = <Panel className="pos-catalog no-print" title={food ? t("Thực đơn") : t("Chọn sản phẩm")} action={toolbar}>

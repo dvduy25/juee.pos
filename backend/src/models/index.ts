@@ -87,6 +87,12 @@ const branches = new Schema({
 branches.index({ tenantId: 1, bookingSlug: 1 }, bookingSlugIndex);
 export const Branch = model('Branch', branches);
 
+const branchMenuPhotos = new Schema({ tenantId: id, branchId: id, version: text,
+  bytes: { type: Buffer, required: true, select: false },
+}, { timestamps: true });
+branchMenuPhotos.index({ tenantId: 1, branchId: 1, createdAt: 1, _id: 1 });
+export const BranchMenuPhoto = model('BranchMenuPhoto', branchMenuPhotos);
+
 export const bookingRequestStates = ['PENDING', 'CONFIRMED', 'DECLINED'] as const;
 const bookingRequests = new Schema({
   tenantId: id, branchId: id, guestName: text, phone: text, startsAt: { type: Date, required: true }, endsAt: Date,

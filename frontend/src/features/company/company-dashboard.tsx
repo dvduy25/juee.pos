@@ -21,6 +21,7 @@ import { TicketTypes } from './ticket-types';
 import { BuffetSettings, TableSettings } from './table-settings';
 import { MemberCheckInManagement, MemberPlans } from './member-settings';
 import { HotelSettings } from './hotel-settings';
+import { MenuPhotoSettings } from './menu-photo-settings';
 import { CancellationHistory } from './cancellations';
 import { companySection } from './navigation';
 import type { AiDocumentKind } from './inventory-ai';
@@ -78,6 +79,7 @@ export function CompanyDashboard({ requested }: { requested?: string }) {
     {current === 'booking-requests' && <BookingRequests key={branch.id}/>}
     {current === 'products' && <RetailCatalog key={branch.id}/>}
     {current === 'menu' && <div className="company-catalog">
+      <MenuPhotoSettings key={branch.id}/>
       <p className="muted">{t("Thực đơn dùng chung trong doanh nghiệp. Định lượng nguyên liệu, giá riêng và tình trạng bán áp dụng tại")} <strong>{branch.name}</strong>.</p>
       <Catalog type="FOOD"/>
     </div>}

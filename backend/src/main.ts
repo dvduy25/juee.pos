@@ -17,6 +17,7 @@ import { syncServicePlans } from './services/service-plan-catalog';
 import { connectDatabase, ensureRegistrationPhones, verifyProductionIndexes } from './config/db';
 import { jsonTransform } from './utils/db';
 import { CatalogController, ProductImagesController } from './controllers/catalog';
+import { MenuPhotosController } from './controllers/menu-photos';
 import { SalesController } from './controllers/sales';
 import { GuestController, RestaurantController } from './controllers/restaurant';
 import { PaymentWebhookController } from './controllers/payment-webhook';
@@ -31,7 +32,7 @@ import { TaxDeclarationsController } from './controllers/tax-declarations';
 import { HotelController } from './controllers/hotel';
 import { TicketsController } from './controllers/tickets';
 import { BookingRequestsController, PublicBookingsController } from './controllers/bookings';
-import { BookingRequest, BranchProductStock, IngredientShortage } from './models';
+import { BookingRequest, BranchMenuPhoto, BranchProductStock, IngredientShortage } from './models';
 import { StaffWorkController } from './controllers/staff-work';
 import { StaffDeviceController } from './controllers/staff-devices';
 import { PayrollController } from './controllers/payroll';
@@ -79,7 +80,7 @@ class PublicPlansController {
   published() { return publishedPlans(); }
 }
 
-@Module({ controllers: [HealthController, AuthController, AdminAuthController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
+@Module({ controllers: [HealthController, AuthController, AdminAuthController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
 class AppModule {}
 
 async function main() {
@@ -129,7 +130,7 @@ async function main() {
   await connectDatabase();
   await ensureRegistrationPhones();
   await ensureBookingAddresses();
-  await Promise.all([BookingRequest.createIndexes(), BranchProductStock.createIndexes(), IngredientShortage.createIndexes()]);
+  await Promise.all([BookingRequest.createIndexes(), BranchMenuPhoto.createIndexes(), BranchProductStock.createIndexes(), IngredientShortage.createIndexes()]);
   if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
   else if (googleConfig()) await verifyProductionIndexes(['User']);
   if (subscriptionPayments) await verifyProductionIndexes(['SaaSCheckout', 'SaaSInvoice', 'IncomingTransfer']);

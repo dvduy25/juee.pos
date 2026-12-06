@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, logChange, type Scope } from '../middleware/business-access';
-import { Branch, Membership, StaffAttendance, StaffSchedule, staffShiftKinds } from '../models';
+import { Branch, Membership, StaffAttendance, StaffIdentity, StaffSchedule, User, staffShiftKinds } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
@@ -16,7 +16,7 @@ import { clockIn, clockOut, staffEmployee } from '../services/staff-attendance';
 import { saveStaffIdentity, staffAvatarImage } from '../services/staff-identity';
 import { productImageLimits, readProductImage } from '../services/product-image';
 import { expandStaffShiftRange, expandStaffShifts, staffShiftOnDate, staffShiftStatus } from '../services/staff-shifts';
-import { found } from '../utils/db';
+import { found, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
 import { pageSchema } from '../validators/sales';
 
@@ -284,8 +284,34 @@ export class StaffWorkController {
     const worker = await staffEmployee(scope, employeeId ?? membership._id);
     const open = await StaffAttendance.findOne({ tenantId: scope.tenantId, membershipId: worker.memberId, status: 'OPEN' }).lean();
     const branch = open && await Branch.findOne({ tenantId: scope.tenantId, _id: open.branchId }).select('name').lean();
-    return { open, branchName: branch?.name, photoVersion: worker.photoVersion,
+    return { open, branchName: branch?.name, staffName: worker.staffName, photoVersion: worker.photoVersion,
       canSetPhoto: !employeeId && (!worker.photoVersion || membership.role === 'OWNER') };
+  }
+
+  @Get('staff-clock/face-gallery')
+  @Header('Cache-Control', 'private, no-store')
+  async faceGallery(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
+    const { after } = read(z.object({ after: objectId.optional() }), query);
+    const { scope, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule');
+    const staff = await Membership.find({ tenantId: scope.tenantId, disabled: { $ne: true }, archivedAt: null,
+      ...(membership.role === 'OWNER' ? { $or: [{ branchIds: scope.branchId }, { role: 'OWNER' }] } : { branchIds: scope.branchId }),
+      ...(after && { _id: { $gt: mongoId(after) } }),
+    }).select('staffName staffAvatarVersion userId').sort('_id').limit(50).lean();
+    const [identities, users] = await Promise.all([
+      StaffIdentity.find({ tenantId: scope.tenantId, membershipId: { $in: staff.filter(item => !item.staffAvatarVersion).map(item => item._id) } })
+        .select('membershipId avatar.version').lean(),
+      User.find({ _id: { $in: staff.flatMap(item => !item.staffName && item.userId ? [item.userId] : []) } }).select('name').lean(),
+    ]);
+    const photos = new Map(identities.map(item => [String(item.membershipId), item.avatar?.version]));
+    const names = new Map(users.map(item => [String(item._id), item.name]));
+    return {
+      profiles: staff.flatMap(item => {
+        const id = String(item._id);
+        const photoVersion = item.staffAvatarVersion || photos.get(id);
+        return photoVersion ? [{ id, name: item.staffName ?? names.get(String(item.userId)) ?? 'Nhân viên', photoVersion }] : [];
+      }),
+      after: staff.length === 50 ? String(staff[staff.length - 1]._id) : undefined,
+    };
   }
 
   @Get('staff-clock/photo')

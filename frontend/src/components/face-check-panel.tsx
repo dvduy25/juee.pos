@@ -16,14 +16,13 @@ const scanErrors = {
   ...faceFrameMessages,
 } as const;
 
-export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLabel, pending, confirm, stopOnMatch = false }: {
+export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLabel, pending, confirm }: {
   photoPath: string; photoVersion: string; photoLabel: string; confirmLabel: string; pending: boolean; confirm: () => Promise<void>;
-  stopOnMatch?: boolean;
 }) {
   const { t } = useLanguage();
   const { root } = useBusiness();
   const reference = useRef<HTMLImageElement>(null);
-  const { preview, active, status, start, stop } = useMemberCamera();
+  const { preview, active, status, start } = useMemberCamera();
   const photo = useQuery({ queryKey: ['face-photo', root, photoPath, photoVersion],
     queryFn: () => apiBlob(`${root}${photoPath}`), gcTime: 0 });
   const [photoUrl, setPhotoUrl] = useState('');
@@ -33,8 +32,7 @@ export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLab
   const [scanning, setScanning] = useState(false);
   const [matched, setMatched] = useState(false);
   const ready = status === 'ready';
-  const cameraStopped = stopOnMatch && matched && !active;
-  const canConfirm = matched && (ready || cameraStopped);
+  const canConfirm = matched && ready;
 
   useEffect(() => {
     if (!photo.data) return;
@@ -59,10 +57,7 @@ export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLab
       if (!enrolled || !frame) throw new Error('Face images unavailable');
       const result = await compareMemberFace(enrolled, frame);
       if (preview.current?.srcObject !== stream || reference.current?.src !== photoSource) return;
-      if (result === 'match') {
-        setMatched(true);
-        if (stopOnMatch) stop();
-      }
+      if (result === 'match') setMatched(true);
       else setScanError(scanErrors[result]);
     } catch {
       setScanError('Chưa thể đối chiếu khuôn mặt. Hãy thử quét lại.');
@@ -79,7 +74,7 @@ export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLab
       <figure><div className="member-face-image">
         <video ref={preview} autoPlay muted playsInline aria-hidden="true" hidden={!active}/>
         {!ready && <Camera size={32} aria-hidden="true"/>}
-      </div><figcaption>{t(cameraStopped ? 'Camera đã tắt' : 'Camera trực tiếp')}</figcaption></figure>
+      </div><figcaption>{t('Camera trực tiếp')}</figcaption></figure>
     </div>
     <State query={photo}/>
     {photoError && <p className="error" role="alert">{t('Không đọc được ảnh hồ sơ.')}</p>}
@@ -88,9 +83,9 @@ export function FaceCheckPanel({ photoPath, photoVersion, photoLabel, confirmLab
     {scanning && <p className="muted" role="status">{t('Đang đối chiếu khuôn mặt…')}</p>}
     {canConfirm && <p className="success" role="status">{t('Khuôn mặt khớp với ảnh hồ sơ.')}</p>}
     <div className="actions member-face-actions">
-      {!ready ? <button type="button" className={cameraStopped ? 'plain' : 'button'} disabled={active || !photoReady || pending} onClick={() => {
+      {!ready ? <button type="button" className="button" disabled={active || !photoReady || pending} onClick={() => {
         setScanError(''); setMatched(false); start();
-      }}><Camera size={17} aria-hidden="true"/> {t(cameraStopped ? 'Quét lại' : active ? 'Đang mở camera…' : 'Mở camera')}</button>
+      }}><Camera size={17} aria-hidden="true"/> {t(active ? 'Đang mở camera…' : 'Mở camera')}</button>
       : <button type="button" className={matched ? 'plain' : 'button'} disabled={scanning || !photoReady || pending} onClick={() => void scan()}>
         <ScanFace size={17} aria-hidden="true"/> {t(matched || scanError ? 'Quét lại' : 'Quét mặt')}</button>}
       {canConfirm && <button type="button" className="button" disabled={pending || scanning || !photoReady}
