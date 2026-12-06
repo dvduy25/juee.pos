@@ -13,8 +13,9 @@ export function BusinessDialog({ title, close, children, pending = false, closeL
     const element = dialog.current;
     if (element && !element.open) element.showModal();
   }, []);
-  return <dialog ref={dialog} className={`card business-dialog ${className}`} aria-labelledby={heading} onClose={close}
-    onCancel={event => { if (pending) event.preventDefault(); }}>
+  return <dialog ref={dialog} className={`card business-dialog ${className}`} aria-labelledby={heading}
+    onClose={event => { if (event.target === event.currentTarget) close(); }}
+    onCancel={event => { if (event.target === event.currentTarget && pending) event.preventDefault(); }}>
     <header className="desk-section-header"><h2 id={heading}>{title}</h2>
       <button type="button" className="plain" onClick={() => dialog.current?.close()} disabled={pending}>{t(closeLabel)}</button></header>
     {children}
