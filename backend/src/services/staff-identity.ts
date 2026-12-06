@@ -11,8 +11,9 @@ export const staffUploadFields = [{ name: 'avatar', maxCount: 1 }, { name: 'docu
 export const staffUploadOptions = { limits: { ...productImageLimits, files: maxDocuments + 1, fieldSize: 16_384 } };
 export type StaffFiles = { avatar?: { buffer: Buffer }[]; documents?: { buffer: Buffer; originalname: string }[] };
 
-export async function staffAvatarImage(tenantId: Types.ObjectId, membershipId: Types.ObjectId) {
-  const record = await StaffIdentity.findOne({ tenantId, membershipId }).select('avatar.contentType +avatar.bytes');
+export async function staffAvatarImage(tenantId: Types.ObjectId, membershipId: Types.ObjectId, version?: string) {
+  const record = await StaffIdentity.findOne({ tenantId, membershipId, ...(version && { 'avatar.version': version }) })
+    .select('avatar.contentType +avatar.bytes');
   const avatar = found(record?.avatar, 'Hồ sơ chưa có ảnh đại diện.');
   return new StreamableFile(avatar.bytes, { type: avatar.contentType, length: avatar.bytes.length });
 }

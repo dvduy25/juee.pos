@@ -10,8 +10,10 @@ import { maskAccountEmail, submit, value } from '@/lib/format';
 import { roleNames } from '@/features/dashboard/navigation';
 import type { Branch } from '@/types/business';
 import { StaffAvatar, StaffIdentityFields, useStaffIdentity } from './staff-identity';
+import { OwnStaffPortrait } from './staff-own-photo';
 
-export type Employee = { id: string; role: string; branchIds: string[]; disabled?: boolean;
+export const staffScheduleLabels = { FIXED: 'Ca cố định', FLEXIBLE: 'Ca không cố định' } as const;
+export type Employee = { id: string; role: string; branchIds: string[]; disabled?: boolean; scheduleType?: keyof typeof staffScheduleLabels;
   canResetPassword?: boolean;
   canEditProfile?: boolean;
   staffAvatarVersion?: string;
@@ -38,6 +40,7 @@ export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
     ...(owner && !coaches ? { accountActions: 'true' } : {}) });
   const employees = useData<Employee[]>(`/staff?${params}`);
   return <Panel title={coaches ? t("Danh sách huấn luyện viên") : t("Danh sách nhân viên")} action={canEdit && <div className="actions">
+    {!coaches && <OwnStaffPortrait/>}
     {owner && !coaches && <button type="button" className="plain" onClick={() => { setNotice(''); setEditor('manager'); }}><Plus size={17}/> {t("Thêm quản lý")}</button>}
     <button type="button" className="button" onClick={() => { setNotice(''); setEditor('new'); }}>
       <Plus size={17}/>{coaches ? t("Thêm huấn luyện viên") : t("Thêm nhân viên")}
@@ -65,6 +68,7 @@ export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
       </div></div>
       <div className="actions business-filters">
         <span className="badge">{roleNames[item.role] ?? item.role}</span>
+        {item.scheduleType && <span className="badge">{t(staffScheduleLabels[item.scheduleType])}</span>}
         {item.disabled && <span className="badge warning">{t("Đã ngừng hoạt động")}</span>}
         {item.role === 'MANAGER' && item.user?.locked && <span className="badge warning">{t("Tài khoản bị khóa")}</span>}
         {(owner || item.canEditProfile) && item.role !== 'OWNER' && <>
@@ -105,6 +109,7 @@ function StaffForm({ employee, initialRole, close, saved }: {
   const [createAccount, setCreateAccount] = useState(true);
   const [role, setRole] = useState(employee?.role ?? initialRole);
   const [notice, setNotice] = useState('');
+  const [avatar, setAvatar] = useState<File>();
   const identity = useStaffIdentity(employee?.id);
   const needsAccount = role === 'MANAGER' && !employee?.user;
   const requiresIdentity = !employee || (role === 'MANAGER' && employee.role !== 'MANAGER');
@@ -119,7 +124,6 @@ function StaffForm({ employee, initialRole, close, saved }: {
       setNotice('');
       const branchIds = form.getAll('branch');
       if (!branchIds.length) { setNotice('Hãy chọn ít nhất một chi nhánh.'); return; }
-      const avatar = form.get('avatar');
       const documents = form.getAll('documents').filter((file): file is File => file instanceof File && !!file.size);
       const removals = form.getAll('removeDocumentId');
       const uploads = avatar instanceof File && avatar.size ? [avatar, ...documents] : documents;
@@ -130,7 +134,9 @@ function StaffForm({ employee, initialRole, close, saved }: {
         setNotice('Mỗi ảnh tối đa 4 MB và tổng ảnh mỗi lần lưu tối đa 8 MB.'); return;
       }
       const staffName = value(form, 'staffName');
+      const scheduleType = value(form, 'scheduleType');
       const profile = { role, branchIds, staffName: staffName || null, phone: value(form, 'phone') || null,
+        ...(scheduleType && { scheduleType }),
         position: value(form, 'position') || null, specialty: value(form, 'specialty') || null, certifications: value(form, 'certifications') || null };
       const credentials = needsAccount ? { email: value(form, 'email'), ...(createAccount &&
         { account: { name: staffName, password: String(form.get('password') ?? '') } }) } : {};
@@ -162,13 +168,18 @@ function StaffForm({ employee, initialRole, close, saved }: {
         {Object.entries(roleNames).filter(([key]) => key !== 'OWNER' && (key !== 'MANAGER' || actorRole === 'OWNER'))
           .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label><label>{t("Chức vụ")}<input name="position" maxLength={120} defaultValue={employee?.position ?? ''} placeholder={t("Ví dụ: Trưởng ca")}/></label></div>
+      <label>{t('Kiểu lịch làm việc')}<select name="scheduleType" required={!employee}
+        defaultValue={employee ? employee.scheduleType ?? '' : 'FLEXIBLE'}>
+        {employee && !employee.scheduleType && <option value="">{t('Chưa phân loại')}</option>}
+        {Object.entries(staffScheduleLabels).map(([key, name]) => <option key={key} value={key}>{t(name)}</option>)}
+      </select></label>
       {role === 'COACH' && <div className="columns">
         <label>{t("Chuyên môn")}<input name="specialty" maxLength={200} defaultValue={employee?.specialty ?? ''}/></label>
         <label>{t("Chứng chỉ")}<input name="certifications" maxLength={300} defaultValue={employee?.certifications ?? ''}/></label>
       </div>}
       {employee && <State query={identity}/>}
       {(!employee || identity.data) && <StaffIdentityFields id={employee?.id} version={employee?.staffAvatarVersion}
-        identity={identity.data} required={requiresIdentity}/>}
+        identity={identity.data} required={requiresIdentity} avatar={avatar} setAvatar={setAvatar} pending={action.pending}/>}
       <BranchAssignments branches={branches} selected={employee?.branchIds ?? [branch.id]}
         label={role === 'MANAGER' ? t("Cửa hàng và chi nhánh được phép vào") : t("Chi nhánh làm việc")}/>
       {employee && <label className="check"><input type="checkbox" name="disabled" defaultChecked={employee.disabled}/> {t("Ngừng hoạt động tại doanh nghiệp")}</label>}

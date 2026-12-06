@@ -20,7 +20,7 @@ import { signupNeedsVerification } from '../src/services/account-email';
 import { platformSubscriptionFilter, platformSubscriptionState } from '../src/services/platform-subscriptions';
 import { summarizeExpenses } from '../src/services/operating-expenses';
 import { calculatePayroll } from '../src/services/payroll';
-import { expandStaffShiftRange, expandStaffShifts, staffShiftOnDate, staffShiftStatus } from '../src/services/staff-shifts';
+import { expandStaffShiftRange, expandStaffShifts, expandStaffWeeklyRange, isSameStaffWeek, staffShiftOnDate, staffShiftStatus } from '../src/services/staff-shifts';
 import { resolveStaffPunch } from '../src/services/staff-attendance';
 import { requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../src/services/table-checkout';
 import { retailAmounts, roundedMoney } from '../src/services/retail';
@@ -562,7 +562,7 @@ test('expense totals include saved categories and classify existing manual entri
 test('hourly payroll uses effective rates and separates after-shift time from paid regular minutes', () => {
   const at = (time: string) => new Date(`2026-11-12T${time}:00+07:00`);
   const scheduled = { _id: 'first', scheduleId: 'shift', scheduledStartsAt: at('08:00'), scheduledEndsAt: at('16:00'),
-    checkedInAt: at('07:42'), checkedOutAt: at('17:30'), status: 'CLOSED' };
+    checkedInAt: at('07:42'), checkedOutAt: at('17:30'), status: 'CLOSED', overtimeApproved: true };
   const extra = { _id: 'second', checkedInAt: at('18:00'), checkedOutAt: at('18:45'), status: 'CLOSED' };
   const rates = [{ effectiveOn: '2026-11-13', unit: 'HOUR', rate: 30000, overtimeRate: 50000 },
     { effectiveOn: '2026-11-01', unit: 'HOUR', rate: 25000, overtimeRate: 40000 }] as const;
@@ -573,12 +573,15 @@ test('hourly payroll uses effective rates and separates after-shift time from pa
   assert.equal(result.overtimeAmount, 60000);
   assert.equal(result.amount, 278750);
   assert.equal(calculatePayroll([extra, scheduled], [...rates], at('20:00')).revision, result.revision);
+  const unapproved = calculatePayroll([{ ...scheduled, overtimeApproved: undefined }, extra], [...rates], at('20:00'));
+  assert.deepEqual([unapproved.regularMinutes, unapproved.overtimeMinutes, unapproved.unapprovedOvertimeMinutes, unapproved.amount],
+    [525, 0, 90, 218750]);
 });
 
 test('shift payroll combines split attendance, counts overnight overtime and never includes paid or unfinished shifts', () => {
   const at = (day: number, time: string) => new Date(`2026-11-${day}T${time}:00+07:00`);
   const first = { _id: '1', scheduleId: 'night', scheduledStartsAt: at(12, '22:00'), scheduledEndsAt: at(13, '06:00'),
-    checkedInAt: at(12, '22:15'), checkedOutAt: at(13, '01:00'), status: 'CLOSED' };
+    checkedInAt: at(12, '22:15'), checkedOutAt: at(13, '01:00'), status: 'CLOSED', overtimeApproved: true };
   const second = { ...first, _id: '2', checkedInAt: at(13, '01:30'), checkedOutAt: at(13, '06:20') };
   const noShift = { _id: '3', checkedInAt: at(13, '08:00'), checkedOutAt: at(13, '10:00'), status: 'CLOSED' };
   const paid = { ...first, _id: '4', scheduleId: 'paid', payrollPaymentId: 'payment' };
@@ -595,13 +598,17 @@ test('shift payroll combines split attendance, counts overnight overtime and nev
 test('configurable shift hours prorate short shifts and separate excess time as overtime', () => {
   const at = (time: string) => new Date(`2026-11-12T${time}:00+07:00`);
   const record = { _id: 'first', scheduleId: 'morning', scheduledStartsAt: at('08:00'), scheduledEndsAt: at('16:00'),
-    checkedInAt: at('07:45'), checkedOutAt: at('12:00'), status: 'CLOSED' };
+    checkedInAt: at('07:45'), checkedOutAt: at('12:00'), status: 'CLOSED', overtimeApproved: true };
   const rate = { effectiveOn: '2026-11-01', unit: 'SHIFT' as const, rate: 320000, overtimeRate: 60000, shiftMinutes: 480 };
   const short = calculatePayroll([record], [rate], at('20:00'));
   assert.equal(short.amount, 160000);
   assert.equal(short.lines[0].shiftMinutes, 480);
   const extended = calculatePayroll([record, { ...record, _id: 'second', checkedInAt: at('12:30'), checkedOutAt: at('17:30') }], [rate], at('20:00'));
-  assert.deepEqual([extended.regularMinutes, extended.overtimeMinutes, extended.baseAmount, extended.overtimeAmount], [480, 60, 320000, 60000]);
+  assert.deepEqual([extended.regularMinutes, extended.overtimeMinutes, extended.baseAmount, extended.overtimeAmount], [450, 90, 300000, 90000]);
+  const unapproved = calculatePayroll([record, { ...record, _id: 'second', checkedInAt: at('12:30'), checkedOutAt: at('17:30') }]
+    .map(item => ({ ...item, overtimeApproved: false })), [rate], at('20:00'));
+  assert.deepEqual([unapproved.regularMinutes, unapproved.overtimeMinutes, unapproved.unapprovedOvertimeMinutes, unapproved.amount],
+    [450, 0, 90, 300000]);
   const sameTotal = calculatePayroll([record], [{ ...rate, rate: 160000, shiftMinutes: 240 }], at('20:00'));
   assert.equal(short.amount, sameTotal.amount);
   assert.notEqual(short.revision, sameTotal.revision);
@@ -628,10 +635,21 @@ test('fixed ranges include every local date and keep the same hours across month
   assert.throws(() => expandStaffShiftRange(start, end, '2026-11-28'), /Đến ngày/);
 });
 
+test('weekly schedules select weekdays in Vietnam and restrict variable shifts to one calendar week', () => {
+  const start = new Date('2026-12-05T22:00:00+07:00');
+  const end = new Date('2026-12-06T06:00:00+07:00');
+  const shifts = expandStaffWeeklyRange(start, end, '2026-12-20', [6, 0]);
+  assert.deepEqual(shifts.map(item => facilityToday(+item.startsAt)),
+    ['2026-12-05', '2026-12-06', '2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20']);
+  assert.equal(isSameStaffWeek(start, shifts[1].startsAt), true);
+  assert.equal(isSameStaffWeek(start, shifts[2].startsAt), false);
+});
+
 test('flexible shifts count worked minutes up to their target and the remainder as overtime', () => {
   const at = (time: string) => new Date(`2026-11-12T${time}:00+07:00`);
   const first = { _id: 'a', scheduleId: 'flex', scheduledStartsAt: at('08:00'), scheduledEndsAt: at('16:00'),
-    scheduledKind: 'FLEXIBLE' as const, scheduledTargetMinutes: 240, checkedInAt: at('09:30'), checkedOutAt: at('12:00'), status: 'CLOSED' };
+    scheduledKind: 'FLEXIBLE' as const, scheduledTargetMinutes: 240, checkedInAt: at('09:30'), checkedOutAt: at('12:00'),
+    status: 'CLOSED', overtimeApproved: true };
   const second = { ...first, _id: 'b', checkedInAt: at('13:00'), checkedOutAt: at('18:00') };
   const rates = [{ effectiveOn: '2026-11-01', unit: 'HOUR' as const, rate: 30000, overtimeRate: 45000 }];
   const result = calculatePayroll([first, second], rates, at('19:00'));
@@ -661,6 +679,8 @@ test('shift status distinguishes agreed leave, no-show, and real attendance', ()
   const before = new Date(+endsAt - 1);
   assert.equal(staffShiftStatus({ endsAt }, undefined, before), 'PLANNED');
   assert.equal(staffShiftStatus({ endsAt }, undefined, endsAt), 'ABSENT');
+  assert.equal(staffShiftStatus({ endsAt, defaultPresent: true }, undefined, endsAt), 'EXPECTED_PRESENT');
+  assert.equal(staffShiftStatus({ endsAt, defaultPresent: true, leaveAt: before }, undefined, endsAt), 'LEAVE');
   assert.equal(staffShiftStatus({ endsAt, leaveAt: before }, undefined, endsAt), 'LEAVE');
   assert.equal(staffShiftStatus({ endsAt }, { open: 0 }, endsAt), 'ATTENDED');
   assert.equal(staffShiftStatus({ endsAt }, { open: 1 }, before), 'WORKING');

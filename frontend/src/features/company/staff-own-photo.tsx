@@ -3,11 +3,35 @@
 import { Camera } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { PhotoCapture, usePhotoUrl } from '@/components/photo-capture';
+import { BusinessDialog } from '@/components/business-dialog';
+import { useAction, useData } from '@/hooks/use-business';
 import { useLanguage } from '@/i18n/language';
 import { captureMemberFace, faceFrameMessages, scanMemberFace } from '@/lib/member-face';
 
-export function StaffOwnPhoto({ replacing, pending, save, cancel }: {
-  replacing: boolean; pending: boolean; save: (image: File) => Promise<void>; cancel: () => void;
+export function OwnStaffPortrait() {
+  const { t } = useLanguage();
+  const clock = useData<{ canSetPhoto?: boolean }>('/staff-clock');
+  const action = useAction();
+  const [open, setOpen] = useState(false);
+  const title = t('Ảnh đại diện của tôi');
+  return <>
+    {clock.data?.canSetPhoto && <button className="plain" type="button" aria-haspopup="dialog" onClick={() => {
+      action.clearFeedback(); setOpen(true);
+    }}>{title}</button>}
+    {open && <BusinessDialog title={title} close={() => setOpen(false)} pending={action.pending}>
+      <StaffOwnPhoto pending={action.pending} save={async image => {
+        const form = new FormData();
+        form.set('image', image);
+        if (await action.send('/staff-clock/photo', form, { message: 'Đã lưu ảnh đại diện.' })) setOpen(false);
+      }}/>
+      {action.feedback}
+    </BusinessDialog>}
+    {!open && action.feedback}
+  </>;
+}
+
+function StaffOwnPhoto({ pending, save }: {
+  pending: boolean; save: (image: File) => Promise<void>;
 }) {
   const { t } = useLanguage();
   const input = useRef<HTMLInputElement>(null);
@@ -55,7 +79,6 @@ export function StaffOwnPhoto({ replacing, pending, save, cancel }: {
         <button type="button" className="plain" aria-haspopup="dialog" disabled={checking || pending} onClick={() => setCapturing(true)}>
           <Camera size={17} aria-hidden="true"/> {t('Chụp ảnh bằng camera')}
         </button>
-        {replacing && <button type="button" className="plain" disabled={checking || pending} onClick={cancel}>{t('Quay lại')}</button>}
         <button type="submit" className="button" disabled={!file || checking || pending}>{t('Lưu ảnh đại diện')}</button>
       </div>
     </form>

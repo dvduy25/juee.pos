@@ -685,6 +685,30 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
       employeeFaceBody, delegatedManager, { 'Idempotency-Key': randomUUID() });
     assert.equal(employeeClockOut.status, 201);
     assert.equal((await employeeClockOut.json()).checkOutMethod, 'FACE');
+    const terminalMode = await request('/auth/work-mode', 'POST', { mode: 'STAFF', ...scope }, await login(managerEmail));
+    assert.equal(terminalMode.status, 200);
+    const { accessToken: staffTerminal } = await terminalMode.json();
+    const terminalRoster = await (await request(staffGallery, 'GET', undefined, staffTerminal)).json();
+    assert.ok(terminalRoster.profiles.some((item: { id: string }) => item.id === employeeProfile.id));
+    const terminalPhoto = await request(`${staffGallery}/${employeeProfile.id}/${employeeProfile.staffAvatarVersion}`, 'GET', undefined, staffTerminal);
+    assert.equal(terminalPhoto.status, 200);
+    assert.match(terminalPhoto.headers.get('cache-control') ?? '', /no-store/);
+    assert.equal((await request(employeePhotoPath, 'GET', undefined, staffTerminal)).status, 403);
+    assert.equal((await request(`${branchRoot}/staff-clock/face-gallery`, 'GET', undefined, staffTerminal)).status, 403);
+    assert.equal((await request(employeeClockIn, 'POST', undefined, staffTerminal, { 'Idempotency-Key': randomUUID() })).status, 403);
+    const punchPath = `${secondRoot}/staff-clock/face-punch`;
+    const terminalKey = { 'Idempotency-Key': randomUUID() };
+    const punchIn = { ...employeeFaceBody, direction: 'IN' };
+    const terminalClock = await request(punchPath, 'POST', punchIn, staffTerminal, terminalKey);
+    assert.equal(terminalClock.status, 201);
+    const terminalAttendance = await terminalClock.json();
+    assert.equal(terminalAttendance.membershipId, employeeProfile.id);
+    assert.equal(terminalAttendance.checkInMethod, 'FACE');
+    assert.deepEqual(await (await request(punchPath, 'POST', punchIn, staffTerminal, terminalKey)).json(), terminalAttendance);
+    const terminalOutResponse = await request(punchPath, 'POST', { ...employeeFaceBody, direction: 'OUT' }, staffTerminal,
+      { 'Idempotency-Key': randomUUID() });
+    assert.equal(terminalOutResponse.status, 201);
+    assert.equal((await terminalOutResponse.json()).checkOutMethod, 'FACE');
     const futureStart = new Date(Date.now() + 10 * 86_400_000);
     const shiftTimes = { startsAt: futureStart.toISOString(), endsAt: new Date(+futureStart + 8 * 3_600_000).toISOString() };
     const shiftDay = facilityToday(+futureStart);
@@ -744,6 +768,27 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(`${workSchedules}/${(await blocker.json()).id}`, 'DELETE', undefined, delegatedManager)).status, 200);
     assert.equal((await request(shiftExchangePath, 'PATCH', substitutePayload, delegatedManager)).status, 200);
     assert.equal(String((await StaffSchedule.findById(flexible.id).lean())?.membershipId), employeeProfile.id);
+    const weeklyStart = new Date(+futureStart + 35 * 86_400_000);
+    const weeklyDay = facilityToday(+weeklyStart);
+    const weeklyInput = { membershipId: employeeProfile.id, title: 'Ca theo tuần', startsAt: weeklyStart.toISOString(),
+      endsAt: new Date(+weeklyStart + 3_600_000).toISOString(), weeklyThrough: shiftDays(weeklyDay, 14) };
+    assert.equal((await request(`${staffProfiles}/${employeeProfile.id}`, 'PATCH', { scheduleType: 'FLEXIBLE' }, delegatedManager)).status, 200);
+    assert.equal((await request(workSchedules, 'POST', weeklyInput, delegatedManager)).status, 400);
+    const weeklyFlex = await request(workSchedules, 'POST', { ...weeklyInput, weeklyThrough: weeklyDay }, delegatedManager);
+    assert.equal(weeklyFlex.status, 201);
+    const weeklyFlexShift = await weeklyFlex.json();
+    assert.equal(weeklyFlexShift.kind, 'FLEXIBLE');
+    assert.equal(weeklyFlexShift.defaultPresent, false);
+    assert.equal((await request(`${staffProfiles}/${employeeProfile.id}`, 'PATCH', { scheduleType: 'FIXED' }, delegatedManager)).status, 200);
+    assert.equal((await StaffSchedule.findById(weeklyFlexShift.id).lean())?.defaultPresent, true);
+    const nextWeek = new Date(+weeklyStart + 7 * 86_400_000);
+    const weeklyFixed = await request(workSchedules, 'POST', { ...weeklyInput, startsAt: nextWeek.toISOString(),
+      endsAt: new Date(+nextWeek + 3_600_000).toISOString() }, delegatedManager);
+    assert.equal(weeklyFixed.status, 201);
+    assert.equal((await weeklyFixed.json()).createdCount, 2);
+    const fixedDay = await (await request(`${workSchedules}?day=${shiftDays(weeklyDay, 14)}&view=branch&singleDay=true`,
+      'GET', undefined, delegatedManager)).json();
+    assert.ok(fixedDay.some((item: { title: string; state: string }) => item.title === weeklyInput.title && item.state === 'EXPECTED_PRESENT'));
 
     const staffDevicePath = `${secondRoot}/staff-clock-devices`;
     const deviceRegistration = await request(staffDevicePath, 'POST', { name: 'Máy cửa chính', methods: ['CARD', 'FINGERPRINT', 'FACE'] }, delegatedManager);
@@ -2022,20 +2067,30 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const payrollQuery = `${payrollPath}?${new URLSearchParams(payrollPeriod)}`;
     const payRate = { effectiveOn: historicalDay, unit: 'SHIFT', rate: 250000, overtimeRate: 45000, shiftMinutes: 450 };
     const scopeForPayroll = { tenantId: ownerTenant, branchId: added.id, membershipId: employeeProfile.id };
+    const historicalShift = await StaffSchedule.create({ ...scopeForPayroll, staffName: profilePayload.staffName, title: 'Ca chiều',
+      startsAt: new Date('2024-06-05T14:00:00+07:00'), endsAt: new Date('2024-06-05T22:00:00+07:00') });
     const historicalAttendance = await StaffAttendance.create({ ...scopeForPayroll, staffName: profilePayload.staffName,
-      scheduleId: new mongoose.Types.ObjectId(), scheduleTitle: 'Ca chiều', status: 'CLOSED',
+      scheduleId: historicalShift._id, scheduleTitle: 'Ca chiều', status: 'CLOSED',
       scheduledStartsAt: new Date('2024-06-05T14:00:00+07:00'), scheduledEndsAt: new Date('2024-06-05T22:00:00+07:00'),
       checkedInAt: new Date('2024-06-05T13:45:00+07:00'), checkedOutAt: new Date('2024-06-05T22:30:00+07:00') });
     assert.equal((await request(`${payrollPath}/rate`, 'PATCH', payRate, current)).status, 200);
+    const beforeOvertime = await (await request(payrollQuery, 'GET', undefined, current)).json();
+    assert.deepEqual([beforeOvertime.amount, beforeOvertime.overtimeMinutes, beforeOvertime.unapprovedOvertimeMinutes], [250000, 0, 60]);
+    const overtimePath = `${workSchedules}/${historicalShift.id}/overtime`;
+    const overtimeApproval = { approved: true, expectedMembershipId: employeeProfile.id };
+    assert.equal((await request(overtimePath, 'PATCH', overtimeApproval, current)).status, 200);
     const payroll = await (await request(payrollQuery, 'GET', undefined, current)).json();
     assert.equal(payroll.amount, 295000);
     assert.equal(payroll.overtimeMinutes, 60);
     assert.equal(payroll.lines[0].shiftMinutes, 450);
     const payInput = { ...payrollPeriod, expectedAmount: payroll.amount, expectedRevision: payroll.revision, method: 'TRANSFER' };
     const payoutKey = { 'Idempotency-Key': randomUUID() };
+    assert.equal((await request(`${payrollPath}/payments`, 'POST', { ...payInput, expectedAmount: beforeOvertime.amount,
+      expectedRevision: beforeOvertime.revision }, current, payoutKey)).status, 409);
     assert.equal((await request(`${payrollPath}/payments`, 'POST', { ...payInput, expectedAmount: 1 }, current, payoutKey)).status, 409);
     const paidPayroll = await request(`${payrollPath}/payments`, 'POST', payInput, current, payoutKey);
     assert.equal(paidPayroll.status, 201);
+    assert.equal((await request(overtimePath, 'PATCH', { ...overtimeApproval, approved: false }, current)).status, 409);
     const paidPayrollBody = await paidPayroll.json();
     assert.equal((await (await request(`${payrollPath}/payments`, 'POST', payInput, current, payoutKey)).json()).id, paidPayrollBody.id);
     assert.equal((await request(`${payrollPath}/payments`, 'POST', payInput, current, { 'Idempotency-Key': randomUUID() })).status, 409);

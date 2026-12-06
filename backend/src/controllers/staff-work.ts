@@ -12,10 +12,10 @@ import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
 import { idempotent } from '../services/sales';
-import { clockIn, clockOut, staffEmployee } from '../services/staff-attendance';
+import { clockIn, clockOut, findOpenAttendance, staffEmployee } from '../services/staff-attendance';
 import { saveStaffIdentity, staffAvatarImage } from '../services/staff-identity';
 import { productImageLimits, readProductImage } from '../services/product-image';
-import { expandStaffShiftRange, expandStaffShifts, staffShiftOnDate, staffShiftStatus } from '../services/staff-shifts';
+import { expandStaffShiftRange, expandStaffShifts, expandStaffWeeklyRange, isSameStaffWeek, staffShiftOnDate, staffShiftStatus } from '../services/staff-shifts';
 import { found, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
 import { pageSchema } from '../validators/sales';
@@ -25,7 +25,8 @@ const dateTime = z.string().datetime({ offset: true }).transform(value => new Da
 const scheduleInput = z.object({ membershipId: objectId, title: label, note: z.string().trim().max(500).optional(),
   startsAt: dateTime, endsAt: dateTime, kind: z.enum(staffShiftKinds).default('FIXED'),
   targetMinutes: z.number().int().min(1).max(1440).optional(),
-  throughDate: z.string().refine(isStayDate).optional(), applyFollowing: z.boolean().optional(),
+  throughDate: z.string().refine(isStayDate).optional(), weeklyThrough: z.string().refine(isStayDate).optional(),
+  applyFollowing: z.boolean().optional(),
   repeatWeeks: z.number().int().min(1).max(26).default(1),
   weekdays: z.array(z.number().int().min(0).max(6)).max(7).refine(items => new Set(items).size === items.length).optional(),
 }).strict();
@@ -46,17 +47,20 @@ async function checkStaffAvailability(scope: Scope, memberId: Types.ObjectId, ti
   }
 }
 
+type ScheduleAttendance = { firstIn: Date; lastOut?: Date | null; open: number; paid: boolean };
+
 async function attendanceBySchedule(scope: Scope, scheduleIds: Types.ObjectId[]) {
-  if (!scheduleIds.length) return new Map<string, { firstIn: Date; lastOut?: Date | null; open: number }>();
-  const records = await StaffAttendance.aggregate<{ _id: Types.ObjectId; firstIn: Date; lastOut?: Date | null; open: number }>([
+  if (!scheduleIds.length) return new Map<string, ScheduleAttendance>();
+  const records = await StaffAttendance.aggregate<ScheduleAttendance & { _id: Types.ObjectId }>([
     { $match: { ...scope, scheduleId: { $in: scheduleIds } } },
     { $group: { _id: '$scheduleId', firstIn: { $min: '$checkedInAt' }, lastOut: { $max: '$checkedOutAt' },
-      open: { $max: { $cond: [{ $eq: ['$status', 'OPEN'] }, 1, 0] } } } },
+      open: { $max: { $cond: [{ $eq: ['$status', 'OPEN'] }, 1, 0] } },
+      paid: { $max: { $eq: [{ $type: '$payrollPaymentId' }, 'objectId'] } } } },
   ]);
   return new Map(records.map(record => [String(record._id), record]));
 }
 
-function clockMethod(current?: string, scanned?: string) {
+function clockMethod(current?: string, scanned?: string): 'MANUAL' | 'FACE' {
   if (!scanned) return 'MANUAL';
   if (current !== scanned) throw new ConflictException('Ảnh hồ sơ đã thay đổi. Hãy mở lại mục quét mặt rồi thử lại.');
   return 'FACE';
@@ -99,15 +103,15 @@ export class StaffWorkController {
     const employeeFilter = view === 'mine' ? { membershipId: membership._id } : {};
     const dateFilter = { $gte: start, $lt: end };
     const [schedules, unscheduled] = await Promise.all([
-      StaffSchedule.find({ ...scope, ...employeeFilter, canceledAt: null, startsAt: dateFilter }).select('startsAt endsAt leaveAt').lean(),
+      StaffSchedule.find({ ...scope, ...employeeFilter, canceledAt: null, startsAt: dateFilter }).select('startsAt endsAt leaveAt defaultPresent').lean(),
       StaffAttendance.aggregate<{ _id: string; count: number }>([
         { $match: { ...scope, ...employeeFilter, scheduleId: null, checkedInAt: dateFilter } },
         { $group: { _id: { $dateToString: { date: '$checkedInAt', format: '%Y-%m-%d', timezone: '+07:00' } }, count: { $sum: 1 } } },
       ]),
     ]);
     const worked = await attendanceBySchedule(scope, schedules.map(item => item._id));
-    const days: Record<string, { total: number; attended: number; leave: number; absent: number; unscheduled: number }> = {};
-    const summaryFor = (day: string) => days[day] ??= { total: 0, attended: 0, leave: 0, absent: 0, unscheduled: 0 };
+    const days: Record<string, { total: number; attended: number; expectedPresent: number; leave: number; absent: number; unscheduled: number }> = {};
+    const summaryFor = (day: string) => days[day] ??= { total: 0, attended: 0, expectedPresent: 0, leave: 0, absent: 0, unscheduled: 0 };
     const now = new Date();
     for (const shift of schedules) {
       const day = facilityToday(+shift.startsAt);
@@ -115,6 +119,7 @@ export class StaffWorkController {
       const status = staffShiftStatus(shift, worked.get(String(shift._id)), now);
       summary.total++;
       if (status === 'ATTENDED' || status === 'WORKING') summary.attended++;
+      if (status === 'EXPECTED_PRESENT') summary.expectedPresent++;
       if (status === 'LEAVE') summary.leave++;
       if (status === 'ABSENT') summary.absent++;
     }
@@ -133,10 +138,36 @@ export class StaffWorkController {
       if (await StaffAttendance.exists({ ...scope, scheduleId: shift._id }).session(session)) {
         throw new ConflictException('Ca đã có chấm công.');
       }
-      shift.set({ leaveAt: reason === null ? undefined : new Date(), leaveReason: reason ?? undefined });
+      shift.set({ leaveAt: reason === null ? undefined : new Date(), leaveReason: reason ?? undefined, overtimeApprovedAt: undefined });
       await shift.save({ session });
       await logChange(scope, actorId, reason === null ? 'STAFF_LEAVE_CLEAR' : 'STAFF_LEAVE_SET', shift._id, session, { reason });
       return { id };
+    });
+  }
+
+  @Patch('staff-schedules/:id/overtime')
+  approveOvertime(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    verifyOrigin(req);
+    const id = read(objectId, route.id);
+    const { approved, expectedMembershipId } = read(z.object({ approved: z.boolean(), expectedMembershipId: objectId }).strict(), body);
+    return transaction(async session => {
+      const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule', session);
+      const shift = found(await StaffSchedule.findOne({ ...scope, _id: id, canceledAt: null, leaveAt: null }).session(session),
+        'Không tìm thấy ca làm.');
+      if (!shift.membershipId.equals(expectedMembershipId)) throw new ConflictException('Người làm ca đã thay đổi. Hãy tải lại lịch ca.');
+      if (membership.role !== 'OWNER' && await Membership.exists({ _id: shift.membershipId, tenantId: scope.tenantId, role: 'OWNER' }).session(session)) {
+        throw new ForbiddenException();
+      }
+      if (await StaffAttendance.exists({ ...scope, scheduleId: shift._id, payrollPaymentId: { $type: 'objectId' } }).session(session)) {
+        throw new ConflictException('Ca này đã trả lương.');
+      }
+      if (!!shift.overtimeApprovedAt !== approved) {
+        shift.overtimeApprovedAt = approved ? new Date() : undefined;
+        await shift.save({ session });
+        await logChange(scope, actorId, approved ? 'STAFF_OVERTIME_APPROVE' : 'STAFF_OVERTIME_REVOKE', shift._id, session,
+          { membershipId: shift.membershipId });
+      }
+      return { id, approved };
     });
   }
 
@@ -171,10 +202,12 @@ export class StaffWorkController {
       if (other) {
         const current = await staffEmployee(scope, shift.membershipId, session);
         await checkStaffAvailability(scope, current.memberId, [other], excluded, session);
-        other.set({ membershipId: current.memberId, staffName: current.staffName, seriesId: undefined });
+        other.set({ membershipId: current.memberId, staffName: current.staffName, seriesId: undefined, overtimeApprovedAt: undefined,
+          defaultPresent: current.scheduleType ? current.scheduleType === 'FIXED' : undefined });
         await other.save({ session });
       }
-      shift.set({ membershipId: replacement.memberId, staffName: replacement.staffName, seriesId: undefined });
+      shift.set({ membershipId: replacement.memberId, staffName: replacement.staffName, seriesId: undefined, overtimeApprovedAt: undefined,
+        defaultPresent: replacement.scheduleType ? replacement.scheduleType === 'FIXED' : undefined });
       await shift.save({ session });
       await logChange(scope, actorId, 'STAFF_SCHEDULE_EXCHANGE', shift._id, session, {
         previousMembershipId: input.expectedMembershipId, membershipId: replacement.memberId, otherScheduleId: other?._id,
@@ -184,35 +217,50 @@ export class StaffWorkController {
   }
 
   private saveSchedule(req: Request, route: Route, input: z.output<typeof scheduleInput>, id?: string) {
-    const { membershipId, repeatWeeks, weekdays, throughDate, applyFollowing, startsAt, endsAt, ...fields } = input;
-    const repeated = repeatWeeks > 1 || !!weekdays?.length;
-    if ((repeated || throughDate) && (id || fields.kind !== 'FIXED')) {
+    const { membershipId, repeatWeeks, weekdays, throughDate, weeklyThrough, applyFollowing, startsAt, endsAt, kind: requestedKind, ...fields } = input;
+    if (weeklyThrough && (id || throughDate || repeatWeeks > 1 || applyFollowing)) {
+      throw new BadRequestException('Cách xếp lịch theo tuần không hợp lệ.');
+    }
+    const repeated = !weeklyThrough && (repeatWeeks > 1 || !!weekdays?.length);
+    if ((repeated || throughDate) && (id || requestedKind !== 'FIXED')) {
       throw new BadRequestException('Chỉ xếp nhiều ngày khi tạo ca cố định.');
     }
-    if ((throughDate && repeated) || (applyFollowing && (!id || fields.kind !== 'FIXED'))) {
+    if ((throughDate && repeated) || (applyFollowing && (!id || requestedKind !== 'FIXED'))) {
       throw new BadRequestException('Cách xếp lịch cố định không hợp lệ.');
     }
-    const times = throughDate ? expandStaffShiftRange(startsAt, endsAt, throughDate) : expandStaffShifts(startsAt, endsAt, repeatWeeks, weekdays);
-    if (fields.targetMinutes !== undefined && (fields.kind !== 'FLEXIBLE' || fields.targetMinutes * 60_000 > +endsAt - +startsAt)) {
-      throw new BadRequestException('Số phút làm chuẩn chỉ áp dụng cho ca linh động và phải nằm trong khung giờ ca.');
-    }
+    const times = weeklyThrough ? expandStaffWeeklyRange(startsAt, endsAt, weeklyThrough, weekdays) :
+      throughDate ? expandStaffShiftRange(startsAt, endsAt, throughDate) : expandStaffShifts(startsAt, endsAt, repeatWeeks, weekdays);
     return transaction(async session => {
       const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'staff.schedule', session);
       const now = new Date();
       if (times[0].endsAt <= now) throw new BadRequestException('Chọn một ca chưa kết thúc.');
       const existing = id ? await this.editableSchedule(scope, id, session) : undefined;
-      const { memberId, staffName } = await staffEmployee(scope, membershipId, session);
+      const { memberId, staffName, scheduleType } = await staffEmployee(scope, membershipId, session);
+      const kind = id ? requestedKind : scheduleType ?? requestedKind;
+      if (fields.targetMinutes !== undefined && (kind !== 'FLEXIBLE' || fields.targetMinutes * 60_000 > +endsAt - +startsAt)) {
+        throw new BadRequestException('Số phút làm chuẩn chỉ áp dụng cho ca linh động và phải nằm trong khung giờ ca.');
+      }
+      if (scheduleType === 'FLEXIBLE' && (applyFollowing || !isSameStaffWeek(startsAt, times[times.length - 1].startsAt))) {
+        throw new BadRequestException('Hãy xếp ca không cố định trong từng tuần, từ thứ Hai đến Chủ nhật.');
+      }
       const following = applyFollowing && existing ? await this.followingSchedules(scope, existing, memberId, startsAt, now, session) : [];
       const updates = following.map(item => ({ item, time: staffShiftOnDate(startsAt, endsAt, item.startsAt) }));
       const replaced = existing ? [existing._id, ...following.map(item => item._id)] : [];
       await checkStaffAvailability(scope, memberId, [...times, ...updates.map(update => update.time)], replaced, session);
-      const assignment = { ...fields, targetMinutes: fields.targetMinutes, membershipId: memberId, staffName };
+      const assignment = { ...fields, kind, targetMinutes: fields.targetMinutes, membershipId: memberId, staffName,
+        defaultPresent: scheduleType ? scheduleType === 'FIXED' : undefined };
       if (existing) {
-        const seriesId = existing.membershipId.equals(memberId) && fields.kind === 'FIXED' &&
+        const seriesId = existing.membershipId.equals(memberId) && kind === 'FIXED' &&
           (applyFollowing || +startsAt === +existing.startsAt)
           ? existing.seriesId : undefined;
-        existing.set({ ...assignment, ...times[0], seriesId });
-        for (const { item, time } of updates) item.set({ ...assignment, ...time });
+        const updateShift = (item: typeof existing, time: typeof times[number]) => {
+          const changed = !item.membershipId.equals(memberId) || +item.startsAt !== +time.startsAt || +item.endsAt !== +time.endsAt ||
+            (item.targetMinutes ?? undefined) !== fields.targetMinutes;
+          item.set({ ...assignment, ...time, ...(changed && { overtimeApprovedAt: undefined }) });
+        };
+        updateShift(existing, times[0]);
+        existing.seriesId = seriesId;
+        for (const { item, time } of updates) updateShift(item, time);
         await StaffSchedule.bulkSave([existing, ...following], { session });
         await logChange(scope, actorId, 'STAFF_SCHEDULE_UPDATE', existing._id, session, { ...input, count: 1 + following.length });
         return { ...existing.toObject(), updatedCount: 1 + following.length };
@@ -269,11 +317,19 @@ export class StaffWorkController {
     const { view, day, page, unscheduled } = read(periodInput.extend({ unscheduled: z.literal('true').optional() }), query);
     const { scope, membership } = await access(req, route.tenantId, route.branchId, view === 'branch' ? 'staff.schedule' : 'staff.clock');
     const { start, end } = week(day ?? shiftDays(facilityToday(), -6));
-    return StaffAttendance.find({ ...scope, ...(view === 'mine' && { membershipId: membership._id }),
+    const records = await StaffAttendance.find({ ...scope, ...(view === 'mine' && { membershipId: membership._id }),
       ...(unscheduled ? { scheduleId: null, checkedInAt: { $gte: start, $lt: new Date(+start + 86_400_000) } } :
         { checkedInAt: { $lt: end }, $or: [{ status: 'OPEN' }, { checkedOutAt: { $gte: start } }] }),
     })
       .sort('-checkedInAt -_id').skip((page - 1) * 50).limit(50).lean();
+    if (view === 'mine' || unscheduled) return records;
+    const shifts = await StaffSchedule.find({ ...scope, _id: { $in: records.flatMap(item => item.scheduleId ? [item.scheduleId] : []) },
+      canceledAt: null, leaveAt: null }).select('overtimeApprovedAt membershipId').lean();
+    const approvals = new Map(shifts.map(item => [String(item._id), item]));
+    return records.map(item => {
+      const shift = approvals.get(String(item.scheduleId));
+      return { ...item, ...(shift?.membershipId.equals(item.membershipId) && { overtimeApproved: !!shift.overtimeApprovedAt }) };
+    });
   }
 
   @Get('staff-clock')
@@ -292,9 +348,9 @@ export class StaffWorkController {
   @Header('Cache-Control', 'private, no-store')
   async faceGallery(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
     const { after } = read(z.object({ after: objectId.optional() }), query);
-    const { scope, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule');
+    const { scope } = await access(req, route.tenantId, route.branchId, 'staff.face-clock');
     const staff = await Membership.find({ tenantId: scope.tenantId, disabled: { $ne: true }, archivedAt: null,
-      ...(membership.role === 'OWNER' ? { $or: [{ branchIds: scope.branchId }, { role: 'OWNER' }] } : { branchIds: scope.branchId }),
+      $or: [{ branchIds: scope.branchId }, { role: 'OWNER' }],
       ...(after && { _id: { $gt: mongoId(after) } }),
     }).select('staffName staffAvatarVersion userId').sort('_id').limit(50).lean();
     const [identities, users] = await Promise.all([
@@ -314,6 +370,30 @@ export class StaffWorkController {
     };
   }
 
+  @Get('staff-clock/face-gallery/:id/:version')
+  @Header('Cache-Control', 'private, no-store')
+  async facePhoto(@Req() req: Request, @Param() route: Route & { version: string }) {
+    const { scope } = await access(req, route.tenantId, route.branchId, 'staff.face-clock');
+    const version = read(photoVersionInput, route.version);
+    const worker = await staffEmployee(scope, read(objectId, route.id));
+    return staffAvatarImage(scope.tenantId, worker.memberId, version);
+  }
+
+  @Post('staff-clock/face-punch')
+  async facePunch(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+    verifyOrigin(req);
+    const input = read(z.object({ employeeId: objectId, photoVersion: photoVersionInput, direction: z.enum(['IN', 'OUT']) }).strict(), body);
+    const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'staff.face-clock');
+    return idempotent(scope, 'STAFF_FACE_PUNCH', key, { ...input, actorId }, async session => {
+      await access(req, route.tenantId, route.branchId, 'staff.face-clock', session);
+      const worker = await staffEmployee(scope, input.employeeId, session);
+      const source = { at: new Date(), method: clockMethod(worker.photoVersion, input.photoVersion), actorId };
+      if (input.direction === 'IN') return clockIn(scope, worker, source, session);
+      const open = found(await findOpenAttendance(scope.tenantId, worker.memberId, session), 'Chưa có ca đang mở để check-out.');
+      return clockOut(scope, open, source, session);
+    });
+  }
+
   @Get('staff-clock/photo')
   @Header('Cache-Control', 'private, no-store')
   async ownPhoto(@Req() req: Request, @Param() route: Route) {
@@ -328,7 +408,7 @@ export class StaffWorkController {
     const avatar = readProductImage(file);
     if (!avatar) throw new BadRequestException('Hãy chọn ảnh đại diện của bạn.');
     return transaction(async session => {
-      const { scope, membership, actorId } = await access(req, route.tenantId, route.branchId, 'staff.clock', session);
+      const { scope, membership, actorId } = await access(req, route.tenantId, route.branchId, 'staff.schedule', session);
       const worker = await staffEmployee(scope, membership._id, session);
       if (worker.photoVersion && membership.role !== 'OWNER') {
         throw new ForbiddenException('Ảnh đại diện đã có. Hãy nhờ quản lý cập nhật trong Hồ sơ nhân viên.');
@@ -344,7 +424,7 @@ export class StaffWorkController {
   async checkIn(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
     const { employeeId, photoVersion } = read(z.object({ employeeId: objectId.optional(), photoVersion: photoVersionInput.optional() }).strict(), body ?? {});
     if (photoVersion) verifyOrigin(req);
-    const permission = employeeId ? 'staff.schedule' : 'staff.clock';
+    const permission = employeeId || !photoVersion ? 'staff.schedule' : 'staff.clock';
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, permission);
     return idempotent(scope, 'STAFF_CHECK_IN', key, { actorId, employeeId, photoVersion }, async session => {
       const { membership } = await access(req, route.tenantId, route.branchId, permission, session);
@@ -360,7 +440,7 @@ export class StaffWorkController {
       photoVersion: photoVersionInput.optional() }).strict().refine(input => (!input.employeeId || !!input.photoVersion) &&
         (!input.reason || !input.photoVersion)), body ?? {});
     if (photoVersion) verifyOrigin(req);
-    const permission = reason || employeeId ? 'staff.schedule' : 'staff.clock';
+    const permission = employeeId || !photoVersion ? 'staff.schedule' : 'staff.clock';
     const { scope, actorId } = await access(req, route.tenantId, route.branchId, permission);
     return idempotent(scope, 'STAFF_CHECK_OUT', key, { actorId, id, reason, employeeId, photoVersion }, async session => {
       const { membership } = await access(req, route.tenantId, route.branchId, permission, session);

@@ -34,15 +34,30 @@ export function expandStaffShifts(startsAt: Date, endsAt: Date, repeatWeeks: num
   return shifts;
 }
 
+export function expandStaffWeeklyRange(startsAt: Date, endsAt: Date, throughDate: string, weekdays?: number[]) {
+  const selected = new Set(weekdays?.length ? weekdays : [new Date(facilityToday(+startsAt)).getUTCDay()]);
+  const shifts = expandStaffShiftRange(startsAt, endsAt, throughDate)
+    .filter(shift => selected.has(new Date(facilityToday(+shift.startsAt)).getUTCDay()));
+  if (!shifts.length) throw new BadRequestException('Không có ngày làm việc nào khớp trong khoảng đã chọn.');
+  return shifts;
+}
+
+export function isSameStaffWeek(start: Date, end: Date) {
+  const day = new Date(facilityToday(+start));
+  const sunday = new Date(+day + (6 - (day.getUTCDay() + 6) % 7) * dayMs);
+  return facilityToday(+end) <= sunday.toISOString().slice(0, 10);
+}
+
 export function staffShiftOnDate(startsAt: Date, endsAt: Date, day: Date) {
   const offset = (Date.parse(facilityToday(+day)) - Date.parse(facilityToday(+startsAt))) / dayMs;
   return shiftOnOffset(startsAt, endsAt, offset);
 }
 
-export function staffShiftStatus(shift: { canceledAt?: Date | null; leaveAt?: Date | null; endsAt: Date },
+export function staffShiftStatus(shift: { canceledAt?: Date | null; leaveAt?: Date | null; endsAt: Date; defaultPresent?: boolean | null },
   attendance?: { open: number }, now = new Date()) {
   if (shift.canceledAt) return 'CANCELED';
   if (shift.leaveAt) return 'LEAVE';
   if (attendance) return attendance.open ? 'WORKING' : 'ATTENDED';
+  if (shift.defaultPresent) return 'EXPECTED_PRESENT';
   return shift.endsAt <= now ? 'ABSENT' : 'PLANNED';
 }

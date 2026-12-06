@@ -15,7 +15,7 @@ type Rate = { effectiveOn: string; unit: 'HOUR' | 'SHIFT'; rate: number; overtim
 type Line = Omit<Rate, 'effectiveOn'> & { day: string; label: string; attendanceIds: string[]; regularMinutes: number;
   overtimeMinutes: number; baseAmount: number; overtimeAmount: number };
 type Preview = { employee: Worker; lines: Line[]; rates: Rate[]; amount: number; baseAmount: number; overtimeAmount: number;
-  regularMinutes: number; overtimeMinutes: number; revision: string;
+  regularMinutes: number; overtimeMinutes: number; unapprovedOvertimeMinutes?: number; revision: string;
   skipped: { alreadyPaid: number; open: number; noRate: number; noShift: number; invalid: number } };
 type Payment = Period & { id: string; paidAt: string; amount: number; method: PaymentMethod };
 
@@ -89,6 +89,7 @@ function EmployeePayroll({ workerId, period }: { workerId: string; period: Perio
           <div><small>{t("Tổng chưa trả trong kỳ")}</small><strong>{currency.format(data.amount)}</strong></div>
         </div>
         {warnings && <p className="muted">{warnings}.</p>}
+        {!!data.unapprovedOvertimeMinutes && <p className="notice">{t('{0} làm thêm đang chờ duyệt trong mục Chấm công.', duration(data.unapprovedOvertimeMinutes))}</p>}
         {data.lines.length > 0 ? <PayrollLines lines={data.lines}/> : <p className="muted">{t("Chưa có khoản lương chờ trả trong kỳ.")}</p>}
         {manage && data.amount > 0 && <button type="button" className="button" onClick={() => setPaying(true)}>{t("Chốt lương")}</button>}
         <details>
@@ -177,13 +178,13 @@ function RateEditor({ path, rate, startingDay, close, saved }: { path: string; r
           <label>{t("Số phút lẻ")}<input name="shiftExtraMinutes" type="number" min={0} max={59} step={1}
             defaultValue={(rate?.shiftMinutes ?? 480) % 60} required/></label>
         </div>
-        <small>{t("Tính đủ đơn giá khi làm đủ thời lượng một ca. Làm ít hơn tính theo tỷ lệ thời gian thực tế. Phần vượt tính tăng ca.")}</small>
+        <small>{t("Tính đủ đơn giá khi làm đủ thời lượng một ca. Làm ít hơn tính theo tỷ lệ thời gian thực tế. Duyệt ca để tính tiền phần giờ vượt.")}</small>
       </fieldset>}
       <div className="columns">
         <label>{t("Lương thường (đ/")}{rateUnit(unit)})<MoneyInput name="rate" min={1} max={1000000000000} defaultValue={rate?.rate} required/></label>
         <label>{t("Tăng ca (đ/giờ)")}<MoneyInput name="overtimeRate" min={1} max={1000000000000} defaultValue={rate?.overtimeRate} required/></label>
       </div>
-      {unit === 'HOUR' && <p className="muted">{t("Tăng ca tính sau giờ kết thúc đã xếp cho từng ngày.")}</p>}
+      {unit === 'HOUR' && <p className="muted">{t("Giờ làm thêm được tính theo lịch đã xếp và xác nhận tăng ca của quản lý.")}</p>}
       <button type="submit" className="button" disabled={action.pending}>{t("Lưu đơn giá")}</button>
     </form>{action.feedback}
   </BusinessDialog>;
@@ -195,6 +196,8 @@ function PayDialog({ path, period, preview, close, saved }: { path: string; peri
   return <BusinessDialog title={t("Chốt lương và ghi đã trả")} close={close} pending={action.pending}>
     <p>{preview.employee.name} · {dayLabel(period.from)} – {dayLabel(period.to)}</p>
     <div className="list-row"><span>{t("Số tiền đã trả")}</span><strong>{currency.format(preview.amount)}</strong></div>
+    {!!preview.unapprovedOvertimeMinutes && <p className="notice">{t('{0} làm thêm đang chờ duyệt. Số tiền bên trên chỉ gồm giờ thường và giờ làm thêm đã duyệt.',
+      duration(preview.unapprovedOvertimeMinutes))}</p>}
     <p className="muted">{t("Sổ quỹ và Thuế & kế toán ghi khoản chi này theo ngày xác nhận.")}</p>
     <form onSubmit={event => submit(event, form => {
       void action.send(`${path}/payments`, { ...period, expectedAmount: preview.amount, expectedRevision: preview.revision,

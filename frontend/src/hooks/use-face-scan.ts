@@ -52,9 +52,9 @@ export function useFaceProfiles(key: readonly string[], enabled: boolean, list: 
   });
 }
 
-export function useFaceScan({ preview, ready, profiles, busy, reset, review, match }: {
+export function useFaceScan({ preview, ready, profiles, busy, reset, review, match, scanVersion }: {
   preview: RefObject<HTMLVideoElement | null>; ready: boolean; profiles?: FaceProfile[]; busy: () => boolean;
-  reset: (changedPerson: boolean) => void; review: (profile: FaceProfile) => void; match: (profile: FaceProfile) => void;
+  reset: (changedPerson: boolean) => void; review?: (profile: FaceProfile) => void; match: (profile: FaceProfile) => void; scanVersion?: number;
 }) {
   const [hint, setHint] = useState<ScanHint>('waiting');
   const [failed, setFailed] = useState(false);
@@ -106,7 +106,7 @@ export function useFaceScan({ preview, ready, profiles, busy, reset, review, mat
           current.current.match(result.profile);
         } else if (seen >= 2 && stage === 'waiting') {
           stage = 'review';
-          current.current.review(result.profile);
+          current.current.review?.(result.profile);
         }
       } catch {
         if (!closed) setFailed(true);
@@ -116,7 +116,7 @@ export function useFaceScan({ preview, ready, profiles, busy, reset, review, mat
     }
     void scan();
     return () => { closed = true; window.clearTimeout(timer); setHint('waiting'); setFailed(false); };
-  }, [preview, ready]);
+  }, [preview, ready, scanVersion]);
 
   return { hint, failed };
 }

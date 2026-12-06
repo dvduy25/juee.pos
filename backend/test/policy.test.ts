@@ -65,15 +65,17 @@ test('reception can register members while profile changes require management ri
   assert.equal(allows('CASHIER', 'members.write'), false);
 });
 
-test('only management roles sign in and restricted counter mode can record the manager’s own attendance', () => {
+test('only management roles sign in and the counter can record shared face attendance', () => {
   assert.deepEqual(loginRoles, ['OWNER', 'MANAGER']);
   assert.equal(allows('OWNER', 'staff.manage'), true);
   assert.equal(allows('MANAGER', 'staff.manage'), false);
   assert.equal(allows('MANAGER', 'staff.schedule'), true);
   assert.equal(allows('CASHIER', 'staff.clock'), true);
+  assert.equal(allows('CASHIER', 'staff.face-clock'), true);
   assert.equal(allows('CASHIER', 'staff.schedule'), false);
   for (const role of ['WAITER', 'KITCHEN', 'INVENTORY', 'ACCOUNTANT', 'COACH'] as const) {
     assert.equal(allows(role, 'staff.clock'), false);
+    assert.equal(allows(role, 'staff.face-clock'), false);
     assert.equal(allows(role, 'staff.schedule'), false);
   }
   assert.equal(allows('COACH', 'member-classes.read'), false);

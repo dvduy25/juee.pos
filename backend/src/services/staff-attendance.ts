@@ -10,7 +10,7 @@ export async function staffEmployee(scope: Scope, membershipId: string | Types.O
   const user = !member.staffName && member.userId ? await User.findById(member.userId).select('name').session(session ?? null).lean() : null;
   const identity = !member.staffAvatarVersion ? await StaffIdentity.findOne({ tenantId: scope.tenantId, membershipId: member._id })
     .select('avatar.version').session(session ?? null).lean() : null;
-  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên',
+  return { memberId: member._id, staffName: member.staffName ?? user?.name ?? 'Nhân viên', scheduleType: member.scheduleType,
     photoVersion: member.staffAvatarVersion || identity?.avatar?.version };
 }
 

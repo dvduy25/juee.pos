@@ -13,7 +13,8 @@ import { found, isDuplicate, localFilter, mongoId } from '../utils/db';
 import { accountEmail, accountPassword, label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
 import { AccountToken, AuditLog, Branch, Customer, HotelBooking, MemberClass, MemberPayment, Membership, Payment, PlatformGrant, Refund, Register,
-  Shift, StaffAttendance, StaffClockCredential, StaffDocument, StaffIdentity, StaffSchedule, TicketRefund, TicketSale, User, UserSession, roles } from '../models';
+  Shift, StaffAttendance, StaffClockCredential, StaffDocument, StaffIdentity, StaffSchedule, TicketRefund, TicketSale, User, UserSession, roles,
+  staffShiftKinds } from '../models';
 import { pageSchema } from '../validators/sales';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { reportPeriods, revenueRange } from '../services/revenue';
@@ -30,7 +31,7 @@ const staffRoles = z.enum(roles).refine(value => value !== 'OWNER');
 const assignments = z.array(objectId).min(1).max(100).refine(value => new Set(value).size === value.length);
 const staffProfile = z.object({ staffName: label.nullable().optional(), phone: z.string().trim().regex(/^\+?\d{7,15}$/).nullable().optional(),
   position: label.nullable().optional(), specialty: z.string().trim().min(1).max(200).nullable().optional(),
-  certifications: z.string().trim().min(1).max(300).nullable().optional() }).strict();
+  certifications: z.string().trim().min(1).max(300).nullable().optional(), scheduleType: z.enum(staffShiftKinds).optional() }).strict();
 
 const staffAccount = z.object({ name: label, password: accountPassword }).strict();
 const citizenIdInput = z.string().trim().regex(/^\d{12}$/, 'Số CCCD phải có đúng 12 chữ số.');
@@ -192,7 +193,7 @@ export class OperationsController {
         throw new ConflictException('Tài khoản đã có hồ sơ trong doanh nghiệp. Hãy sửa hồ sơ đó.');
       }
       const item = previous ?? new Membership({ tenantId: scope.tenantId, userId });
-      item.set({ staffName: undefined, phone: undefined, position: undefined, specialty: undefined, certifications: undefined,
+      item.set({ staffName: undefined, phone: undefined, position: undefined, specialty: undefined, certifications: undefined, scheduleType: undefined,
         ...profile, role, branchIds: branchIds.map(mongoId), archivedAt: undefined, disabled: false, staffAvatarVersion: avatar.version });
       await item.save({ session });
       await saveStaffIdentity(scope, item._id, { ...images, citizenId }, session);
@@ -250,6 +251,10 @@ export class OperationsController {
       if (member.role === 'COACH') {
         if (input.disabled || (input.role && input.role !== 'COACH')) await releaseFutureClasses(scope.tenantId, member._id, session);
         else if (removedBranches) await releaseFutureClasses(scope.tenantId, member._id, session, branchIds);
+      }
+      if (input.scheduleType && input.scheduleType !== member.scheduleType) {
+        await StaffSchedule.updateMany({ tenantId: scope.tenantId, membershipId: member._id, canceledAt: null, startsAt: { $gt: new Date() } },
+          { $set: { defaultPresent: input.scheduleType === 'FIXED' } }, { session });
       }
       await saveStaffIdentity(scope, member._id, { ...images, citizenId, removeDocumentIds }, session);
       const updated = found(await Membership.findOneAndUpdate(filter, { $set: { ...input, ...(email && { userId }),

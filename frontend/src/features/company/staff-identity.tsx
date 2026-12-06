@@ -2,10 +2,11 @@
 
 import { useLanguage } from '@/i18n/language';
 import { useQuery } from '@tanstack/react-query';
-import { UserRound } from 'lucide-react';
+import { Camera, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useBusiness } from '@/hooks/use-business';
 import { api, apiBlob } from '@/services/api-client';
+import { PhotoCapture } from '@/components/photo-capture';
 
 const imageTypes = 'image/jpeg,image/png,image/webp';
 type StaffDocument = { id: string; name: string };
@@ -49,11 +50,13 @@ export function StaffAvatar({ id, version }: { id?: string; version?: string }) 
   </span>;
 }
 
-export function StaffIdentityFields({ id, version, identity, required }: {
-  id?: string; version?: string; identity?: StaffIdentity; required: boolean;
+export function StaffIdentityFields({ id, version, identity, required, avatar, setAvatar, pending }: {
+  id?: string; version?: string; identity?: StaffIdentity; required: boolean; avatar?: File;
+  setAvatar: (file?: File) => void; pending: boolean;
 }) {
   const { t } = useLanguage();
-  const [avatar, setAvatar] = useState<File>();
+  const [capturing, setCapturing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const preview = useImageUrl(avatar);
   return <fieldset className="staff-identity-fields">
     <legend>{t("CCCD và ảnh hồ sơ")}</legend>
@@ -62,10 +65,22 @@ export function StaffIdentityFields({ id, version, identity, required }: {
     <div className="staff-identity-avatar">
       {preview ? <span className="member-avatar"><img src={preview} alt={t("Ảnh đại diện đã chọn")}/></span> : <StaffAvatar id={id} version={version}/>}
       <label>{version ? t("Thay ảnh đại diện") : t("Ảnh đại diện")}
-        <input name="avatar" type="file" accept={imageTypes} required={required && !version} onChange={event => setAvatar(event.target.files?.[0])}/>
+        <input ref={input} name="avatar" type="file" accept={imageTypes} disabled={pending} required={required && !version && !avatar}
+          onChange={event => setAvatar(event.target.files?.[0])}/>
         <small>{t("Chọn ảnh thấy rõ mặt để đối chiếu khi vào ca và ra ca.")}</small>
       </label>
     </div>
+    <div className="actions">
+      <button type="button" className="plain" aria-haspopup="dialog" disabled={pending} onClick={() => setCapturing(true)}>
+        <Camera size={17} aria-hidden="true"/> {t('Chụp ảnh bằng camera')}
+      </button>
+    </div>
+    {capturing && <PhotoCapture mode="photo" title="Chụp ảnh đại diện" photoLabel="Ảnh đại diện" filename="anh-dai-dien.jpg"
+      close={() => setCapturing(false)} onChoose={file => {
+        if (input.current) input.current.value = '';
+        setAvatar(file);
+        setCapturing(false);
+      }}/>}
     <label>{t("Ảnh giấy tờ (nếu có)")}<input name="documents" type="file" accept={imageTypes} multiple/>
       <small>{t("JPG, PNG hoặc WebP. Tối đa 8 ảnh giấy tờ mỗi hồ sơ, 4 MB mỗi ảnh và 8 MB mỗi lần lưu.")}</small></label>
     {id && identity?.documents.map(document => <StaffDocumentRow key={document.id} staffId={id} document={document}/>)}

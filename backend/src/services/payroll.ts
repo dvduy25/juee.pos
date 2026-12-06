@@ -8,7 +8,7 @@ export type WorkTime = {
   _id: unknown; scheduleId?: unknown; scheduleTitle?: string | null;
   checkedInAt: Date; checkedOutAt?: Date | null; scheduledStartsAt?: Date | null; scheduledEndsAt?: Date | null;
   scheduledKind?: 'FIXED' | 'FLEXIBLE' | null; scheduledTargetMinutes?: number | null;
-  payrollPaymentId?: unknown; status: string;
+  payrollPaymentId?: unknown; overtimeApproved?: boolean; status: string;
 };
 
 const minute = 60_000;
@@ -23,6 +23,7 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
     groups.set(key, group);
   }
   const lines = [];
+  let unapprovedOvertimeMinutes = 0;
   const skipped = { alreadyPaid: 0, open: 0, noRate: 0, noShift: 0, invalid: 0 };
   for (const group of groups.values()) {
     const first = group[0];
@@ -46,21 +47,25 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
       (record.scheduledTargetMinutes ?? null) !== (first.scheduledTargetMinutes ?? null))) {
       skipped.invalid++; continue;
     }
+    const flexibleTarget = first.scheduledKind === 'FLEXIBLE' && !!target;
     let regularMs = 0;
     let overtimeMs = 0;
     for (const record of group) {
       const checkedIn = +record.checkedInAt;
       const checkedOut = +record.checkedOutAt!;
-      const regularEnd = target ? checkedOut : Math.min(checkedOut, end ?? checkedOut);
+      const regularEnd = flexibleTarget ? checkedOut : Math.min(checkedOut, end ?? checkedOut);
       regularMs += Math.max(0, regularEnd - Math.max(checkedIn, start ?? checkedIn));
-      if (!target && end !== undefined) overtimeMs += Math.max(0, checkedOut - Math.max(checkedIn, end));
+      if (!flexibleTarget && end !== undefined) overtimeMs += Math.max(0, checkedOut - Math.max(checkedIn, end));
     }
     if (target) {
-      overtimeMs = Math.max(0, regularMs - target * minute);
-      regularMs -= overtimeMs;
+      const aboveTarget = Math.max(0, regularMs - target * minute);
+      regularMs -= aboveTarget;
+      overtimeMs += aboveTarget;
     }
     const regularMinutes = Math.floor(regularMs / minute);
-    const overtimeMinutes = Math.floor(overtimeMs / minute);
+    const extraMinutes = Math.floor(overtimeMs / minute);
+    const overtimeMinutes = group.every(record => record.overtimeApproved === true) ? extraMinutes : 0;
+    unapprovedOvertimeMinutes += extraMinutes - overtimeMinutes;
     const baseAmount = terms.unit === 'SHIFT' && shiftMinutes == null ? (regularMinutes > 0 ? terms.rate : 0) :
       Math.round(regularMinutes * terms.rate / (shiftMinutes ?? 60));
     const overtimeAmount = Math.round(overtimeMinutes * terms.overtimeRate / 60);
@@ -77,5 +82,5 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
   const amount = totals.baseAmount + totals.overtimeAmount;
   if (!Number.isSafeInteger(amount)) throw new BadRequestException('Số tiền lương vượt giới hạn. Hãy chọn kỳ ngắn hơn.');
   const revision = createHash('sha256').update(JSON.stringify(lines)).digest('hex');
-  return { lines, ...totals, amount, skipped, revision };
+  return { lines, ...totals, unapprovedOvertimeMinutes, amount, skipped, revision };
 }

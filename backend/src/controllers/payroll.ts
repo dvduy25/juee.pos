@@ -4,7 +4,7 @@ import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
 import { access, logChange, type Scope } from '../middleware/business-access';
-import { CashEntry, Membership, StaffAttendance, StaffPayPayment, StaffPayRate, User, recordedPaymentMethods, staffPayUnits } from '../models';
+import { CashEntry, Membership, StaffAttendance, StaffPayPayment, StaffPayRate, StaffSchedule, User, recordedPaymentMethods, staffPayUnits } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
@@ -50,7 +50,10 @@ async function payrollPreview(scope: Scope, membershipId: string, period: Period
   if (work.length > 2000) throw new BadRequestException('Có quá nhiều lượt chấm công. Hãy chọn kỳ ngắn hơn.');
   const rates = await StaffPayRate.find({ ...scope, membershipId, effectiveOn: { $lte: period.to } })
     .sort('-effectiveOn').session(session ?? null).lean();
-  return calculatePayroll(work, rates);
+  const approved = new Set((await StaffSchedule.distinct('_id', { ...scope, membershipId, canceledAt: null, leaveAt: null,
+    overtimeApprovedAt: { $type: 'date' }, _id: { $in: work.flatMap(item => item.scheduleId ? [item.scheduleId] : []) },
+  }).session(session ?? null)).map(String));
+  return calculatePayroll(work.map(item => ({ ...item, overtimeApproved: approved.has(String(item.scheduleId)) })), rates);
 }
 
 @Controller(scopedRoute)

@@ -3,43 +3,49 @@
 import { useLanguage } from '@/i18n/language';
 import Link from 'next/link';
 import { Clock3, Plus, ScanFace } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
 import { date, submit, value, vietnamDateTimeInput, vietnamLocalTime } from '@/lib/format';
-import { api } from '@/services/api-client';
 import { usesMemberships } from '@/types/business';
-import { employeeName, StaffDirectory, type Employee } from './staff';
+import { employeeName, staffScheduleLabels, StaffDirectory, type Employee } from './staff';
 import { StaffPayroll } from './payroll';
 import { StaffDevices, staffClockLabels, type DeviceMethod } from './staff-devices';
 import { StaffCalendar, type CalendarCounts } from './staff-calendar';
-import { StaffOwnPhoto } from './staff-own-photo';
-import { StaffFaceCamera } from './staff-face-camera';
+import { StaffFaceCamera, useStaffFaceGallery } from './staff-face-camera';
 
 const dayMs = 86_400_000;
 const vietnamDay = (now = Date.now()) => vietnamLocalTime(now).slice(0, 10);
+const addDays = (day: string, count: number) => new Date(Date.parse(day) + count * dayMs).toISOString().slice(0, 10);
+const weekdayNumber = (day: string) => new Date(day).getUTCDay();
+const weekdays = [[1, 'Thứ Hai'], [2, 'Thứ Ba'], [3, 'Thứ Tư'], [4, 'Thứ Năm'], [5, 'Thứ Sáu'], [6, 'Thứ Bảy'], [0, 'Chủ nhật']] as const;
 type Schedule = { id: string; membershipId: string; staffName: string; title: string; note?: string;
   startsAt: string; endsAt: string; canceledAt?: string; hasAttendance?: boolean;
-  state: 'PLANNED' | 'WORKING' | 'ATTENDED' | 'LEAVE' | 'ABSENT' | 'CANCELED'; leaveReason?: string;
-  attendance?: { firstIn: string; lastOut?: string; open: number };
+  state: 'PLANNED' | 'WORKING' | 'ATTENDED' | 'EXPECTED_PRESENT' | 'LEAVE' | 'ABSENT' | 'CANCELED'; leaveReason?: string;
+  overtimeApprovedAt?: string; defaultPresent?: boolean;
+  attendance?: { firstIn: string; lastOut?: string; open: number; paid?: boolean };
   kind?: 'FIXED' | 'FLEXIBLE'; seriesId?: string; createdCount?: number; updatedCount?: number };
-type Attendance = { id: string; branchId: string; staffName: string; status: 'OPEN' | 'CLOSED';
+type Attendance = { id: string; membershipId: string; staffName: string; status: 'OPEN' | 'CLOSED';
+  scheduleId?: string; overtimeApproved?: boolean; payrollPaymentId?: string;
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; checkedInAt: string; checkedOutAt?: string; closeReason?: string };
-type ClockStatus = { open: Attendance | null; branchName?: string; staffName?: string; photoVersion?: string; canSetPhoto?: boolean };
 type FaceDirection = 'in' | 'out';
 const faceClockLabels = { in: 'Quét mặt check-in', out: 'Quét mặt check-out' } as const;
 
 export function StaffWorkspace({ management = false }: { management?: boolean }) {
+  return management ? <StaffManagement/> : <StaffClockDesk/>;
+}
+
+function StaffManagement() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
-  const [current, setCurrent] = useState(management ? 'directory' : 'attendance');
+  const [current, setCurrent] = useState('directory');
   const items = [
-    ...(management ? [{ id: 'directory', label: 'Hồ sơ nhân viên' },
-      ...(usesMemberships(branch.mode) ? [{ id: 'coaches', label: 'Huấn luyện viên' }] : [])] : []),
-    { id: 'schedule', label: management ? 'Lịch ca' : 'Ca của tôi' }, { id: 'attendance', label: 'Chấm công' },
-    ...(management ? [{ id: 'devices', label: 'Máy chấm công' }, { id: 'payroll', label: 'Lương' }] : []),
+    { id: 'directory', label: 'Hồ sơ nhân viên' },
+    ...(usesMemberships(branch.mode) ? [{ id: 'coaches', label: 'Huấn luyện viên' }] : []),
+    { id: 'schedule', label: 'Lịch ca' }, { id: 'attendance', label: 'Chấm công' },
+    { id: 'devices', label: 'Máy chấm công' }, { id: 'payroll', label: 'Lương' },
   ];
   return <div className="service-workspace">
     <div className="business-settings-tabs" role="group" aria-label={t("Nhân viên và quản lý")}>
@@ -51,8 +57,8 @@ export function StaffWorkspace({ management = false }: { management?: boolean })
       <Link href="/dashboard/member-classes" className="plain">{t("Phân công tại lịch lớp")}</Link>
       <StaffDirectory coaches/>
     </>}
-    {current === 'schedule' && <StaffSchedule management={management}/>}
-    {current === 'attendance' && <><PersonalClock/><AttendanceHistory management={management}/></>}
+    {current === 'schedule' && <StaffSchedule/>}
+    {current === 'attendance' && <><StaffClockDesk/><AttendanceHistory/></>}
     {current === 'devices' && <StaffDevices/>}
     {current === 'payroll' && <StaffPayroll/>}
   </div>;
@@ -68,7 +74,7 @@ function WeekSelector({ day, change }: { day: string; change: (day: string) => v
   </div>;
 }
 
-function StaffSchedule({ management }: { management: boolean }) {
+function StaffSchedule() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
   const [day, setDay] = useState(() => vietnamDay());
@@ -78,10 +84,9 @@ function StaffSchedule({ management }: { management: boolean }) {
   const [leave, setLeave] = useState<Schedule>();
   const [exchange, setExchange] = useState<Schedule>();
   const [notice, setNotice] = useState('');
-  const view = management ? 'branch' : 'mine';
-  const calendar = useData<CalendarCounts>(`/staff-calendar?month=${day.slice(0, 7)}&view=${view}`, 15000);
-  const query = useData<Schedule[]>(`/staff-schedules?day=${day}&view=${view}&singleDay=true&page=${page}`, 12000);
-  return <Panel title={`Lịch ca · ${branch.name}`} action={management && <button type="button" className="button" onClick={() => setEditor('new')}>
+  const calendar = useData<CalendarCounts>(`/staff-calendar?month=${day.slice(0, 7)}&view=branch`, 15000);
+  const query = useData<Schedule[]>(`/staff-schedules?day=${day}&view=branch&singleDay=true&page=${page}`, 12000);
+  return <Panel title={`Lịch ca · ${branch.name}`} action={<button type="button" className="button" onClick={() => setEditor('new')}>
     <Plus size={17}/> {t("Xếp ca")}
   </button>}>
     <StaffCalendar day={day} today={vietnamDay()} counts={calendar.data} change={next => { setDay(next); setPage(1); }}/>
@@ -90,7 +95,7 @@ function StaffSchedule({ management }: { management: boolean }) {
     {notice && <p className="success" role="status">{notice}</p>}
     <State query={query} empty={query.data?.length === 0}/>
     {query.data?.map(item => <div className="list-row service-list-row" key={item.id}>
-      <div><strong>{item.title}</strong>{management && <small>{item.staffName}</small>}
+      <div><strong>{item.title}</strong><small>{item.staffName}</small>
         <small>{date(item.startsAt)} – {date(item.endsAt)}</small>
         <small>{item.kind === 'FLEXIBLE' ? t("Ca linh động") : t("Ca cố định")}</small>
         {item.attendance && <small>{t("Vào")} {date(item.attendance.firstIn)}
@@ -99,10 +104,12 @@ function StaffSchedule({ management }: { management: boolean }) {
         {item.note && <small>{item.note}</small>}</div>
       <div className="actions">
         <span className={`badge${item.state === 'LEAVE' || item.state === 'ABSENT' ? ' warning' : ''}`}>{t(shiftStates[item.state])}</span>
-        {management && !item.canceledAt && !item.hasAttendance && <button type="button" className="plain" onClick={() => setLeave(item)}>
+        {!item.canceledAt && item.state !== 'LEAVE' && <OvertimeControl scheduleId={item.id}
+          membershipId={item.membershipId} staffName={item.staffName} approved={!!item.overtimeApprovedAt} paid={item.attendance?.paid}/>}
+        {!item.canceledAt && !item.hasAttendance && <button type="button" className="plain" onClick={() => setLeave(item)}>
           {item.state === 'LEAVE' ? t("Bỏ nghỉ") : t("Ghi nghỉ")}
         </button>}
-        {management && canExchangeShift(item) && <>
+        {canExchangeShift(item) && <>
           <button type="button" className="plain" onClick={() => setEditor(item)}>{t("Sửa ca")}</button>
           <button type="button" className="plain" onClick={() => setExchange(item)}>{t("Đổi ca")}</button>
           <button type="button" className="plain member-delete" onClick={() => setCancel(item)}>{t("Hủy ca")}</button>
@@ -110,7 +117,7 @@ function StaffSchedule({ management }: { management: boolean }) {
       </div>
     </div>)}
     <Pager page={page} full={query.data?.length === 50} onChange={setPage}/>
-    <UnscheduledAttendance key={day} day={day} view={view}/>
+    <UnscheduledAttendance key={day} day={day} view="branch"/>
     {editor && <ScheduleEditor item={editor === 'new' ? undefined : editor} day={day} close={() => setEditor(undefined)} saved={next => {
       setNotice(next.createdCount && next.createdCount > 1 ? `Đã xếp ${next.createdCount} ca.` :
         next.updatedCount && next.updatedCount > 1 ? `Đã cập nhật ${next.updatedCount} ca.` : 'Đã lưu ca làm.');
@@ -125,7 +132,7 @@ function StaffSchedule({ management }: { management: boolean }) {
 }
 
 const shiftStates: Record<Schedule['state'], string> = {
-  PLANNED: 'Đã xếp', WORKING: 'Đang làm', ATTENDED: 'Đã chấm công', LEAVE: 'Nghỉ làm', ABSENT: 'Vắng mặt', CANCELED: 'Đã hủy',
+  PLANNED: 'Đã xếp', WORKING: 'Đang làm', ATTENDED: 'Đã chấm công', EXPECTED_PRESENT: 'Có mặt mặc định', LEAVE: 'Nghỉ làm', ABSENT: 'Vắng mặt', CANCELED: 'Đã hủy',
 };
 
 function canExchangeShift(item: Schedule) {
@@ -224,19 +231,28 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
   const selectedDay = start?.slice(0, 10) ?? day;
   const [firstDay, setFirstDay] = useState(selectedDay < today ? today : selectedDay);
   const [lastDay, setLastDay] = useState(firstDay);
-  const fixedRange = kind === 'FIXED' && !item;
-  const fixedSeries = kind === 'FIXED' && !!item?.seriesId;
+  const [scheduleType, setScheduleType] = useState<Employee['scheduleType']>();
+  const [weeklyEnd, setWeeklyEnd] = useState('');
+  const [chosenDays, setChosenDays] = useState<number[]>();
+  const weekly = !item && !!scheduleType;
+  const fixed = scheduleType === 'FIXED';
+  const fixedRange = kind === 'FIXED' && !item && !weekly;
+  const fixedSeries = kind === 'FIXED' && !!item?.seriesId && item.defaultPresent !== false;
+  const weeklyMax = addDays(firstDay, fixed ? 365 : (7 - weekdayNumber(firstDay)) % 7);
+  const throughWeek = weeklyEnd || addDays(firstDay, fixed ? 363 : (7 - weekdayNumber(firstDay)) % 7);
+  const selectedDays = chosenDays ?? [weekdayNumber(firstDay)];
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, !fixedSeries);
   const options = employees.data ?? [];
   return <BusinessDialog title={item ? t("Sửa ca làm") : t("Xếp ca làm")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       if (!member) return;
-      const startDay = fixedRange ? firstDay : selectedDay;
-      const endDay = form.has('overnight') ? new Date(Date.parse(startDay) + dayMs).toISOString().slice(0, 10) : startDay;
+      const startDay = fixedRange || weekly ? firstDay : selectedDay;
+      const endDay = form.has('overnight') ? addDays(startDay, 1) : startDay;
       void action.send<Schedule>(item ? `/staff-schedules/${item.id}` : '/staff-schedules', {
         membershipId: member, title: value(form, 'title'), note: value(form, 'note'),
         startsAt: vietnamDateTimeInput(`${startDay}T${value(form, 'startsAt')}`),
         endsAt: vietnamDateTimeInput(`${endDay}T${value(form, 'endsAt')}`), kind,
+        ...(weekly && { weeklyThrough: throughWeek, weekdays: selectedDays }),
         ...(fixedRange && { throughDate: lastDay }), ...(fixedSeries && { applyFollowing: true }),
       }, { method: item ? 'PATCH' : 'POST' }).then(result => { if (result) saved(result); });
     })}>
@@ -244,17 +260,43 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
         <label>{t("Tìm nhân viên")}<input type="search" maxLength={120} value={search} placeholder={t("Tìm theo tên hoặc email")}
         onChange={event => setSearch(event.target.value)}/></label>
         <State query={employees} empty={employees.isSuccess && !options.length}/>
-        <label>{t("Nhân viên")}<select value={member} onChange={event => setMember(event.target.value)} required>
+        <label>{t("Nhân viên")}<select value={member} onChange={event => {
+          const next = event.target.value;
+          setMember(next);
+          const preferred = options.find(option => option.id === next)?.scheduleType;
+          setScheduleType(preferred);
+          if (!item && preferred) setKind(preferred);
+          setWeeklyEnd(''); setChosenDays(undefined);
+        }} required>
           <option value="">{t("Chọn nhân viên")}</option>
           {member && !options.some(option => option.id === member) && <option value={member}>{item?.membershipId === member ? item.staffName : t("Nhân viên đã chọn")}</option>}
-          {options.map(option => <option key={option.id} value={option.id}>{employeeName(option)}{option.position && ` · ${option.position}`}</option>)}
+          {options.map(option => <option key={option.id} value={option.id}>{employeeName(option)}
+            {option.scheduleType && ` · ${t(staffScheduleLabels[option.scheduleType])}`}{option.position && ` · ${option.position}`}</option>)}
         </select></label>
       </>}
       <label>{t("Tên ca")}<input name="title" maxLength={120} required defaultValue={item?.title} placeholder={t("Ví dụ: Ca sáng")}/></label>
-      <label>{t("Kiểu ca")}<select value={kind} disabled={!!item} onChange={event => setKind(event.target.value as NonNullable<Schedule['kind']>)}>
+      {(!weekly || item) && <label>{t("Kiểu ca")}<select value={kind} disabled={!!item} onChange={event => setKind(event.target.value as NonNullable<Schedule['kind']>)}>
         <option value="FIXED">{t("Ca cố định")}</option><option value="FLEXIBLE">{t("Ca linh động")}</option>
-      </select></label>
-      {fixedRange ? <>
+      </select></label>}
+      {weekly ? <>
+        <div className="columns">
+          <label>{t('Từ ngày')}<input type="date" value={firstDay} min={today} required onChange={event => {
+            if (event.target.value) { setFirstDay(event.target.value); setWeeklyEnd(''); }
+          }}/></label>
+          <label>{t('Đến ngày')}<input type="date" value={throughWeek} min={firstDay} max={weeklyMax} required
+            onChange={event => setWeeklyEnd(event.target.value)}/></label>
+        </div>
+        <fieldset><legend>{t('Ngày làm việc trong tuần')}</legend>
+          <div className="actions staff-weekdays">
+            {weekdays.map(([number, label]) => <label key={number} className="check">
+              <input type="checkbox" checked={selectedDays.includes(number)} onChange={event =>
+                setChosenDays(event.target.checked ? [...selectedDays, number] : selectedDays.filter(day => day !== number))}/>{t(label)}
+            </label>)}
+          </div>
+        </fieldset>
+        <small>{t(fixed ? 'Lịch lặp hằng tuần đến ngày đã chọn. Ca đã xếp mặc định có mặt.' :
+          'Lịch không cố định áp dụng cho các ngày đã chọn trong tuần này.')}</small>
+      </> : fixedRange ? <>
         <div className="columns">
           <label>{t("Từ ngày")}<input type="date" value={firstDay} min={today} required onChange={event => {
             const next = event.target.value;
@@ -275,7 +317,7 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
       <label className="check"><input type="checkbox" name="overnight" defaultChecked={!!end && end.slice(0, 10) !== selectedDay}/>
         {t("Kết thúc vào ngày hôm sau")}</label>
       <label>{t("Ghi chú")}<textarea name="note" maxLength={500} defaultValue={item?.note}/></label>
-      <button type="submit" className="button" disabled={action.pending || !member}>{t("Lưu ca làm")}</button>
+      <button type="submit" className="button" disabled={action.pending || !member || (weekly && !selectedDays.length)}>{t("Lưu ca làm")}</button>
     </form>{action.feedback}
   </BusinessDialog>;
 }
@@ -295,155 +337,102 @@ function CancelSchedule({ item, close }: { item: Schedule; close: () => void }) 
   </BusinessDialog>;
 }
 
-function PersonalClock() {
+function StaffClockDesk() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
-  const clock = useData<ClockStatus>('/staff-clock', 10000);
   const action = useAction();
-  const [scanning, setScanning] = useState<FaceDirection>();
-  const [faceNotice, setFaceNotice] = useState('');
-  const open = clock.data?.open;
-  const otherBranch = open && open.branchId !== branch.id;
-  return <Panel title={t("Chấm công của tôi")}>
-    <State query={clock}/>
-    {clock.data && <div className="list-row service-list-row">
-      <div><strong>{open ? `Đang làm · ${clock.data.branchName ?? branch.name}` : branch.name}</strong>
-        {open && <small>{t("Vào lúc")} {date(open.checkedInAt)}{open.scheduleTitle && ` · ${open.scheduleTitle}`}</small>}
-        {otherBranch && <small>{t("Chọn chi nhánh đã check-in để check-out.")}</small>}</div>
-      <div className="actions member-face-actions">
-        <button type="button" className="button" disabled={action.pending || !!otherBranch} onClick={() => {
-          setFaceNotice('');
-          void action.send(open ? `/staff-clock/${open.id}/check-out` : '/staff-clock/check-in', undefined, {
-          idempotent: true, message: open ? 'Đã check-out.' : 'Đã check-in.',
-          });
-        }}><Clock3 size={17}/>{open ? 'Check-out' : 'Check-in'}</button>
-        {(['in', 'out'] as const).map(direction => <button key={direction} type="button" className="plain" aria-haspopup="dialog"
-          disabled={action.pending || (direction === 'in' ? !!open : !open || !!otherBranch)} onClick={() => {
-            action.clearFeedback(); setFaceNotice(''); setScanning(direction);
-          }}><ScanFace size={17} aria-hidden="true"/> {t(faceClockLabels[direction])}</button>)}
-      </div>
-    </div>}
-    {action.feedback}
-    {faceNotice && <p className="success" role="status">{faceNotice}</p>}
-    {scanning && <StaffFaceClock direction={scanning} close={() => setScanning(undefined)} saved={message => {
-      setScanning(undefined); setFaceNotice(message);
-    }}/>}
+  const [direction, setDirection] = useState<FaceDirection>();
+  const gallery = useStaffFaceGallery(!!direction);
+  const [last, setLast] = useState<{ direction: FaceDirection; name: string }>();
+  return <Panel title={t('Quầy chấm công · {0}', branch.name)}>
+    <div className="actions staff-clock-buttons">
+      {(['in', 'out'] as const).map(next => <button key={next} type="button" className={next === 'in' ? 'button' : 'plain'}
+        aria-haspopup="dialog" onClick={() => { action.clearFeedback(); setLast(undefined); setDirection(next); }}>
+        <ScanFace size={20} aria-hidden="true"/> {t(faceClockLabels[next])}
+      </button>)}
+    </div>
+    {last && <p className="success" role="status">{t(last.direction === 'in' ? '{0} đã check-in.' : '{0} đã check-out.', last.name)}</p>}
+    {direction && <BusinessDialog title={t(faceClockLabels[direction])} close={() => setDirection(undefined)}
+      pending={action.pending} className="member-face-dialog">
+      <StaffFaceCamera gallery={gallery} resetError={action.clearFeedback} record={async profile => {
+        const result = await action.send<Attendance>('/staff-clock/face-punch', {
+          employeeId: profile.id, photoVersion: profile.photoVersion, direction: direction === 'in' ? 'IN' : 'OUT',
+        }, { idempotent: true });
+        if (!result) return false;
+        setLast({ direction, name: result.staffName });
+        setDirection(undefined);
+        return true;
+      }}/>
+      {action.feedback}
+    </BusinessDialog>}
   </Panel>;
 }
 
-function AttendanceHistory({ management }: { management: boolean }) {
+function AttendanceHistory() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
   const [day, setDay] = useState(() => vietnamDay(Date.now() - 6 * dayMs));
   const [page, setPage] = useState(1);
   const [closing, setClosing] = useState<Attendance>();
   const [checkingIn, setCheckingIn] = useState(false);
-  const [scanning, setScanning] = useState<FaceDirection>();
-  const [faceNotice, setFaceNotice] = useState('');
-  const query = useData<Attendance[]>(`/staff-attendance?day=${day}&view=${management ? 'branch' : 'mine'}&page=${page}`, 10000);
-  return <Panel title={management ? `Chấm công chi nhánh · ${branch.name}` : t("Lịch sử chấm công của tôi")} action={management &&
-    <div className="actions member-face-actions">
-      {(['in', 'out'] as const).map(direction => <button key={direction} type="button" className="plain" aria-haspopup="dialog"
-        onClick={() => { setFaceNotice(''); setScanning(direction); }}><ScanFace size={17} aria-hidden="true"/> {t(faceClockLabels[direction])}</button>)}
-      <button type="button" className="button" onClick={() => setCheckingIn(true)}><Clock3 size={17}/> {t("Check-in nhân viên")}</button>
-    </div>}>
-    {faceNotice && <p className="success" role="status">{faceNotice}</p>}
+  const [notice, setNotice] = useState('');
+  const query = useData<Attendance[]>(`/staff-attendance?day=${day}&view=branch&page=${page}`, 10000);
+  return <Panel title={t('Lịch sử chấm công · {0}', branch.name)} action={
+    <button type="button" className="plain" aria-haspopup="dialog" onClick={() => { setNotice(''); setCheckingIn(true); }}>
+      <Clock3 size={17} aria-hidden="true"/> {t('Check-in thủ công')}
+    </button>}>
+    {notice && <p className="success" role="status">{t(notice)}</p>}
     <WeekSelector day={day} change={next => { setDay(next); setPage(1); }}/>
     <State query={query} empty={query.data?.length === 0}/>
     {query.data?.map(item => {
       const minutes = item.checkedOutAt ? Math.max(0, Math.floor((Date.parse(item.checkedOutAt) - Date.parse(item.checkedInAt)) / 60000)) : null;
       return <div className="list-row service-list-row" key={item.id}>
-        <div><strong>{item.staffName}</strong><small>{item.scheduleTitle ?? 'Ngoài lịch ca'}</small>
+        <div><strong>{item.staffName}</strong><small>{item.scheduleTitle ?? t('Ngoài lịch ca')}</small>
           <small>{t("Vào")} {date(item.checkedInAt)} · {t(staffClockLabels[item.checkInMethod ?? 'MANUAL'])}</small>
-          {item.checkedOutAt && <small>Ra {date(item.checkedOutAt)} · {t(staffClockLabels[item.checkOutMethod ?? 'MANUAL'])}</small>}
+          {item.checkedOutAt && <small>{t('Ra')} {date(item.checkedOutAt)} · {t(staffClockLabels[item.checkOutMethod ?? 'MANUAL'])}</small>}
           {item.closeReason && <small>{t("Lý do đóng hộ:")} {item.closeReason}</small>}
         </div>
         <div className="actions">
           <span className="badge">{minutes === null ? t("Đang làm") : `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`}</span>
-          {management && item.status === 'OPEN' && <button type="button" className="plain" onClick={() => setClosing(item)}>Check-out</button>}
+          {item.scheduleId && item.overtimeApproved !== undefined && <OvertimeControl scheduleId={item.scheduleId}
+            membershipId={item.membershipId} staffName={item.staffName} approved={item.overtimeApproved} paid={!!item.payrollPaymentId}/>}
+          {item.status === 'OPEN' && <button type="button" className="plain" aria-haspopup="dialog"
+            onClick={() => { setNotice(''); setClosing(item); }}>{t('Check-out thủ công')}</button>}
         </div>
       </div>;
     })}
     <Pager page={page} full={query.data?.length === 50} onChange={setPage}/>
     {checkingIn && <CheckInEmployee close={() => setCheckingIn(false)} saved={() => {
-      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setCheckingIn(false);
+      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setCheckingIn(false); setNotice('Đã check-in.');
     }}/>}
-    {closing && <CloseAttendance item={closing} close={() => setClosing(undefined)}/>}
-    {scanning && <StaffFaceClock management direction={scanning} close={() => setScanning(undefined)} saved={message => {
-      setDay(vietnamDay(Date.now() - 6 * dayMs)); setPage(1); setScanning(undefined); setFaceNotice(message);
-    }}/>}
+    {closing && <CloseAttendance item={closing} close={() => setClosing(undefined)}
+      saved={() => { setClosing(undefined); setNotice('Đã check-out.'); }}/>}
   </Panel>;
 }
 
-function StaffFaceClock({ management = false, direction, close, saved }: {
-  management?: boolean; direction: FaceDirection; close: () => void; saved: (message: string) => void;
+function OvertimeControl({ scheduleId, membershipId, staffName, approved, paid }: {
+  scheduleId: string; membershipId: string; staffName: string; approved: boolean; paid?: boolean;
 }) {
   const { t } = useLanguage();
-  const { branch, root } = useBusiness();
   const action = useAction();
-  const [changingPhoto, setChangingPhoto] = useState(false);
-  const [lookingUp, setLookingUp] = useState(false);
-  const [clockError, setClockError] = useState('');
-  const checkoutTargets = useRef(new Map<string, string>());
-  const clock = useData<ClockStatus>('/staff-clock', undefined, !management);
-  const { open, branchName, staffName, photoVersion, canSetPhoto } = (!management ? clock.data : undefined) ?? {};
-  const checkout = direction === 'out';
-  const otherBranch = open && open.branchId !== branch.id;
-  const wrongDirection = checkout ? !open : !!open;
-  const showPhotoForm = !management && canSetPhoto && (!photoVersion || changingPhoto);
-  const clockReady = !management && clock.isSuccess;
-  let notice = '';
-  if (otherBranch) notice = 'Chọn chi nhánh đã check-in để check-out.';
-  else if (wrongDirection) notice = checkout ? 'Chưa có ca đang mở để check-out.' : 'Ca đang mở. Hãy quét mặt check-out khi ra ca.';
-  else if (!photoVersion && !showPhotoForm) notice = 'Hãy lưu ảnh đại diện có khuôn mặt rõ trong Hồ sơ nhân viên để chấm công bằng camera.';
-
-  return <BusinessDialog title={t(faceClockLabels[direction])} close={close}
-    pending={lookingUp || action.pending} className="member-face-dialog">
-    {!management && <State query={clock}/>}
-    {clockReady && notice && <p className="notice">{t(notice)} {otherBranch && branchName}</p>}
-    {clockReady && !notice && showPhotoForm && <StaffOwnPhoto replacing={!!photoVersion} pending={action.pending}
-      cancel={() => setChangingPhoto(false)} save={async image => {
-        const form = new FormData();
-        form.set('image', image);
-        const response = await action.send('/staff-clock/photo', form, { message: 'Đã lưu ảnh đại diện.' });
-        if (response) setChangingPhoto(false);
-      }}/>}
-    {(management || (clockReady && !notice && !showPhotoForm && !!photoVersion)) && <>
-      <StaffFaceCamera key={photoVersion ?? 'branch'} checkout={checkout}
-        personal={photoVersion ? { id: 'own', name: staffName ?? t('Nhân viên'), photoVersion, photoPath: '/staff-clock/photo' } : undefined}
-        record={async profile => {
-          setClockError('');
-          action.clearFeedback();
-          setLookingUp(true);
-          try {
-            let path = '/staff-clock/check-in';
-            if (checkout) {
-              let target = checkoutTargets.current.get(profile.id);
-              if (!target) {
-                const active = management ? (await api<ClockStatus>(`${root}/staff-clock?employeeId=${profile.id}`)).open : open;
-                if (!active) { setClockError('Chưa có ca đang mở để check-out.'); return false; }
-                if (active.branchId !== branch.id) { setClockError('Chọn chi nhánh đã check-in để check-out.'); return false; }
-                target = active.id;
-                checkoutTargets.current.set(profile.id, target);
-              }
-              path = `/staff-clock/${target}/check-out`;
-            }
-            const response = await action.send<Attendance>(path,
-              { photoVersion: profile.photoVersion, ...(management && { employeeId: profile.id }) }, { idempotent: true });
-            if (!response) return false;
-            saved(t(checkout ? '{0} đã check-out.' : '{0} đã check-in.', response.staffName));
-            return true;
-          } catch (error) {
-            setClockError(error instanceof Error ? error.message : 'Yêu cầu chưa thành công.');
-            return false;
-          } finally { setLookingUp(false); }
-        }}/>
-      {!management && canSetPhoto && <button type="button" className="plain" disabled={lookingUp || action.pending}
-        onClick={() => { action.clearFeedback(); setClockError(''); setChangingPhoto(true); }}>{t('Thay ảnh đại diện')}</button>}
-    </>}
-    {clockError && <p className="error" role="alert">{t(clockError)}</p>}
-    {action.feedback}
-  </BusinessDialog>;
+  const [open, setOpen] = useState(false);
+  const label = approved ? 'Thu hồi duyệt tăng ca' : 'Duyệt tăng ca';
+  return <>
+    {approved && <span className="badge">{t('Đã duyệt tăng ca')}</span>}
+    {!paid && <button className="plain" type="button" aria-haspopup="dialog" onClick={() => {
+      action.clearFeedback(); setOpen(true);
+    }}>{t(label)}</button>}
+    {open && <BusinessDialog title={t(label)} close={() => setOpen(false)} pending={action.pending}>
+      <p><strong>{staffName}</strong></p>
+      <p className="muted">{t(approved ? 'Phần giờ vượt ca sẽ được bỏ khỏi bảng lương chưa chốt.' :
+        'Phần giờ vượt ca thực tế sẽ được tính vào lương theo đơn giá tăng ca.')}</p>
+      {action.feedback}
+      <button type="button" className="button" disabled={action.pending} onClick={() => {
+        void action.send(`/staff-schedules/${scheduleId}/overtime`, { approved: !approved, expectedMembershipId: membershipId }, { method: 'PATCH' })
+          .then(result => { if (result) setOpen(false); });
+      }}>{t('Xác nhận')}</button>
+    </BusinessDialog>}
+  </>;
 }
 
 function CheckInEmployee({ close, saved }: { close: () => void; saved: () => void }) {
@@ -453,7 +442,7 @@ function CheckInEmployee({ close, saved }: { close: () => void; saved: () => voi
   const [search, setSearch] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`);
-  return <BusinessDialog title={t("Check-in nhân viên")} close={close} pending={action.pending}>
+  return <BusinessDialog title={t('Check-in thủ công')} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, () => {
       if (!employeeId) return;
       void action.send('/staff-clock/check-in', { employeeId }, { idempotent: true }).then(result => { if (result) saved(); });
@@ -470,14 +459,14 @@ function CheckInEmployee({ close, saved }: { close: () => void; saved: () => voi
   </BusinessDialog>;
 }
 
-function CloseAttendance({ item, close }: { item: Attendance; close: () => void }) {
+function CloseAttendance({ item, close, saved }: { item: Attendance; close: () => void; saved: () => void }) {
   const { t } = useLanguage();
   const action = useAction();
-  return <BusinessDialog title={`Check-out hộ · ${item.staffName}`} close={close} pending={action.pending}>
+  return <BusinessDialog title={t('Check-out thủ công · {0}', item.staffName)} close={close} pending={action.pending}>
     <p>{t("Giờ ra sẽ được ghi theo thời điểm xác nhận.")}</p>
     <form onSubmit={event => submit(event, form => {
       void action.send(`/staff-clock/${item.id}/check-out`, { reason: value(form, 'reason') }, { idempotent: true })
-        .then(result => { if (result) close(); });
+        .then(result => { if (result) saved(); });
     })}>
       <label>{t("Lý do")}<input name="reason" maxLength={120} required/></label>
       <button type="submit" className="button" disabled={action.pending}>{t("Xác nhận check-out")}</button>

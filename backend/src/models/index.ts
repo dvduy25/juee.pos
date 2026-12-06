@@ -301,11 +301,12 @@ admissionTickets.index({ tenantId: 1, branchId: 1, saleId: 1 });
 admissionTickets.index({ tenantId: 1, branchId: 1, usedAt: -1, _id: -1 });
 export const AdmissionTicket = model('AdmissionTicket', admissionTickets);
 
+export const staffShiftKinds = ['FIXED', 'FLEXIBLE'] as const;
 const memberships = new Schema({
   userId: Schema.Types.ObjectId, tenantId: { ...id, index: true }, role: { type: String, enum: roles, required: true },
   branchIds: ids, disabled: { type: Boolean, default: false },
   staffName: String, phone: String, position: String, specialty: String, certifications: String, archivedAt: Date,
-  staffAvatarVersion: String,
+  staffAvatarVersion: String, scheduleType: { type: String, enum: staffShiftKinds },
 }, { collection: 'Membership', timestamps: true });
 memberships.index({ userId: 1, tenantId: 1 }, {
   name: 'membership_account_tenant', unique: true, partialFilterExpression: { userId: { $type: 'objectId' } },
@@ -325,13 +326,13 @@ const staffDocuments = new Schema({
 staffDocuments.index({ tenantId: 1, membershipId: 1, digest: 1 }, { unique: true });
 export const StaffDocument = model('StaffDocument', staffDocuments);
 
-export const staffShiftKinds = ['FIXED', 'FLEXIBLE'] as const;
 export const staffDeviceMethods = ['FINGERPRINT', 'CARD', 'FACE'] as const;
 const staffAttendanceMethods = ['MANUAL', ...staffDeviceMethods] as const;
 const staffSchedules = new Schema({ tenantId: id, branchId: id, membershipId: id, staffName: text,
   title: text, note: String, startsAt: { type: Date, required: true }, endsAt: { type: Date, required: true },
   canceledAt: Date, leaveAt: Date, leaveReason: String,
   kind: { type: String, enum: staffShiftKinds }, targetMinutes: Number, seriesId: Schema.Types.ObjectId,
+  overtimeApprovedAt: Date, defaultPresent: Boolean,
 }, { timestamps: true });
 staffSchedules.index({ tenantId: 1, branchId: 1, startsAt: 1, _id: 1 });
 staffSchedules.index({ tenantId: 1, membershipId: 1, startsAt: 1 });
