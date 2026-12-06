@@ -1,17 +1,16 @@
 'use client';
 
-import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
-import { amount, currency, date, submit, value, vietnamLocalTime } from '@/lib/format';
+import { currency, date, submit, value, vietnamLocalTime } from '@/lib/format';
 import { paymentMethodLabels, ServicePaymentField, type PaymentMethod } from '@/features/dashboard/service-payment';
+import { readStaffPayRate, StaffPayRateFields, type StaffPayRate as Rate } from './staff-pay-rate';
 
 type Period = { from: string; to: string };
 type Worker = { id: string; name: string; position?: string; archivedAt?: string };
-type Rate = { effectiveOn: string; unit: 'HOUR' | 'SHIFT'; rate: number; overtimeRate: number; shiftMinutes?: number };
 type Line = Omit<Rate, 'effectiveOn'> & { day: string; label: string; attendanceIds: string[]; regularMinutes: number;
   overtimeMinutes: number; baseAmount: number; overtimeAmount: number };
 type Preview = { employee: Worker; lines: Line[]; rates: Rate[]; amount: number; baseAmount: number; overtimeAmount: number;
@@ -159,33 +158,11 @@ function PayrollLines({ lines }: { lines: Line[] }) {
 function RateEditor({ path, rate, startingDay, close, saved }: { path: string; rate?: Rate; startingDay: string; close: () => void; saved: () => void }) {
   const { t } = useLanguage();
   const action = useAction();
-  const [unit, setUnit] = useState<Rate['unit']>(rate?.unit ?? 'HOUR');
   return <BusinessDialog title={t("Đơn giá lương")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
-      void action.send(`${path}/rate`, { effectiveOn: value(form, 'effectiveOn'), unit, rate: amount(form, 'rate'),
-        overtimeRate: amount(form, 'overtimeRate'),
-        ...(unit === 'SHIFT' && { shiftMinutes: amount(form, 'shiftHours') * 60 + amount(form, 'shiftExtraMinutes') }),
-      }, { method: 'PATCH' }).then(result => { if (result) saved(); });
+      void action.send(`${path}/rate`, readStaffPayRate(form), { method: 'PATCH' }).then(result => { if (result) saved(); });
     })}>
-      <label>{t("Áp dụng từ ngày")}<input type="date" name="effectiveOn" min="1970-01-01" defaultValue={rate?.effectiveOn ?? startingDay} required/></label>
-      <label>{t("Cách trả lương")}<select value={unit} onChange={event => setUnit(event.target.value as Rate['unit'])}>
-        <option value="HOUR">{t("Theo giờ")}</option><option value="SHIFT">Theo ca</option>
-      </select></label>
-      {unit === 'SHIFT' && <fieldset>
-        <legend>{t("Thời lượng một ca")}</legend>
-        <div className="columns">
-          <label>{t("Số giờ")}<input name="shiftHours" type="number" min={0} max={24} step={1}
-            defaultValue={Math.floor((rate?.shiftMinutes ?? 480) / 60)} required/></label>
-          <label>{t("Số phút lẻ")}<input name="shiftExtraMinutes" type="number" min={0} max={59} step={1}
-            defaultValue={(rate?.shiftMinutes ?? 480) % 60} required/></label>
-        </div>
-        <small>{t("Tính đủ đơn giá khi làm đủ thời lượng một ca. Làm ít hơn tính theo tỷ lệ thời gian thực tế. Duyệt ca để tính tiền phần giờ vượt.")}</small>
-      </fieldset>}
-      <div className="columns">
-        <label>{t("Lương thường (đ/")}{rateUnit(unit)})<MoneyInput name="rate" min={1} max={1000000000000} defaultValue={rate?.rate} required/></label>
-        <label>{t("Tăng ca (đ/giờ)")}<MoneyInput name="overtimeRate" min={1} max={1000000000000} defaultValue={rate?.overtimeRate} required/></label>
-      </div>
-      {unit === 'HOUR' && <p className="muted">{t("Giờ làm thêm được tính theo lịch đã xếp và xác nhận tăng ca của quản lý.")}</p>}
+      <StaffPayRateFields rate={rate} effectiveOn={rate?.effectiveOn ?? startingDay}/>
       <button type="submit" className="button" disabled={action.pending}>{t("Lưu đơn giá")}</button>
     </form>{action.feedback}
   </BusinessDialog>;

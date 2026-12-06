@@ -631,12 +631,35 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(staffProfiles, 'POST', profilePayload, delegatedManager)).status, 400);
     assert.equal((await request(staffProfiles, 'POST', staffForm({ ...profilePayload, citizenId: undefined }), delegatedManager)).status, 400);
     assert.equal((await request(staffProfiles, 'POST', staffForm({ ...profilePayload, branchIds: [primary.id] }), delegatedManager)).status, 403);
-    const employeeResponse = await request(staffProfiles, 'POST', staffForm(profilePayload, true), delegatedManager);
+    const rateDay = facilityToday();
+    const firstRate = { branchId: added.id, effectiveOn: shiftDays(rateDay, -1), unit: 'HOUR', rate: 30000, overtimeRate: 50000 };
+    const employeeResponse = await request(staffProfiles, 'POST', staffForm({ ...profilePayload, payRate: firstRate }, true), delegatedManager);
     assert.equal(employeeResponse.status, 201);
     const employeeProfile = await employeeResponse.json();
     assert.equal(employeeProfile.userId, undefined);
     assert.equal(employeeProfile.citizenId, undefined);
+    assert.equal(employeeProfile.payRate, undefined);
     assert.ok(employeeProfile.staffAvatarVersion);
+    const profileRatePath = `${staffProfiles}/${employeeProfile.id}/pay-rate?branchId=${added.id}`;
+    const initialProfileRate = await (await request(profileRatePath, 'GET', undefined, delegatedManager)).json();
+    assert.equal(initialProfileRate.rate.unit, 'HOUR');
+    assert.equal(initialProfileRate.rate.rate, 30000);
+    const shiftRate = { branchId: added.id, effectiveOn: rateDay, unit: 'SHIFT', rate: 250000, overtimeRate: 65000, shiftMinutes: 450 };
+    const changedPay = await request(`${branchRoot}/staff/${employeeProfile.id}`, 'PATCH', { payRate: shiftRate }, owner);
+    assert.equal(changedPay.status, 200);
+    const changedProfileRate = await (await request(profileRatePath, 'GET', undefined, delegatedManager)).json();
+    assert.deepEqual(changedProfileRate.rate, { effectiveOn: rateDay, unit: 'SHIFT', rate: 250000, overtimeRate: 65000, shiftMinutes: 450 });
+    const badPayBranch = await request(`${staffProfiles}/${employeeProfile.id}`, 'PATCH', {
+      staffName: 'Không được lưu', payRate: { ...shiftRate, branchId: primary.id },
+    }, owner);
+    assert.equal(badPayBranch.status, 400);
+    assert.equal((await Membership.findById(employeeProfile.id).lean())?.staffName, profilePayload.staffName);
+    assert.equal((await request(profileRatePath, 'GET', undefined, staff)).status, 403);
+    const shiftDurationRoute = `${workSchedules}/shift-duration?membershipId=${employeeProfile.id}`;
+    assert.deepEqual(await (await request(`${shiftDurationRoute}&on=${firstRate.effectiveOn}`, 'GET', undefined, delegatedManager)).json(),
+      { shiftMinutes: null });
+    assert.deepEqual(await (await request(`${shiftDurationRoute}&on=${rateDay}`, 'GET', undefined, delegatedManager)).json(),
+      { shiftMinutes: 450 });
     const employeeIdentityPath = `${staffProfiles}/${employeeProfile.id}/identity`;
     const identityResponse = await request(employeeIdentityPath, 'GET', undefined, delegatedManager);
     assert.equal(identityResponse.status, 200);

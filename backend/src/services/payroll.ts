@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import type { staffPayUnits } from '../models';
+import type { ClientSession, Types } from 'mongoose';
+import { logChange, type Scope } from '../middleware/business-access';
+import { StaffPayRate, type staffPayUnits } from '../models';
+import type { PayRateInput } from '../validators/staff-pay-rate';
 import { facilityToday } from './membership-plans';
 
 export type PayrollRate = { effectiveOn: string; unit: typeof staffPayUnits[number]; rate: number; overtimeRate: number; shiftMinutes?: number | null };
@@ -13,6 +16,22 @@ export type WorkTime = {
 };
 
 const minute = 60_000;
+
+export function activeStaffPayRate(scope: Scope, membershipId: Types.ObjectId, on: string) {
+  return StaffPayRate.findOne({ ...scope, membershipId, effectiveOn: { $lte: on } })
+    .sort('-effectiveOn').select('effectiveOn unit rate overtimeRate shiftMinutes -_id').lean();
+}
+
+export async function saveStaffPayRate(scope: Scope, membershipId: Types.ObjectId, input: PayRateInput,
+  actorId: string, session: ClientSession) {
+  const { effectiveOn, shiftMinutes, ...rateTerms } = input;
+  const profile = await StaffPayRate.findOneAndUpdate({ ...scope, membershipId, effectiveOn },
+    { $set: { ...rateTerms, ...(shiftMinutes !== undefined && { shiftMinutes }) },
+      ...(input.unit === 'HOUR' && { $unset: { shiftMinutes: 1 } }) },
+    { upsert: true, returnDocument: 'after', session, runValidators: true }).lean();
+  await logChange(scope, actorId, 'PAYROLL_RATE_SET', membershipId, session, input);
+  return profile;
+}
 
 export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[], now = new Date()) {
   const rates = [...rateHistory].sort((a, b) => b.effectiveOn.localeCompare(a.effectiveOn));

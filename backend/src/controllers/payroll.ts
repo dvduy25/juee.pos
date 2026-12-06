@@ -4,24 +4,20 @@ import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { transaction } from '../config/db';
 import { access, logChange, type Scope } from '../middleware/business-access';
-import { CashEntry, Membership, StaffAttendance, StaffPayPayment, StaffPayRate, StaffSchedule, User, recordedPaymentMethods, staffPayUnits } from '../models';
+import { CashEntry, Membership, StaffAttendance, StaffPayPayment, StaffPayRate, StaffSchedule, User, recordedPaymentMethods } from '../models';
 import { scopedRoute } from '../routes/branch';
-import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
 import { expenseLabels } from '../services/operating-expenses';
-import { calculatePayroll } from '../services/payroll';
+import { calculatePayroll, saveStaffPayRate } from '../services/payroll';
 import { idempotent } from '../services/sales';
 import { found, localFilter, mongoId } from '../utils/db';
 import { objectId, read } from '../validators/common';
-import { amount, pageSchema } from '../validators/sales';
+import { pageSchema } from '../validators/sales';
+import { payrollDay, payRateInput } from '../validators/staff-pay-rate';
 
 type Route = { tenantId: string; branchId: string; id: string; paymentId: string };
-const localDay = z.string().refine(value => value >= '1970-01-01' && isStayDate(value), 'Ngày không hợp lệ.');
-const periodInput = z.object({ from: localDay, to: localDay });
+const periodInput = z.object({ from: payrollDay, to: payrollDay });
 type Period = z.output<typeof periodInput>;
-const payRateInput = z.object({ effectiveOn: localDay, unit: z.enum(staffPayUnits), rate: amount, overtimeRate: amount,
-  shiftMinutes: z.number().int().min(1).max(1440).optional() }).strict()
-  .refine(input => input.unit === 'SHIFT' || input.shiftMinutes === undefined, 'Chỉ cài số giờ một ca khi trả lương theo ca.');
 
 function attendanceRange({ from, to }: Period) {
   const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;
@@ -115,13 +111,7 @@ export class PayrollController {
     return transaction(async session => {
       const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'finance.manage', session);
       const worker = await payrollWorker(scope, id, membership.role === 'OWNER', session);
-      const { effectiveOn, shiftMinutes, ...rateTerms } = input;
-      const profile = await StaffPayRate.findOneAndUpdate({ ...scope, membershipId: worker.id, effectiveOn },
-        { $set: { ...rateTerms, ...(shiftMinutes !== undefined && { shiftMinutes }) },
-          ...(input.unit === 'HOUR' && { $unset: { shiftMinutes: 1 } }) },
-        { upsert: true, returnDocument: 'after', session, runValidators: true }).lean();
-      await logChange(scope, actorId, 'PAYROLL_RATE_SET', worker.id, session, input);
-      return profile;
+      return saveStaffPayRate(scope, worker.id, input, actorId, session);
     });
   }
 

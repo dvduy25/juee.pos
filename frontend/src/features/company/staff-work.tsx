@@ -21,6 +21,15 @@ const vietnamDay = (now = Date.now()) => vietnamLocalTime(now).slice(0, 10);
 const addDays = (day: string, count: number) => new Date(Date.parse(day) + count * dayMs).toISOString().slice(0, 10);
 const weekdayNumber = (day: string) => new Date(day).getUTCDay();
 const weekdays = [[1, 'Thứ Hai'], [2, 'Thứ Ba'], [3, 'Thứ Tư'], [4, 'Thứ Năm'], [5, 'Thứ Sáu'], [6, 'Thứ Bảy'], [0, 'Chủ nhật']] as const;
+const minutesPerDay = 24 * 60;
+const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+function endOfShift(start: string, duration: number) {
+  const total = clockMinutes(start) + duration;
+  const local = total % minutesPerDay;
+  return { time: `${String(Math.floor(local / 60)).padStart(2, '0')}:${String(local % 60).padStart(2, '0')}`,
+    overnight: total >= minutesPerDay };
+}
 type Schedule = { id: string; membershipId: string; staffName: string; title: string; note?: string;
   startsAt: string; endsAt: string; canceledAt?: string; hasAttendance?: boolean;
   state: 'PLANNED' | 'WORKING' | 'ATTENDED' | 'EXPECTED_PRESENT' | 'LEAVE' | 'ABSENT' | 'CANCELED'; leaveReason?: string;
@@ -233,6 +242,8 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
   const end = item && vietnamLocalTime(item.endsAt);
   const selectedDay = start?.slice(0, 10) ?? day;
   const calendarDay = selectedDay < today ? today : selectedDay;
+  const [startTime, setStartTime] = useState(start?.slice(11, 16) ?? '08:00');
+  const [endOverride, setEndOverride] = useState(end ? { time: end.slice(11, 16), overnight: end.slice(0, 10) !== selectedDay } : undefined);
   const [firstDay, setFirstDay] = useState(calendarDay);
   const [scheduleType, setScheduleType] = useState<Employee['scheduleType']>();
   const [weeklyEnd, setWeeklyEnd] = useState('');
@@ -244,19 +255,26 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
   const weeklyMax = addDays(firstDay, (7 - weekdayNumber(firstDay)) % 7);
   const anchorDay = fixed ? calendarDay : variableWeek ? firstDay : selectedDay;
   const selectedDays = chosenDays ?? [weekdayNumber(anchorDay)];
+  const firstWeekdayOffset = weekly && selectedDays.length ?
+    Math.min(...selectedDays.map(weekday => (weekday - weekdayNumber(anchorDay) + 7) % 7)) : 0;
+  const shiftTerms = useData<{ shiftMinutes: number | null }>(
+    `/staff-schedules/shift-duration?membershipId=${member}&on=${addDays(anchorDay, firstWeekdayOffset)}`, undefined, !!member);
+  const standard = shiftTerms.data?.shiftMinutes;
+  const plannedEnd = endOverride ?? (standard && startTime ? endOfShift(startTime, standard) : { time: '12:00', overnight: false });
+  const plannedMinutes = clockMinutes(plannedEnd.time) - clockMinutes(startTime) + (plannedEnd.overnight ? minutesPerDay : 0);
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, !fixedSeries);
   const options = employees.data ?? [];
   return <BusinessDialog title={item ? t("Sửa ca làm") : t("Xếp ca làm")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       if (!member) return;
-      const endOffset = form.has('overnight') ? 1 : 0;
-      const endTime = value(form, 'endsAt');
+      const endOffset = plannedEnd.overnight ? 1 : 0;
+      const endTime = plannedEnd.time;
       const firstEnd = vietnamDateTimeInput(`${addDays(anchorDay, endOffset)}T${endTime}`);
       const startDay = fixed && Date.parse(firstEnd) <= Date.now() ? addDays(anchorDay, 1) : anchorDay;
       const endDay = addDays(startDay, endOffset);
       void action.send<Schedule>(item ? `/staff-schedules/${item.id}` : '/staff-schedules', {
         membershipId: member, title: value(form, 'title'), note: value(form, 'note'),
-        startsAt: vietnamDateTimeInput(`${startDay}T${value(form, 'startsAt')}`),
+        startsAt: vietnamDateTimeInput(`${startDay}T${startTime}`),
         endsAt: vietnamDateTimeInput(`${endDay}T${endTime}`), kind,
         ...(weekly && { weeklyThrough: fixed ? addDays(startDay, 363) : weeklyEnd || weeklyMax, weekdays: selectedDays }),
         ...(fixedSeries && { applyFollowing: true }),
@@ -272,6 +290,7 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
           const preferred = options.find(option => option.id === next)?.scheduleType;
           setScheduleType(preferred);
           if (!item && preferred) setKind(preferred);
+          if (!item) setEndOverride(undefined);
           setFirstDay(calendarDay); setWeeklyEnd(''); setChosenDays(undefined);
         }} required>
           <option value="">{t("Chọn nhân viên")}</option>
@@ -307,13 +326,22 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
         {fixedSeries && <small>{t("Áp dụng từ ngày này cho các ca sau trong cùng lịch chưa chấm công.")}</small>}
       </>}
       <div className="columns">
-        <label>{t("Giờ bắt đầu")}<input type="time" name="startsAt" defaultValue={start?.slice(11, 16) ?? '08:00'} required/></label>
-        <label>{t("Giờ kết thúc")}<input type="time" name="endsAt" defaultValue={end?.slice(11, 16) ?? '12:00'} required/></label>
+        <label>{t("Giờ bắt đầu")}<input type="time" name="startsAt" value={startTime} required onChange={event => {
+          setStartTime(event.target.value);
+          if (standard) setEndOverride(undefined);
+        }}/></label>
+        <label>{t("Giờ kết thúc")}<input type="time" name="endsAt" value={plannedEnd.time} required
+          onChange={event => setEndOverride({ ...plannedEnd, time: event.target.value })}/></label>
       </div>
-      <label className="check"><input type="checkbox" name="overnight" defaultChecked={!!end && end.slice(0, 10) !== selectedDay}/>
+      <label className="check"><input type="checkbox" name="overnight" checked={plannedEnd.overnight}
+        onChange={event => setEndOverride({ ...plannedEnd, overnight: event.target.checked })}/>
         {t("Kết thúc vào ngày hôm sau")}</label>
+      {standard && <small>{t('Ca chuẩn {0} giờ {1} phút.', Math.floor(standard / 60), standard % 60)}
+        {startTime && plannedEnd.time && plannedMinutes > 0 && plannedMinutes !== standard &&
+          ` ${t('Thời lượng đã chọn {0} giờ {1} phút.', Math.floor(plannedMinutes / 60), plannedMinutes % 60)}`}</small>}
+      <State query={shiftTerms}/>
       <label>{t("Ghi chú")}<textarea name="note" maxLength={500} defaultValue={item?.note}/></label>
-      <button type="submit" className="button" disabled={action.pending || !member || (weekly && !selectedDays.length)}>{t("Lưu ca làm")}</button>
+      <button type="submit" className="button" disabled={action.pending || shiftTerms.isLoading || !member || (weekly && !selectedDays.length)}>{t("Lưu ca làm")}</button>
     </form>{action.feedback}
   </BusinessDialog>;
 }

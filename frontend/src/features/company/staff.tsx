@@ -1,16 +1,18 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { BusinessDialog } from '@/components/business-dialog';
 import { Pager, Panel, State } from '@/components/business-ui';
 import { useAction, useBusiness, useData } from '@/hooks/use-business';
-import { maskAccountEmail, submit, value } from '@/lib/format';
+import { currency, maskAccountEmail, submit, value, vietnamLocalTime } from '@/lib/format';
 import { roleNames } from '@/features/dashboard/navigation';
 import type { Branch } from '@/types/business';
 import { StaffAvatar, StaffIdentityFields, useStaffIdentity } from './staff-identity';
 import { OwnStaffPortrait } from './staff-own-photo';
+import { readStaffPayRate, StaffPayRateFields, type StaffPayRate } from './staff-pay-rate';
 
 export const staffScheduleLabels = { FIXED: 'Ca cố định', FLEXIBLE: 'Ca không cố định' } as const;
 export type Employee = { id: string; role: string; branchIds: string[]; disabled?: boolean; scheduleType?: keyof typeof staffScheduleLabels;
@@ -104,13 +106,22 @@ function StaffForm({ employee, initialRole, close, saved }: {
   employee?: Employee; initialRole: 'CASHIER' | 'COACH' | 'MANAGER'; close: () => void; saved: (notice: string) => void;
 }) {
   const { t } = useLanguage();
-  const { branch, branches, role: actorRole } = useBusiness();
+  const { tenantId, branch, branches, role: actorRole } = useBusiness();
+  const client = useQueryClient();
   const action = useAction();
   const [createAccount, setCreateAccount] = useState(true);
   const [role, setRole] = useState(employee?.role ?? initialRole);
   const [notice, setNotice] = useState('');
   const [avatar, setAvatar] = useState<File>();
+  const [assigned, setAssigned] = useState(employee?.branchIds ?? [branch.id]);
+  const [payBranchChoice, setPayBranchChoice] = useState(branch.id);
+  const [editPay, setEditPay] = useState(false);
   const identity = useStaffIdentity(employee?.id);
+  const payBranches = branches.filter(item => assigned.includes(item.id));
+  const payBranch = payBranches.find(item => item.id === payBranchChoice) ?? payBranches[0];
+  const payQuery = useData<{ rate: StaffPayRate | null }>(`/staff/${employee?.id}/pay-rate?branchId=${payBranch?.id}`, undefined, !!employee && !!payBranch);
+  const currentPay = payQuery.data?.rate ?? undefined;
+  const canSavePay = !!payBranch && (!employee || payQuery.isSuccess);
   const needsAccount = role === 'MANAGER' && !employee?.user;
   const requiresIdentity = !employee || (role === 'MANAGER' && employee.role !== 'MANAGER');
   const title = initialRole === 'MANAGER' ? t("Thêm quản lý") : initialRole === 'COACH' ? t("Thêm huấn luyện viên") : t("Thêm nhân viên");
@@ -124,6 +135,8 @@ function StaffForm({ employee, initialRole, close, saved }: {
       setNotice('');
       const branchIds = form.getAll('branch');
       if (!branchIds.length) { setNotice('Hãy chọn ít nhất một chi nhánh.'); return; }
+      if (editPay && !canSavePay) return;
+      const payRate = editPay && payBranch ? { ...readStaffPayRate(form), branchId: payBranch.id } : undefined;
       const documents = form.getAll('documents').filter((file): file is File => file instanceof File && !!file.size);
       const removals = form.getAll('removeDocumentId');
       const uploads = avatar instanceof File && avatar.size ? [avatar, ...documents] : documents;
@@ -144,6 +157,7 @@ function StaffForm({ employee, initialRole, close, saved }: {
       const citizenId = value(form, 'citizenId');
       const body = new FormData();
       body.set('profile', JSON.stringify({ ...profile, ...credentials,
+        ...(payRate && { payRate }),
         ...(citizenId && { citizenId }),
         ...(employee && { disabled: form.has('disabled'), removeDocumentIds: removals }),
       }));
@@ -153,6 +167,9 @@ function StaffForm({ employee, initialRole, close, saved }: {
         body,
         { method: employee ? 'PATCH' : 'POST' }).then(result => {
         if (!result) return;
+        if (payRate && payRate.branchId !== branch.id) {
+          void client.invalidateQueries({ queryKey: ['business', `/tenants/${tenantId}/branches/${payRate.branchId}`] });
+        }
         const message = employee ? t("Đã lưu hồ sơ nhân viên.") : t("Đã thêm nhân viên.");
         saved(result.verificationRequired ? `${message} Quản lý cần xác minh email trước khi đăng nhập.` : message);
       });
@@ -180,29 +197,45 @@ function StaffForm({ employee, initialRole, close, saved }: {
       {employee && <State query={identity}/>}
       {(!employee || identity.data) && <StaffIdentityFields id={employee?.id} version={employee?.staffAvatarVersion}
         identity={identity.data} required={requiresIdentity} avatar={avatar} setAvatar={setAvatar} pending={action.pending}/>}
-      <BranchAssignments branches={branches} selected={employee?.branchIds ?? [branch.id]}
+      <BranchAssignments branches={branches} selected={assigned} change={next => {
+        if (payBranch && !next.includes(payBranch.id)) setEditPay(false);
+        setAssigned(next);
+      }}
         label={role === 'MANAGER' ? t("Cửa hàng và chi nhánh được phép vào") : t("Chi nhánh làm việc")}/>
+      <fieldset><legend>{t('Lương')}</legend>
+        {payBranch ? <>
+          {payBranches.length > 1 ? <label>{t('Chi nhánh áp dụng đơn giá')}
+            <select value={payBranch.id} onChange={event => { setPayBranchChoice(event.target.value); setEditPay(false); }}>
+              {payBranches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label> : <p className="muted">{t('Đơn giá áp dụng tại {0}.', payBranch.name)}</p>}
+          {employee && <State query={payQuery}/>}
+          {currentPay && <p className="muted">{t('Đang áp dụng')} <strong>{currency.format(currentPay.rate)}</strong>
+            {' · '}{t(currentPay.unit === 'HOUR' ? 'Theo giờ' : 'Theo ca')}</p>}
+          <label className="check"><input type="checkbox" checked={editPay} disabled={!canSavePay || action.pending}
+            onChange={event => setEditPay(event.target.checked)}/>{t(currentPay ? 'Đổi đơn giá lương' : 'Cài đơn giá')}</label>
+          {editPay && canSavePay && <StaffPayRateFields key={payBranch.id} rate={currentPay} effectiveOn={vietnamLocalTime().slice(0, 10)}/>}
+        </> : <p className="muted">{t('Chọn chi nhánh làm việc để cài đơn giá.')}</p>}
+      </fieldset>
       {employee && <label className="check"><input type="checkbox" name="disabled" defaultChecked={employee.disabled}/> {t("Ngừng hoạt động tại doanh nghiệp")}</label>}
-      <button type="submit" className="button" disabled={action.pending || (!!employee && !identity.data)}>{employee ? t("Lưu hồ sơ") : title}</button>
+      <button type="submit" className="button" disabled={action.pending || (!!employee && !identity.data) || (editPay && !canSavePay)}>{employee ? t("Lưu hồ sơ") : title}</button>
     </form>{action.feedback}
     {notice && <p className="error" role="alert">{notice}</p>}
   </BusinessDialog>;
 }
 
-function BranchAssignments({ branches, selected, label }: { branches: Branch[]; selected: string[]; label: string }) {
+function BranchAssignments({ branches, selected, label, change }: {
+  branches: Branch[]; selected: string[]; label: string; change: (selected: string[]) => void;
+}) {
   const { t } = useLanguage();
-  const [checked, setChecked] = useState(() => new Set(selected));
   return <fieldset><legend>{label}</legend>
     {branches.length > 1 && <div className="actions">
-      <button type="button" className="plain" onClick={() => setChecked(new Set(branches.map(branch => branch.id)))}>{t("Chọn tất cả")}</button>
-      <button type="button" className="plain" onClick={() => setChecked(new Set())}>{t("Bỏ chọn tất cả")}</button>
+      <button type="button" className="plain" onClick={() => change(branches.map(branch => branch.id))}>{t("Chọn tất cả")}</button>
+      <button type="button" className="plain" onClick={() => change([])}>{t("Bỏ chọn tất cả")}</button>
     </div>}
     {branches.map(branch => <label className="check" key={branch.id}>
-      <input type="checkbox" name="branch" value={branch.id} checked={checked.has(branch.id)} onChange={event => {
-        const next = new Set(checked);
-        if (event.target.checked) next.add(branch.id); else next.delete(branch.id);
-        setChecked(next);
-      }}/>{branch.name}
+      <input type="checkbox" name="branch" value={branch.id} checked={selected.includes(branch.id)} onChange={event =>
+        change(event.target.checked ? [...selected, branch.id] : selected.filter(id => id !== branch.id))}/>{branch.name}
     </label>)}
   </fieldset>;
 }
@@ -212,6 +245,7 @@ function ManagerAssignments({ employee, close, saved }: { employee: Employee; cl
   const { branches } = useBusiness();
   const action = useAction();
   const [error, setError] = useState('');
+  const [assigned, setAssigned] = useState(employee.branchIds);
   return <BusinessDialog title={t("Phân quyền cửa hàng")} close={close} pending={action.pending}>
     <p><strong>{employeeName(employee)}</strong>{employee.user && ` · ${maskAccountEmail(employee.user.email)}`}</p>
     <form onSubmit={event => submit(event, form => {
@@ -219,7 +253,7 @@ function ManagerAssignments({ employee, close, saved }: { employee: Employee; cl
       setError(branchIds.length ? '' : 'Hãy chọn ít nhất một cửa hàng hoặc chi nhánh. Dùng Ngừng hoạt động để thu hồi toàn bộ quyền.');
       if (branchIds.length) void action.send(`/staff/${employee.id}`, { branchIds }, { method: 'PATCH' }).then(result => { if (result) saved(); });
     })}>
-      <BranchAssignments branches={branches} selected={employee.branchIds} label={t("Cửa hàng và chi nhánh được phép vào")}/>
+      <BranchAssignments branches={branches} selected={assigned} change={setAssigned} label={t("Cửa hàng và chi nhánh được phép vào")}/>
       {error && <p className="error" role="alert">{t(error)}</p>}
       <button type="submit" className="button" disabled={action.pending}>{t("Lưu quyền")}</button>
     </form>{action.feedback}

@@ -11,6 +11,7 @@ import { Branch, Membership, StaffAttendance, StaffIdentity, StaffSchedule, User
 import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
+import { activeStaffPayRate } from '../services/payroll';
 import { idempotent } from '../services/sales';
 import { clockIn, clockOut, findOpenAttendance, staffEmployee } from '../services/staff-attendance';
 import { saveStaffIdentity, staffAvatarImage } from '../services/staff-identity';
@@ -19,6 +20,7 @@ import { expandStaffShiftRange, expandStaffShifts, expandStaffWeeklyRange, isSam
 import { found, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
 import { pageSchema } from '../validators/sales';
+import { payrollDay } from '../validators/staff-pay-rate';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const dateTime = z.string().datetime({ offset: true }).transform(value => new Date(value));
@@ -85,6 +87,15 @@ function week(day = facilityToday()) {
 
 @Controller(scopedRoute)
 export class StaffWorkController {
+  @Get('staff-schedules/shift-duration')
+  async shiftDuration(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
+    const { membershipId, on } = read(z.object({ membershipId: objectId, on: payrollDay }).strict(), query);
+    const { scope } = await access(req, route.tenantId, route.branchId, 'staff.schedule');
+    const employee = await staffEmployee(scope, membershipId);
+    const rate = await activeStaffPayRate(scope, employee.memberId, on);
+    return { shiftMinutes: rate?.unit === 'SHIFT' ? rate.shiftMinutes ?? null : null };
+  }
+
   @Get('staff-schedules')
   async schedules(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
     const { view, day, page, singleDay } = read(periodInput.extend({ singleDay: z.literal('true').optional() }), query);

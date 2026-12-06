@@ -21,6 +21,9 @@ import { reportPeriods, revenueRange } from '../services/revenue';
 import { branchReport } from '../services/branch-report';
 import { accountMailConfigured, requestAccountLink } from '../services/account-email';
 import { readStaffImages, saveStaffIdentity, staffAvatarImage, staffUploadFields, staffUploadOptions, type StaffFiles } from '../services/staff-identity';
+import { facilityToday } from '../services/membership-plans';
+import { activeStaffPayRate, saveStaffPayRate } from '../services/payroll';
+import { profilePayRateInput, type ProfilePayRateInput } from '../validators/staff-pay-rate';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const identifier = (value: string) => read(objectId, value);
@@ -31,7 +34,8 @@ const staffRoles = z.enum(roles).refine(value => value !== 'OWNER');
 const assignments = z.array(objectId).min(1).max(100).refine(value => new Set(value).size === value.length);
 const staffProfile = z.object({ staffName: label.nullable().optional(), phone: z.string().trim().regex(/^\+?\d{7,15}$/).nullable().optional(),
   position: label.nullable().optional(), specialty: z.string().trim().min(1).max(200).nullable().optional(),
-  certifications: z.string().trim().min(1).max(300).nullable().optional(), scheduleType: z.enum(staffShiftKinds).optional() }).strict();
+  certifications: z.string().trim().min(1).max(300).nullable().optional(), scheduleType: z.enum(staffShiftKinds).optional(),
+  payRate: profilePayRateInput.optional() }).strict();
 
 const staffAccount = z.object({ name: label, password: accountPassword }).strict();
 const citizenIdInput = z.string().trim().regex(/^\d{12}$/, 'Số CCCD phải có đúng 12 chữ số.');
@@ -56,6 +60,14 @@ function requireStaffProfileRights(actor: { role: string; branchIds: Types.Objec
   if (![...branchIds, ...(profile?.branchIds ?? [])].every(id => allowed.has(String(id)))) {
     throw new ForbiddenException('Hồ sơ có cửa hàng hoặc chi nhánh ngoài phạm vi bạn được giao.');
   }
+}
+
+async function saveProfilePayRate(req: Request, tenantId: string, membershipId: Types.ObjectId, branches: (string | Types.ObjectId)[],
+  input: ProfilePayRateInput, session: ClientSession) {
+  const { branchId, ...rate } = input;
+  if (!branches.some(id => String(id) === branchId)) throw new BadRequestException('Chọn một chi nhánh làm việc của nhân viên để lưu đơn giá.');
+  const { scope, actorId } = await access(req, tenantId, branchId, 'finance.manage', session);
+  await saveStaffPayRate(scope, membershipId, rate, actorId, session);
 }
 
 async function prepareAccount(email: string | undefined, account: z.output<typeof staffAccount> | undefined) {
@@ -169,9 +181,10 @@ export class OperationsController {
   @Post('staff')
   @UseInterceptors(FileFieldsInterceptor(staffUploadFields, staffUploadOptions))
   async addStaff(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @UploadedFiles() files?: StaffFiles) {
-    const { email, role, branchIds, account, citizenId, ...profile } = read(staffProfile.extend({
+    const { email, role, branchIds, account, citizenId, payRate, ...profile } = read(staffProfile.extend({
       email: accountEmail.optional(), role: staffRoles, branchIds: assignments, account: staffAccount.optional(), citizenId: citizenIdInput.optional(),
     }).strict(), staffBody(req, body));
+    if (payRate) verifyOrigin(req);
     if (role === 'MANAGER' ? !email : (!!email || !!account || !profile.staffName)) {
       throw new BadRequestException(role === 'MANAGER' ? 'Hãy nhập email đăng nhập của quản lý.' :
         'Hãy nhập họ tên nhân viên. Chỉ quản lý được cấp tài khoản đăng nhập.');
@@ -197,6 +210,7 @@ export class OperationsController {
         ...profile, role, branchIds: branchIds.map(mongoId), archivedAt: undefined, disabled: false, staffAvatarVersion: avatar.version });
       await item.save({ session });
       await saveStaffIdentity(scope, item._id, { ...images, citizenId }, session);
+      if (payRate) await saveProfilePayRate(req, route.tenantId, item._id, branchIds, payRate, session);
       await logChange(scope, actorId, 'STAFF_ADD', item._id, session, { role, branchIds, createdAccount: !!prepared });
       return item.toObject();
     }).catch(error => {
@@ -211,10 +225,11 @@ export class OperationsController {
   async updateStaff(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @UploadedFiles() files?: StaffFiles) {
     const id = identifier(route.id);
     const images = readStaffImages(files);
-    const { email, account, citizenId, removeDocumentIds, ...input } = read(staffProfile.extend({ role: staffRoles.optional(), branchIds: assignments.optional(),
+    const { email, account, citizenId, removeDocumentIds, payRate, ...input } = read(staffProfile.extend({ role: staffRoles.optional(), branchIds: assignments.optional(),
       disabled: z.boolean().optional(), email: accountEmail.optional(), account: staffAccount.optional(), citizenId: citizenIdInput.optional(),
       removeDocumentIds: z.array(objectId).max(8).optional() })
       .strict().refine(value => !!images.avatar || images.documents.length > 0 || Object.keys(value).length > 0), staffBody(req, body));
+    if (payRate) verifyOrigin(req);
     if (account && !email) throw new BadRequestException('Hãy nhập email đăng nhập.');
     if (account) await access(req, route.tenantId, route.branchId, 'staff.manage');
     const prepared = await prepareAccount(email, account);
@@ -259,6 +274,7 @@ export class OperationsController {
       await saveStaffIdentity(scope, member._id, { ...images, citizenId, removeDocumentIds }, session);
       const updated = found(await Membership.findOneAndUpdate(filter, { $set: { ...input, ...(email && { userId }),
         ...(images.avatar && { staffAvatarVersion: images.avatar.version }) } }, { session, returnDocument: 'after', runValidators: true }).lean());
+      if (payRate) await saveProfilePayRate(req, route.tenantId, updated._id, updated.branchIds, payRate, session);
       await logChange(scope, actorId, 'STAFF_UPDATE', updated._id, session, { ...input, createdAccount: !!prepared });
       return updated;
     }).catch(error => {
@@ -266,6 +282,15 @@ export class OperationsController {
       throw error;
     });
     return accountResult(updated, prepared);
+  }
+
+  @Get('staff/:id/pay-rate')
+  @Header('Cache-Control', 'private, no-store')
+  async staffPayRate(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
+    const { branchId } = read(z.object({ branchId: objectId }).strict(), query);
+    const { membershipId } = await this.staffIdentityScope(req, route);
+    const { scope } = await access(req, route.tenantId, branchId, 'finance.manage');
+    return { rate: await activeStaffPayRate(scope, membershipId, facilityToday()) };
   }
 
   @Get('staff/:id/avatar')
