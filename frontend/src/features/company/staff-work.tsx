@@ -229,31 +229,34 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
   const start = item && vietnamLocalTime(item.startsAt);
   const end = item && vietnamLocalTime(item.endsAt);
   const selectedDay = start?.slice(0, 10) ?? day;
-  const [firstDay, setFirstDay] = useState(selectedDay < today ? today : selectedDay);
-  const [lastDay, setLastDay] = useState(firstDay);
+  const calendarDay = selectedDay < today ? today : selectedDay;
+  const [firstDay, setFirstDay] = useState(calendarDay);
   const [scheduleType, setScheduleType] = useState<Employee['scheduleType']>();
   const [weeklyEnd, setWeeklyEnd] = useState('');
   const [chosenDays, setChosenDays] = useState<number[]>();
-  const weekly = !item && !!scheduleType;
-  const fixed = scheduleType === 'FIXED';
-  const fixedRange = kind === 'FIXED' && !item && !weekly;
+  const fixed = !item && (scheduleType ?? kind) === 'FIXED';
+  const variableWeek = !item && scheduleType === 'FLEXIBLE';
+  const weekly = fixed || variableWeek;
   const fixedSeries = kind === 'FIXED' && !!item?.seriesId && item.defaultPresent !== false;
-  const weeklyMax = addDays(firstDay, fixed ? 365 : (7 - weekdayNumber(firstDay)) % 7);
-  const throughWeek = weeklyEnd || addDays(firstDay, fixed ? 363 : (7 - weekdayNumber(firstDay)) % 7);
-  const selectedDays = chosenDays ?? [weekdayNumber(firstDay)];
+  const weeklyMax = addDays(firstDay, (7 - weekdayNumber(firstDay)) % 7);
+  const anchorDay = fixed ? calendarDay : variableWeek ? firstDay : selectedDay;
+  const selectedDays = chosenDays ?? [weekdayNumber(anchorDay)];
   const employees = useData<Employee[]>(`/staff?branch=${branch.id}&status=active&q=${encodeURIComponent(search)}`, undefined, !fixedSeries);
   const options = employees.data ?? [];
   return <BusinessDialog title={item ? t("Sửa ca làm") : t("Xếp ca làm")} close={close} pending={action.pending}>
     <form onSubmit={event => submit(event, form => {
       if (!member) return;
-      const startDay = fixedRange || weekly ? firstDay : selectedDay;
-      const endDay = form.has('overnight') ? addDays(startDay, 1) : startDay;
+      const endOffset = form.has('overnight') ? 1 : 0;
+      const endTime = value(form, 'endsAt');
+      const firstEnd = vietnamDateTimeInput(`${addDays(anchorDay, endOffset)}T${endTime}`);
+      const startDay = fixed && Date.parse(firstEnd) <= Date.now() ? addDays(anchorDay, 1) : anchorDay;
+      const endDay = addDays(startDay, endOffset);
       void action.send<Schedule>(item ? `/staff-schedules/${item.id}` : '/staff-schedules', {
         membershipId: member, title: value(form, 'title'), note: value(form, 'note'),
         startsAt: vietnamDateTimeInput(`${startDay}T${value(form, 'startsAt')}`),
-        endsAt: vietnamDateTimeInput(`${endDay}T${value(form, 'endsAt')}`), kind,
-        ...(weekly && { weeklyThrough: throughWeek, weekdays: selectedDays }),
-        ...(fixedRange && { throughDate: lastDay }), ...(fixedSeries && { applyFollowing: true }),
+        endsAt: vietnamDateTimeInput(`${endDay}T${endTime}`), kind,
+        ...(weekly && { weeklyThrough: fixed ? addDays(startDay, 363) : weeklyEnd || weeklyMax, weekdays: selectedDays }),
+        ...(fixedSeries && { applyFollowing: true }),
       }, { method: item ? 'PATCH' : 'POST' }).then(result => { if (result) saved(result); });
     })}>
       {fixedSeries ? <p>{t("Nhân viên")} <strong>{item?.staffName}</strong></p> : <>
@@ -266,7 +269,7 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
           const preferred = options.find(option => option.id === next)?.scheduleType;
           setScheduleType(preferred);
           if (!item && preferred) setKind(preferred);
-          setWeeklyEnd(''); setChosenDays(undefined);
+          setFirstDay(calendarDay); setWeeklyEnd(''); setChosenDays(undefined);
         }} required>
           <option value="">{t("Chọn nhân viên")}</option>
           {member && !options.some(option => option.id === member) && <option value={member}>{item?.membershipId === member ? item.staffName : t("Nhân viên đã chọn")}</option>}
@@ -275,17 +278,17 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
         </select></label>
       </>}
       <label>{t("Tên ca")}<input name="title" maxLength={120} required defaultValue={item?.title} placeholder={t("Ví dụ: Ca sáng")}/></label>
-      {(!weekly || item) && <label>{t("Kiểu ca")}<select value={kind} disabled={!!item} onChange={event => setKind(event.target.value as NonNullable<Schedule['kind']>)}>
+      {(!scheduleType || item) && <label>{t("Kiểu ca")}<select value={kind} disabled={!!item} onChange={event => setKind(event.target.value as NonNullable<Schedule['kind']>)}>
         <option value="FIXED">{t("Ca cố định")}</option><option value="FLEXIBLE">{t("Ca linh động")}</option>
       </select></label>}
       {weekly ? <>
-        <div className="columns">
+        {variableWeek && <div className="columns">
           <label>{t('Từ ngày')}<input type="date" value={firstDay} min={today} required onChange={event => {
             if (event.target.value) { setFirstDay(event.target.value); setWeeklyEnd(''); }
           }}/></label>
-          <label>{t('Đến ngày')}<input type="date" value={throughWeek} min={firstDay} max={weeklyMax} required
+          <label>{t('Đến ngày')}<input type="date" value={weeklyEnd || weeklyMax} min={firstDay} max={weeklyMax} required
             onChange={event => setWeeklyEnd(event.target.value)}/></label>
-        </div>
+        </div>}
         <fieldset><legend>{t('Ngày làm việc trong tuần')}</legend>
           <div className="actions staff-weekdays">
             {weekdays.map(([number, label]) => <label key={number} className="check">
@@ -294,18 +297,8 @@ function ScheduleEditor({ item, day, close, saved }: { item?: Schedule; day: str
             </label>)}
           </div>
         </fieldset>
-        <small>{t(fixed ? 'Lịch lặp hằng tuần đến ngày đã chọn. Ca đã xếp mặc định có mặt.' :
+        <small>{t(fixed ? 'Ca cố định lặp theo các ngày đã chọn trong 52 tuần.' :
           'Lịch không cố định áp dụng cho các ngày đã chọn trong tuần này.')}</small>
-      </> : fixedRange ? <>
-        <div className="columns">
-          <label>{t("Từ ngày")}<input type="date" value={firstDay} min={today} required onChange={event => {
-            const next = event.target.value;
-            setFirstDay(next);
-            if (!lastDay || lastDay < next) setLastDay(next);
-          }}/></label>
-          <label>{t("Đến ngày")}<input type="date" value={lastDay} min={firstDay} required onChange={event => setLastDay(event.target.value)}/></label>
-        </div>
-        <small>{t("Áp dụng cùng khung giờ mỗi ngày trong khoảng đã chọn.")}</small>
       </> : <>
         <p>{t("Ngày làm việc")} <strong>{selectedDay.split('-').reverse().join('/')}</strong></p>
         {fixedSeries && <small>{t("Áp dụng từ ngày này cho các ca sau trong cùng lịch chưa chấm công.")}</small>}
