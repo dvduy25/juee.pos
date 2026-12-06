@@ -14,6 +14,7 @@ import { StaffPayroll } from './payroll';
 import { StaffDevices, staffClockLabels, type DeviceMethod } from './staff-devices';
 import { StaffCalendar, type CalendarCounts } from './staff-calendar';
 import { StaffFaceCamera, useStaffFaceGallery } from './staff-face-camera';
+import { OutsideWorkReview, attendedMinutes, type OutsideWorkRecord } from './staff-outside-work';
 
 const dayMs = 86_400_000;
 const vietnamDay = (now = Date.now()) => vietnamLocalTime(now).slice(0, 10);
@@ -26,10 +27,10 @@ type Schedule = { id: string; membershipId: string; staffName: string; title: st
   overtimeApprovedAt?: string; defaultPresent?: boolean;
   attendance?: { firstIn: string; lastOut?: string; open: number; paid?: boolean };
   kind?: 'FIXED' | 'FLEXIBLE'; seriesId?: string; createdCount?: number; updatedCount?: number };
-type Attendance = { id: string; membershipId: string; staffName: string; status: 'OPEN' | 'CLOSED';
-  scheduleId?: string; overtimeApproved?: boolean; payrollPaymentId?: string;
+type Attendance = OutsideWorkRecord & { membershipId: string; status: 'OPEN' | 'CLOSED';
+  scheduleId?: string; overtimeApproved?: boolean; missedPreviousCheckInAt?: string;
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
-  scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; checkedInAt: string; checkedOutAt?: string; closeReason?: string };
+  scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; closeReason?: string };
 type FaceDirection = 'in' | 'out';
 const faceClockLabels = { in: 'Quét mặt check-in', out: 'Quét mặt check-out' } as const;
 
@@ -196,8 +197,10 @@ function UnscheduledAttendance({ day, view }: { day: string; view: string }) {
       <h3>{t("Chấm công ngoài lịch ca")}</h3>
       {query.data.map(item => <div className="list-row" key={item.id}>
         <div><strong>{item.staffName}</strong><small>{t("Vào")} {date(item.checkedInAt)}
-          {item.checkedOutAt && ` · Ra ${date(item.checkedOutAt)}`}</small></div>
-        <span className="badge">{item.status === 'OPEN' ? t("Đang làm") : t("Đã chấm công")}</span>
+          {item.checkedOutAt && ` · ${t('Ra')} ${date(item.checkedOutAt)}`}</small>
+          {item.autoClosedAt && <small>{t('Quên check-out · Đã tự đóng lượt')}</small>}
+        </div>
+        <div className="actions member-face-actions"><OutsideWorkReview item={item}/></div>
       </div>)}
     </>}
     {(page > 1 || query.data?.length === 50) && <Pager page={page} full={query.data?.length === 50} onChange={setPage}/>}
@@ -336,7 +339,7 @@ function StaffClockDesk() {
   const action = useAction();
   const [direction, setDirection] = useState<FaceDirection>();
   const gallery = useStaffFaceGallery(!!direction);
-  const [last, setLast] = useState<{ direction: FaceDirection; name: string }>();
+  const [last, setLast] = useState<{ direction: FaceDirection; attendance: Attendance }>();
   return <Panel title={t('Quầy chấm công · {0}', branch.name)}>
     <div className="actions staff-clock-buttons">
       {(['in', 'out'] as const).map(next => <button key={next} type="button" className={next === 'in' ? 'button' : 'plain'}
@@ -344,7 +347,13 @@ function StaffClockDesk() {
         <ScanFace size={20} aria-hidden="true"/> {t(faceClockLabels[next])}
       </button>)}
     </div>
-    {last && <p className="success" role="status">{t(last.direction === 'in' ? '{0} đã check-in.' : '{0} đã check-out.', last.name)}</p>}
+    {last && <div role="status">
+      <p className="success">{t(last.attendance.autoClosedAt ? '{0} đã được hệ thống check-out.' :
+        last.direction === 'in' ? '{0} đã check-in.' : '{0} đã check-out.', last.attendance.staffName)}</p>
+      {last.attendance.missedPreviousCheckInAt && <p className="notice">
+        {t('Bạn quên check-out lượt vào ca lúc {0}. Hệ thống đã tự đóng lượt đó.', date(last.attendance.missedPreviousCheckInAt))}</p>}
+      {!last.attendance.scheduleId && !last.attendance.outsideWorkApprovedAt && <p className="notice">{t('Lượt ngoài ca đang chờ quản lý xác nhận.')}</p>}
+    </div>}
     {direction && <BusinessDialog title={t(faceClockLabels[direction])} close={() => setDirection(undefined)}
       pending={action.pending} className="member-face-dialog">
       <StaffFaceCamera gallery={gallery} resetError={action.clearFeedback} record={async profile => {
@@ -352,7 +361,7 @@ function StaffClockDesk() {
           employeeId: profile.id, photoVersion: profile.photoVersion, direction: direction === 'in' ? 'IN' : 'OUT',
         }, { idempotent: true });
         if (!result) return false;
-        setLast({ direction, name: result.staffName });
+        setLast({ direction, attendance: result });
         setDirection(undefined);
         return true;
       }}/>
@@ -378,15 +387,17 @@ function AttendanceHistory() {
     <WeekSelector day={day} change={next => { setDay(next); setPage(1); }}/>
     <State query={query} empty={query.data?.length === 0}/>
     {query.data?.map(item => {
-      const minutes = item.checkedOutAt ? Math.max(0, Math.floor((Date.parse(item.checkedOutAt) - Date.parse(item.checkedInAt)) / 60000)) : null;
+      const minutes = attendedMinutes(item);
       return <div className="list-row service-list-row" key={item.id}>
         <div><strong>{item.staffName}</strong><small>{item.scheduleTitle ?? t('Ngoài lịch ca')}</small>
           <small>{t("Vào")} {date(item.checkedInAt)} · {t(staffClockLabels[item.checkInMethod ?? 'MANUAL'])}</small>
-          {item.checkedOutAt && <small>{t('Ra')} {date(item.checkedOutAt)} · {t(staffClockLabels[item.checkOutMethod ?? 'MANUAL'])}</small>}
+          {item.checkedOutAt && <small>{t('Ra')} {date(item.checkedOutAt)} · {t(item.autoClosedAt ?
+            'Quên check-out · Đã tự đóng lượt' : staffClockLabels[item.checkOutMethod ?? 'MANUAL'])}</small>}
           {item.closeReason && <small>{t("Lý do đóng hộ:")} {item.closeReason}</small>}
         </div>
-        <div className="actions">
-          <span className="badge">{minutes === null ? t("Đang làm") : `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`}</span>
+        <div className="actions member-face-actions">
+          <span className="badge">{minutes === undefined ? t("Đang làm") : `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`}</span>
+          {!item.scheduleId && <OutsideWorkReview item={item}/>}
           {item.scheduleId && item.overtimeApproved !== undefined && <OvertimeControl scheduleId={item.scheduleId}
             membershipId={item.membershipId} staffName={item.staffName} approved={item.overtimeApproved} paid={!!item.payrollPaymentId}/>}
           {item.status === 'OPEN' && <button type="button" className="plain" aria-haspopup="dialog"

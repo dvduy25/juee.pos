@@ -16,7 +16,7 @@ type Line = Omit<Rate, 'effectiveOn'> & { day: string; label: string; attendance
   overtimeMinutes: number; baseAmount: number; overtimeAmount: number };
 type Preview = { employee: Worker; lines: Line[]; rates: Rate[]; amount: number; baseAmount: number; overtimeAmount: number;
   regularMinutes: number; overtimeMinutes: number; unapprovedOvertimeMinutes?: number; revision: string;
-  skipped: { alreadyPaid: number; open: number; noRate: number; noShift: number; invalid: number } };
+  skipped: { alreadyPaid: number; open: number; noRate: number; outsideApproval?: number; invalid: number } };
 type Payment = Period & { id: string; paidAt: string; amount: number; method: PaymentMethod };
 
 const dayLabel = (day: string) => day.split('-').reverse().join('/');
@@ -74,7 +74,7 @@ function EmployeePayroll({ workerId, period }: { workerId: string; period: Perio
   const manage = role === 'OWNER' || role === 'MANAGER';
   const warnings = data && [
     [data.skipped.open, 'ca/lượt chưa kết thúc'], [data.skipped.noRate, 'ca/lượt thiếu đơn giá'],
-    [data.skipped.noShift, 'lượt thiếu lịch ca để tính theo ca'], [data.skipped.invalid, 'ca/lượt thiếu thời gian tính lương'],
+    [data.skipped.invalid, 'ca/lượt thiếu thời gian tính lương'],
     [data.skipped.alreadyPaid, 'ca/lượt đã trả'],
   ].filter(([count]) => !!count).map(([count, label]) => `${count} ${label}`).join(' · ');
   return <>
@@ -89,6 +89,7 @@ function EmployeePayroll({ workerId, period }: { workerId: string; period: Perio
           <div><small>{t("Tổng chưa trả trong kỳ")}</small><strong>{currency.format(data.amount)}</strong></div>
         </div>
         {warnings && <p className="muted">{warnings}.</p>}
+        {!!data.skipped.outsideApproval && <p className="notice">{t('{0} lượt ngoài ca đang chờ xác nhận.', data.skipped.outsideApproval)}</p>}
         {!!data.unapprovedOvertimeMinutes && <p className="notice">{t('{0} làm thêm đang chờ duyệt trong mục Chấm công.', duration(data.unapprovedOvertimeMinutes))}</p>}
         {data.lines.length > 0 ? <PayrollLines lines={data.lines}/> : <p className="muted">{t("Chưa có khoản lương chờ trả trong kỳ.")}</p>}
         {manage && data.amount > 0 && <button type="button" className="button" onClick={() => setPaying(true)}>{t("Chốt lương")}</button>}
@@ -147,7 +148,7 @@ function PayrollLines({ lines }: { lines: Line[] }) {
   return <div className="table-wrap"><table>
     <thead><tr><th>{t("Ngày công")}</th><th>{t("Thời gian thường")}</th><th>{t("Lương thường")}</th><th>{t("Tăng ca")}</th><th>{t("Tiền tăng ca")}</th></tr></thead>
     <tbody>{lines.map(line => <tr key={line.attendanceIds[0]}>
-      <th scope="row">{dayLabel(line.day)}<small>{line.label}</small></th>
+      <th scope="row">{dayLabel(line.day)}<small>{t(line.label)}</small></th>
       <td>{duration(line.regularMinutes)}{line.shiftMinutes && <small>{t("Chuẩn")} {duration(line.shiftMinutes)}/ca</small>}</td>
       <td>{currency.format(line.baseAmount)}<small>{currency.format(line.rate)}/{rateUnit(line.unit)}</small></td>
       <td>{duration(line.overtimeMinutes)}</td><td>{currency.format(line.overtimeAmount)}<small>{currency.format(line.overtimeRate)}{t("/giờ")}</small></td>
@@ -196,6 +197,7 @@ function PayDialog({ path, period, preview, close, saved }: { path: string; peri
   return <BusinessDialog title={t("Chốt lương và ghi đã trả")} close={close} pending={action.pending}>
     <p>{preview.employee.name} · {dayLabel(period.from)} – {dayLabel(period.to)}</p>
     <div className="list-row"><span>{t("Số tiền đã trả")}</span><strong>{currency.format(preview.amount)}</strong></div>
+    {!!preview.skipped.outsideApproval && <p className="notice">{t('{0} lượt ngoài ca đang chờ xác nhận.', preview.skipped.outsideApproval)}</p>}
     {!!preview.unapprovedOvertimeMinutes && <p className="notice">{t('{0} làm thêm đang chờ duyệt. Số tiền bên trên chỉ gồm giờ thường và giờ làm thêm đã duyệt.',
       duration(preview.unapprovedOvertimeMinutes))}</p>}
     <p className="muted">{t("Sổ quỹ và Thuế & kế toán ghi khoản chi này theo ngày xác nhận.")}</p>

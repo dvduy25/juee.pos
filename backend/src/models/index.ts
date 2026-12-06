@@ -345,10 +345,13 @@ const staffAttendances = new Schema({ tenantId: id, branchId: id, membershipId: 
   checkInMethod: { type: String, enum: staffAttendanceMethods }, checkOutMethod: { type: String, enum: staffAttendanceMethods },
   checkInDeviceId: Schema.Types.ObjectId, checkOutDeviceId: Schema.Types.ObjectId,
   checkedInAt: { type: Date, required: true }, checkedOutAt: Date, closedBy: Schema.Types.ObjectId, closeReason: String,
+  autoClosedAt: Date, outsideWorkApprovedAt: Date,
+  outsideOvertimeMinutes: { type: Number, min: 1, max: Number.MAX_SAFE_INTEGER, validate: Number.isInteger },
   payrollPaymentId: Schema.Types.ObjectId,
   status: { ...text, enum: ['OPEN', 'CLOSED'] },
 }, { timestamps: true });
 staffAttendances.index({ tenantId: 1, membershipId: 1 }, { unique: true, partialFilterExpression: { status: 'OPEN' } });
+staffAttendances.index({ checkedInAt: 1 }, { partialFilterExpression: { status: 'OPEN' } });
 staffAttendances.index({ tenantId: 1, branchId: 1, checkedInAt: -1, _id: -1 });
 staffAttendances.index({ tenantId: 1, branchId: 1, scheduledStartsAt: 1, membershipId: 1 });
 staffAttendances.index({ tenantId: 1, membershipId: 1, checkedInAt: -1 });

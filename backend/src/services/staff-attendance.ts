@@ -3,6 +3,7 @@ import type { ClientSession, Types } from 'mongoose';
 import { logChange, type Scope } from '../middleware/business-access';
 import { Membership, StaffAttendance, StaffIdentity, StaffSchedule, User, type staffDeviceMethods } from '../models';
 import { found, mongoId } from '../utils/db';
+import { facilityToday, shiftDays } from './membership-plans';
 
 export async function staffEmployee(scope: Scope, membershipId: string | Types.ObjectId, session?: ClientSession) {
   const member = found(await Membership.findOne({ tenantId: scope.tenantId, _id: membershipId, disabled: { $ne: true }, archivedAt: null,
@@ -32,9 +33,30 @@ export function findOpenAttendance(tenantId: Types.ObjectId, membershipId: Types
   return StaffAttendance.findOne({ tenantId, membershipId, status: 'OPEN' }).session(session).exec();
 }
 
+export function missedCheckoutDeadline(item: { checkedInAt: Date; scheduledStartsAt?: Date | null; scheduledEndsAt?: Date | null }) {
+  const workDay = facilityToday(+(item.scheduledStartsAt ?? item.checkedInAt));
+  const midnight = new Date(`${shiftDays(workDay, 1)}T00:00:00+07:00`);
+  return item.scheduledEndsAt && item.scheduledEndsAt > midnight ? item.scheduledEndsAt : midnight;
+}
+
+export async function closeMissedCheckout(item: OpenAttendance, now: Date, session: ClientSession) {
+  if (item.status !== 'OPEN') return false;
+  const deadline = missedCheckoutDeadline(item);
+  if (deadline > now) return false;
+  const checkedOutAt = item.scheduledEndsAt && item.scheduledEndsAt >= item.checkedInAt ? item.scheduledEndsAt : deadline;
+  item.set({ checkedOutAt, status: 'CLOSED', autoClosedAt: deadline });
+  await item.save({ session });
+  await logChange({ tenantId: item.tenantId, branchId: item.branchId }, undefined, 'STAFF_CHECK_OUT_AUTOMATIC', item._id,
+    session, { checkedOutAt, deadline });
+  return true;
+}
+
 export async function clockIn(scope: Scope, worker: Awaited<ReturnType<typeof staffEmployee>>, source: Source, session: ClientSession) {
   const { memberId: membershipId, staffName } = worker;
-  if (await findOpenAttendance(scope.tenantId, membershipId, session)) throw new ConflictException('Nhân viên đang có lượt check-in chưa check-out.');
+  const previous = await findOpenAttendance(scope.tenantId, membershipId, session);
+  if (previous && !await closeMissedCheckout(previous, source.at, session)) {
+    throw new ConflictException('Nhân viên đang có lượt check-in chưa check-out.');
+  }
   const schedule = await StaffSchedule.findOne({ ...scope, membershipId, canceledAt: null,
     startsAt: { $lte: new Date(+source.at + 30 * 60_000) }, endsAt: { $gt: source.at } })
     .sort('startsAt _id').session(session).lean();
@@ -54,8 +76,15 @@ export async function clockIn(scope: Scope, worker: Awaited<ReturnType<typeof st
 export async function clockOut(scope: Scope, item: OpenAttendance, source: Source, session: ClientSession, reason?: string) {
   if (!item.branchId.equals(scope.branchId)) throw new ConflictException('Hãy check-out tại chi nhánh đã check-in.');
   if (source.at < item.checkedInAt) throw new ConflictException('Giờ ra phải sau hoặc bằng giờ vào.');
+  if (item.autoClosedAt && (item.payrollPaymentId || source.at >= item.autoClosedAt)) {
+    throw new ConflictException('Lượt chấm công đã được đóng tự động.');
+  }
+  if (await closeMissedCheckout(item, source.at, session)) return item.toObject();
+  if ((item.outsideOvertimeMinutes ?? 0) > Math.floor((+source.at - +item.checkedInAt) / 60_000)) {
+    item.outsideOvertimeMinutes = undefined;
+  }
   item.set({ checkedOutAt: source.at, closedBy: source.actorId && mongoId(source.actorId), status: 'CLOSED', closeReason: reason,
-    checkOutMethod: source.method, checkOutDeviceId: source.deviceId });
+    checkOutMethod: source.method, checkOutDeviceId: source.deviceId, autoClosedAt: undefined });
   await item.save({ session });
   await logChange(scope, source.actorId, 'STAFF_CHECK_OUT', item._id, session, { reason, deviceId: source.deviceId });
   return item.toObject();

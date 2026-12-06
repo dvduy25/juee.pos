@@ -8,7 +8,7 @@ import { access, logChange } from '../middleware/business-access';
 import { Branch, StaffAttendance, StaffClockCredential, StaffClockDevice, Tenant, staffDeviceMethods } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { idempotent } from '../services/sales';
-import { clockIn, clockOut, findOpenAttendance, resolveStaffPunch, staffEmployee } from '../services/staff-attendance';
+import { clockIn, clockOut, closeMissedCheckout, findOpenAttendance, resolveStaffPunch, staffEmployee } from '../services/staff-attendance';
 import { requireBusinessAvailable } from '../services/tenants';
 import { found, isDuplicate, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
@@ -116,15 +116,28 @@ export class StaffDeviceController {
       }
       const worker = await staffEmployee(scope, credential.membershipId, session);
       const last = await StaffAttendance.findOne({ tenantId: scope.tenantId, membershipId: worker.memberId })
-        .sort('-checkedInAt -_id').session(session).lean();
+        .sort('-checkedInAt -_id').session(session);
+      const source = { at, method: input.method, deviceId: device._id };
+      if (last) {
+        await closeMissedCheckout(last, at, session);
+        if (last.autoClosedAt && last.branchId.equals(scope.branchId)) {
+          if (!last.payrollPaymentId && at < last.autoClosedAt && at >= last.checkedInAt &&
+            (input.direction === 'OUT' || (input.direction === 'AUTO' && +at - +last.checkedInAt >= 60_000))) {
+            const corrected = await clockOut(scope, last, source, session);
+            return { id: corrected._id, direction: 'OUT', occurredAt: at, duplicate: false };
+          }
+          if (input.direction === 'OUT' && at >= last.autoClosedAt) {
+            return { id: last._id, direction: 'OUT', occurredAt: last.checkedOutAt, duplicate: true, autoClosed: true };
+          }
+        }
+      }
       const lastAt = last?.checkedOutAt ?? last?.checkedInAt;
       const punch = resolveStaffPunch(input.direction, at, last && lastAt && {
-        at: lastAt, open: last.status === 'OPEN', sameBranch: last.branchId.equals(scope.branchId),
+        at: lastAt, open: last.status === 'OPEN', sameBranch: !last.autoClosedAt && last.branchId.equals(scope.branchId),
       });
       if (punch.duplicate && last) {
         return { id: last._id, direction: punch.direction, occurredAt: lastAt, duplicate: true };
       }
-      const source = { at, method: input.method, deviceId: device._id };
       const attended = punch.direction === 'IN' ? await clockIn(scope, worker, source, session) :
         await clockOut(scope, found(await findOpenAttendance(scope.tenantId, worker.memberId, session), 'Nhân viên chưa check-in.'), source, session);
       return { id: attended._id, direction: punch.direction, occurredAt: at, duplicate: false };

@@ -21,7 +21,7 @@ import { platformSubscriptionFilter, platformSubscriptionState } from '../src/se
 import { summarizeExpenses } from '../src/services/operating-expenses';
 import { calculatePayroll } from '../src/services/payroll';
 import { expandStaffShiftRange, expandStaffShifts, expandStaffWeeklyRange, isSameStaffWeek, staffShiftOnDate, staffShiftStatus } from '../src/services/staff-shifts';
-import { resolveStaffPunch } from '../src/services/staff-attendance';
+import { missedCheckoutDeadline, resolveStaffPunch } from '../src/services/staff-attendance';
 import { requireReviewedTable, tableDiscountAmount, tableTotals, unservedQuantity } from '../src/services/table-checkout';
 import { retailAmounts, roundedMoney } from '../src/services/retail';
 import { stockReturnPlan } from '../src/services/sales';
@@ -567,15 +567,16 @@ test('hourly payroll uses effective rates and separates after-shift time from pa
   const rates = [{ effectiveOn: '2026-11-13', unit: 'HOUR', rate: 30000, overtimeRate: 50000 },
     { effectiveOn: '2026-11-01', unit: 'HOUR', rate: 25000, overtimeRate: 40000 }] as const;
   const result = calculatePayroll([scheduled, extra], [...rates], at('20:00'));
-  assert.equal(result.regularMinutes, 525);
+  assert.equal(result.regularMinutes, 480);
   assert.equal(result.overtimeMinutes, 90);
-  assert.equal(result.baseAmount, 218750);
+  assert.equal(result.baseAmount, 200000);
   assert.equal(result.overtimeAmount, 60000);
-  assert.equal(result.amount, 278750);
+  assert.equal(result.amount, 260000);
+  assert.equal(result.skipped.outsideApproval, 1);
   assert.equal(calculatePayroll([extra, scheduled], [...rates], at('20:00')).revision, result.revision);
   const unapproved = calculatePayroll([{ ...scheduled, overtimeApproved: undefined }, extra], [...rates], at('20:00'));
   assert.deepEqual([unapproved.regularMinutes, unapproved.overtimeMinutes, unapproved.unapprovedOvertimeMinutes, unapproved.amount],
-    [525, 0, 90, 218750]);
+    [480, 0, 90, 200000]);
 });
 
 test('shift payroll combines split attendance, counts overnight overtime and never includes paid or unfinished shifts', () => {
@@ -590,9 +591,25 @@ test('shift payroll combines split attendance, counts overnight overtime and nev
   const result = calculatePayroll([first, second, noShift, paid, open], [...rates], at(13, '11:00'));
   assert.deepEqual(result.lines.map(line => [line.day, line.attendanceIds, line.baseAmount, line.overtimeAmount]),
     [['2026-11-12', ['1', '2'], 240000, 15000]]);
-  assert.deepEqual([result.skipped.alreadyPaid, result.skipped.open, result.skipped.noShift], [1, 1, 1]);
+  assert.deepEqual([result.skipped.alreadyPaid, result.skipped.open, result.skipped.outsideApproval], [1, 1, 1]);
   assert.equal(calculatePayroll([first], [...rates], at(13, '05:00')).amount, 0);
   assert.equal(calculatePayroll([first], [], at(13, '11:00')).skipped.noRate, 1);
+});
+
+test('outside work needs both reviews and pays only approved overtime at either pay unit', () => {
+  const at = (time: string) => new Date(`2026-11-12T${time}:00+07:00`);
+  const outside = { _id: 'outside', checkedInAt: at('18:00'), checkedOutAt: at('21:00'), status: 'CLOSED' };
+  const confirmed = { ...outside, outsideWorkApprovedAt: at('18:30') };
+  for (const unit of ['SHIFT', 'HOUR'] as const) {
+    const rate = { unit, effectiveOn: '2026-11-01', rate: 200000, overtimeRate: 45000, ...(unit === 'SHIFT' && { shiftMinutes: 480 }) };
+    const pending = calculatePayroll([{ ...outside, outsideOvertimeMinutes: 90 }], [rate], at('22:00'));
+    assert.deepEqual([pending.amount, pending.skipped.outsideApproval], [0, 1]);
+    const waitingForHours = calculatePayroll([confirmed], [rate], at('22:00'));
+    assert.deepEqual([waitingForHours.amount, waitingForHours.unapprovedOvertimeMinutes], [0, 180]);
+    const paid = calculatePayroll([{ ...confirmed, outsideOvertimeMinutes: 90 }], [rate], at('22:00'));
+    assert.deepEqual([paid.regularMinutes, paid.overtimeMinutes, paid.baseAmount, paid.amount, paid.unapprovedOvertimeMinutes],
+      [0, 90, 0, 67500, 0]);
+  }
 });
 
 test('configurable shift hours prorate short shifts and separate excess time as overtime', () => {
@@ -672,6 +689,18 @@ test('automatic device punches debounce repeat scans and preserve explicit direc
   assert.deepEqual(resolveStaffPunch('OUT', soon, last), { direction: 'OUT', duplicate: false });
   assert.deepEqual(resolveStaffPunch('AUTO', soon, { ...last, sameBranch: false }), { direction: 'OUT', duplicate: false });
   assert.throws(() => resolveStaffPunch('OUT', new Date(+at - 1), last), /sai thứ tự/);
+});
+
+test('missed check-outs use midnight in Vietnam and allow an overnight shift to finish', () => {
+  const daytime = new Date('2026-11-19T08:00:00+07:00');
+  assert.equal(+missedCheckoutDeadline({ checkedInAt: daytime }), Date.parse('2026-11-20T00:00:00+07:00'));
+  const overnight = new Date('2026-11-19T22:00:00+07:00');
+  const scheduledEndsAt = new Date('2026-11-20T06:00:00+07:00');
+  assert.equal(+missedCheckoutDeadline({ checkedInAt: overnight, scheduledStartsAt: overnight, scheduledEndsAt }), +scheduledEndsAt);
+  assert.equal(+missedCheckoutDeadline({ checkedInAt: new Date('2026-11-20T02:00:00+07:00'), scheduledStartsAt: overnight,
+    scheduledEndsAt }), +scheduledEndsAt);
+  assert.equal(+missedCheckoutDeadline({ checkedInAt: new Date('2026-11-19T23:55:00+07:00'),
+    scheduledStartsAt: new Date('2026-11-20T00:15:00+07:00'), scheduledEndsAt }), Date.parse('2026-11-21T00:00:00+07:00'));
 });
 
 test('shift status distinguishes agreed leave, no-show, and real attendance', () => {

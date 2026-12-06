@@ -709,6 +709,23 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
       { 'Idempotency-Key': randomUUID() });
     assert.equal(terminalOutResponse.status, 201);
     assert.equal((await terminalOutResponse.json()).checkOutMethod, 'FACE');
+    const todayAtStation = facilityToday();
+    const yesterday = shiftDays(todayAtStation, -1);
+    const missed = await StaffAttendance.create({ ...scope, membershipId: employeeProfile.id, staffName: profilePayload.staffName,
+      checkedInAt: new Date(`${yesterday}T08:00:00+07:00`), status: 'OPEN', checkInMethod: 'FACE' });
+    const afterMissed = await request(punchPath, 'POST', punchIn, staffTerminal, { 'Idempotency-Key': randomUUID() });
+    assert.equal(afterMissed.status, 201);
+    assert.equal((await afterMissed.json()).missedPreviousCheckInAt, missed.checkedInAt.toISOString());
+    const automaticallyClosed = await StaffAttendance.findById(missed.id).lean();
+    const cutoff = Date.parse(`${todayAtStation}T00:00:00+07:00`);
+    assert.equal(automaticallyClosed?.status, 'CLOSED');
+    assert.equal(automaticallyClosed?.checkedOutAt?.getTime(), cutoff);
+    assert.equal(automaticallyClosed?.autoClosedAt?.getTime(), cutoff);
+    const deniedReview = await request(`${secondRoot}/staff-attendance/${missed.id}/outside-review`, 'PATCH',
+      { action: 'WORK', approved: true }, staffTerminal);
+    assert.equal(deniedReview.status, 403);
+    assert.equal((await request(punchPath, 'POST', { ...employeeFaceBody, direction: 'OUT' }, staffTerminal,
+      { 'Idempotency-Key': randomUUID() })).status, 201);
     const futureStart = new Date(Date.now() + 10 * 86_400_000);
     const shiftTimes = { startsAt: futureStart.toISOString(), endsAt: new Date(+futureStart + 8 * 3_600_000).toISOString() };
     const shiftDay = facilityToday(+futureStart);
@@ -2115,6 +2132,33 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.ok(payoutAccounts.operatingExpenses.items.find((item: { kind: string }) => item.kind === 'STAFF')?.total >= 295000);
     const payoutExport = await request(`${secondRoot}/cashbook/export?${payoutQuery}`, 'GET', undefined, current);
     assert.match(await payoutExport.text(), /Chi trả lương/);
+    const outsideDay = '2024-06-06';
+    const outsideAttendance = await StaffAttendance.create({ ...scopeForPayroll, staffName: profilePayload.staffName, status: 'CLOSED',
+      checkedInAt: new Date(`${outsideDay}T18:00:00+07:00`), checkedOutAt: new Date(`${outsideDay}T21:00:00+07:00`) });
+    const outsidePeriod = { from: outsideDay, to: outsideDay };
+    const outsideQuery = `${payrollPath}?${new URLSearchParams(outsidePeriod)}`;
+    const reviewPath = `${secondRoot}/staff-attendance/${outsideAttendance.id}/outside-review`;
+    const review = (body: object) => request(reviewPath, 'PATCH', body, current);
+    const confirmOutside = { action: 'WORK', approved: true };
+    const approveOutside = { action: 'OVERTIME', minutes: 90 };
+    assert.equal((await review(approveOutside)).status, 409);
+    const pendingOutside = await (await request(outsideQuery, 'GET', undefined, current)).json();
+    assert.deepEqual([pendingOutside.amount, pendingOutside.skipped.outsideApproval], [0, 1]);
+    assert.equal((await review(confirmOutside)).status, 200);
+    const pendingMinutes = await (await request(outsideQuery, 'GET', undefined, current)).json();
+    assert.deepEqual([pendingMinutes.amount, pendingMinutes.unapprovedOvertimeMinutes], [0, 180]);
+    assert.equal((await review({ ...approveOutside, minutes: 181 })).status, 400);
+    assert.equal((await review(approveOutside)).status, 200);
+    assert.equal((await review({ ...confirmOutside, approved: false })).status, 200);
+    assert.equal((await StaffAttendance.findById(outsideAttendance.id).lean())?.outsideOvertimeMinutes, undefined);
+    assert.equal((await review(confirmOutside)).status, 200);
+    assert.equal((await review(approveOutside)).status, 200);
+    const approvedOutside = await (await request(outsideQuery, 'GET', undefined, current)).json();
+    assert.deepEqual([approvedOutside.amount, approvedOutside.overtimeMinutes, approvedOutside.regularMinutes], [67500, 90, 0]);
+    const outsidePay = await request(`${payrollPath}/payments`, 'POST', { ...outsidePeriod, expectedAmount: approvedOutside.amount,
+      expectedRevision: approvedOutside.revision, method: 'TRANSFER' }, current, { 'Idempotency-Key': randomUUID() });
+    assert.equal(outsidePay.status, 201);
+    assert.equal((await review({ action: 'OVERTIME', minutes: null })).status, 409);
 
     const passwordResetPath = `${secondRoot}/staff/${managerMembership.id}/reset-password`;
     const managerAccounts = await (await request(`${secondRoot}/staff?accountActions=true`, 'GET', undefined, current)).json();

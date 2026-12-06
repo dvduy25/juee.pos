@@ -8,6 +8,7 @@ export type WorkTime = {
   _id: unknown; scheduleId?: unknown; scheduleTitle?: string | null;
   checkedInAt: Date; checkedOutAt?: Date | null; scheduledStartsAt?: Date | null; scheduledEndsAt?: Date | null;
   scheduledKind?: 'FIXED' | 'FLEXIBLE' | null; scheduledTargetMinutes?: number | null;
+  outsideWorkApprovedAt?: Date | null; outsideOvertimeMinutes?: number | null;
   payrollPaymentId?: unknown; overtimeApproved?: boolean; status: string;
 };
 
@@ -24,7 +25,7 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
   }
   const lines = [];
   let unapprovedOvertimeMinutes = 0;
-  const skipped = { alreadyPaid: 0, open: 0, noRate: 0, noShift: 0, invalid: 0 };
+  const skipped = { alreadyPaid: 0, open: 0, noRate: 0, outsideApproval: 0, invalid: 0 };
   for (const group of groups.values()) {
     const first = group[0];
     const day = facilityToday(+(first.scheduledStartsAt ?? first.checkedInAt));
@@ -32,14 +33,15 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
     if ((first.scheduledEndsAt && first.scheduledEndsAt > now) || group.some(record => record.status === 'OPEN')) {
       skipped.open++; continue;
     }
+    const outside = !first.scheduleId;
+    if (outside && !first.outsideWorkApprovedAt) { skipped.outsideApproval++; continue; }
     const terms = rates.find(rate => rate.effectiveOn <= day);
     if (!terms) { skipped.noRate++; continue; }
     const start = first.scheduledStartsAt?.getTime();
     const end = first.scheduledEndsAt?.getTime();
     const shiftMinutes = terms.unit === 'SHIFT' ? terms.shiftMinutes : undefined;
     const target = shiftMinutes ?? (first.scheduledKind === 'FLEXIBLE' ? first.scheduledTargetMinutes : undefined);
-    if (terms.unit === 'SHIFT' && !first.scheduleId) { skipped.noShift++; continue; }
-    if ((first.scheduleId && (start === undefined || end === undefined || end <= start)) ||
+    if ((!outside && (start === undefined || end === undefined || end <= start)) ||
       (target != null && (!Number.isInteger(target) || target <= 0 || target > 1440)) || group.some(record =>
       !record.checkedOutAt || record.checkedOutAt < record.checkedInAt || record.checkedOutAt > now ||
       record.scheduledStartsAt?.getTime() !== start || record.scheduledEndsAt?.getTime() !== end ||
@@ -53,6 +55,7 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
     for (const record of group) {
       const checkedIn = +record.checkedInAt;
       const checkedOut = +record.checkedOutAt!;
+      if (outside) { overtimeMs += checkedOut - checkedIn; continue; }
       const regularEnd = flexibleTarget ? checkedOut : Math.min(checkedOut, end ?? checkedOut);
       regularMs += Math.max(0, regularEnd - Math.max(checkedIn, start ?? checkedIn));
       if (!flexibleTarget && end !== undefined) overtimeMs += Math.max(0, checkedOut - Math.max(checkedIn, end));
@@ -64,14 +67,18 @@ export function calculatePayroll(records: WorkTime[], rateHistory: PayrollRate[]
     }
     const regularMinutes = Math.floor(regularMs / minute);
     const extraMinutes = Math.floor(overtimeMs / minute);
-    const overtimeMinutes = group.every(record => record.overtimeApproved === true) ? extraMinutes : 0;
-    unapprovedOvertimeMinutes += extraMinutes - overtimeMinutes;
+    const approvedMinutes = outside ? first.outsideOvertimeMinutes : group.every(record => record.overtimeApproved === true) ? extraMinutes : undefined;
+    const overtimeMinutes = Math.min(extraMinutes, approvedMinutes ?? 0);
+    if (approvedMinutes == null) unapprovedOvertimeMinutes += extraMinutes;
     const baseAmount = terms.unit === 'SHIFT' && shiftMinutes == null ? (regularMinutes > 0 ? terms.rate : 0) :
       Math.round(regularMinutes * terms.rate / (shiftMinutes ?? 60));
     const overtimeAmount = Math.round(overtimeMinutes * terms.overtimeRate / 60);
-    if (baseAmount + overtimeAmount === 0) { skipped.invalid++; continue; }
-    lines.push({ day, label: first.scheduleTitle ?? 'Ngoài lịch ca', attendanceIds: group.map(item => String(item._id)).sort(),
-      unit: terms.unit, rate: terms.rate, overtimeRate: terms.overtimeRate, ...(shiftMinutes != null && { shiftMinutes }),
+    if (baseAmount + overtimeAmount === 0) {
+      if (approvedMinutes != null || !extraMinutes) skipped.invalid++;
+      continue;
+    }
+    lines.push({ day, label: outside ? 'Làm thêm ngoài ca' : first.scheduleTitle ?? 'Ca làm', attendanceIds: group.map(item => String(item._id)).sort(),
+      unit: terms.unit, rate: terms.rate, overtimeRate: terms.overtimeRate, ...(!outside && shiftMinutes != null && { shiftMinutes }),
       regularMinutes, overtimeMinutes, baseAmount, overtimeAmount });
   }
   lines.sort((a, b) => a.day.localeCompare(b.day) || a.attendanceIds[0].localeCompare(b.attendanceIds[0]));

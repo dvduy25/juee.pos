@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { transaction } from '../config/db';
 import { verifyOrigin } from '../middleware/auth';
 import { access, logChange, type Scope } from '../middleware/business-access';
-import { Branch, Membership, StaffAttendance, StaffIdentity, StaffSchedule, User, staffShiftKinds } from '../models';
+import { Branch, Membership, StaffAttendance, StaffIdentity, StaffSchedule, User, staffShiftKinds, type Role } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { isStayDate } from '../services/hotel-stays';
 import { facilityToday, shiftDays } from '../services/membership-plans';
@@ -37,6 +37,16 @@ const exchangeInput = z.union([
   z.object({ expectedMembershipId: objectId, membershipId: objectId }).strict(),
   z.object({ expectedMembershipId: objectId, otherScheduleId: objectId, otherMembershipId: objectId }).strict(),
 ]);
+const outsideReviewInput = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('WORK'), approved: z.boolean() }).strict(),
+  z.object({ action: z.literal('OVERTIME'), minutes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable() }).strict(),
+]);
+
+async function requireOwnerForOwnerReview(scope: Scope, role: Role, employeeId: Types.ObjectId, session: ClientSession) {
+  if (role !== 'OWNER' && await Membership.exists({ _id: employeeId, tenantId: scope.tenantId, role: 'OWNER' }).session(session)) {
+    throw new ForbiddenException();
+  }
+}
 
 async function checkStaffAvailability(scope: Scope, memberId: Types.ObjectId, times: { startsAt: Date; endsAt: Date }[],
   excluded: Types.ObjectId[], session: ClientSession) {
@@ -155,9 +165,7 @@ export class StaffWorkController {
       const shift = found(await StaffSchedule.findOne({ ...scope, _id: id, canceledAt: null, leaveAt: null }).session(session),
         'Không tìm thấy ca làm.');
       if (!shift.membershipId.equals(expectedMembershipId)) throw new ConflictException('Người làm ca đã thay đổi. Hãy tải lại lịch ca.');
-      if (membership.role !== 'OWNER' && await Membership.exists({ _id: shift.membershipId, tenantId: scope.tenantId, role: 'OWNER' }).session(session)) {
-        throw new ForbiddenException();
-      }
+      await requireOwnerForOwnerReview(scope, membership.role, shift.membershipId, session);
       if (await StaffAttendance.exists({ ...scope, scheduleId: shift._id, payrollPaymentId: { $type: 'objectId' } }).session(session)) {
         throw new ConflictException('Ca này đã trả lương.');
       }
@@ -332,6 +340,37 @@ export class StaffWorkController {
     });
   }
 
+  @Patch('staff-attendance/:id/outside-review')
+  reviewOutsideWork(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    verifyOrigin(req);
+    const id = read(objectId, route.id);
+    const input = read(outsideReviewInput, body);
+    return transaction(async session => {
+      const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule', session);
+      const record = found(await StaffAttendance.findOne({ ...scope, _id: id, scheduleId: null }).session(session),
+        'Không tìm thấy lượt chấm công ngoài ca.');
+      await requireOwnerForOwnerReview(scope, membership.role, record.membershipId, session);
+      if (record.payrollPaymentId) throw new ConflictException('Lượt chấm công này đã trả lương.');
+      if (input.action === 'WORK') {
+        if (!!record.outsideWorkApprovedAt === input.approved) return { id };
+        record.outsideWorkApprovedAt = input.approved ? new Date() : undefined;
+        if (!input.approved) record.outsideOvertimeMinutes = undefined;
+      } else {
+        if (!record.outsideWorkApprovedAt) throw new ConflictException('Hãy xác nhận làm ngoài ca trước.');
+        if (record.status !== 'CLOSED' || !record.checkedOutAt) throw new ConflictException('Hãy chờ nhân viên check-out để duyệt giờ làm thêm.');
+        const workedMinutes = Math.floor((+record.checkedOutAt - +record.checkedInAt) / 60_000);
+        if (input.minutes !== null && input.minutes > workedMinutes) {
+          throw new BadRequestException('Số phút làm thêm được duyệt phải nằm trong thời gian chấm công thực tế.');
+        }
+        if ((record.outsideOvertimeMinutes ?? null) === input.minutes) return { id };
+        record.outsideOvertimeMinutes = input.minutes ?? undefined;
+      }
+      await record.save({ session });
+      await logChange(scope, actorId, 'STAFF_OUTSIDE_WORK_REVIEW', record._id, session, { ...input, membershipId: record.membershipId });
+      return { id };
+    });
+  }
+
   @Get('staff-clock')
   @Header('Cache-Control', 'private, no-store')
   async clock(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
@@ -388,9 +427,17 @@ export class StaffWorkController {
       await access(req, route.tenantId, route.branchId, 'staff.face-clock', session);
       const worker = await staffEmployee(scope, input.employeeId, session);
       const source = { at: new Date(), method: clockMethod(worker.photoVersion, input.photoVersion), actorId };
-      if (input.direction === 'IN') return clockIn(scope, worker, source, session);
-      const open = found(await findOpenAttendance(scope.tenantId, worker.memberId, session), 'Chưa có ca đang mở để check-out.');
-      return clockOut(scope, open, source, session);
+      const midnight = new Date(`${facilityToday(+source.at)}T00:00:00+07:00`);
+      const missedToday = { tenantId: scope.tenantId, membershipId: worker.memberId, autoClosedAt: { $gte: midnight, $lte: source.at } };
+      if (input.direction === 'IN') {
+        const attendance = await clockIn(scope, worker, source, session);
+        const previous = await StaffAttendance.findOne(missedToday).select('checkedInAt').sort('-autoClosedAt').session(session).lean();
+        return { ...attendance, missedPreviousCheckInAt: previous?.checkedInAt };
+      }
+      const open = await findOpenAttendance(scope.tenantId, worker.memberId, session);
+      if (open) return clockOut(scope, open, source, session);
+      return found(await StaffAttendance.findOne({ ...missedToday, branchId: scope.branchId }).sort('-autoClosedAt').session(session).lean(),
+        'Chưa có ca đang mở để check-out.');
     });
   }
 
