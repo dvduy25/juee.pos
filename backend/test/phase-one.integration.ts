@@ -743,10 +743,16 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     ]);
     const latePunch = recentClockEntries.find((entry: { id: string }) => entry.id === `${checkedInStaff.id}:in`);
     assert.equal(latePunch.lateMinutes, Math.floor((Date.parse(checkedInStaff.checkedInAt) - startsNow) / 60_000));
+    const earlyDeparture = recentClockEntries.find((entry: { id: string }) => entry.id === `${checkedOutRecord.id}:out`);
+    assert.equal(earlyDeparture.earlyMinutes, Math.floor((Date.parse(shiftInput.endsAt) - Date.parse(checkedOutRecord.checkedOutAt)) / 60_000));
     assert.equal((await request(recentPath)).status, 401);
     assert.equal((await request(`${branchRoot}/staff-clock/recent`, 'GET', undefined, staffTerminal)).status, 403);
     const todayAtStation = facilityToday();
     const yesterday = shiftDays(todayAtStation, -1);
+    const recordedOut = Date.now() - 1_000;
+    const lateDeparture = await StaffAttendance.create({ ...scope, membershipId: employeeProfile.id, staffName: employeeProfile.staffName,
+      checkedInAt: new Date(recordedOut - 7_200_000), checkedOutAt: new Date(recordedOut), status: 'CLOSED',
+      scheduledEndsAt: new Date(recordedOut - 440_000) });
     const missed = await StaffAttendance.create({ ...scope, membershipId: employeeProfile.id, staffName: profilePayload.staffName,
       checkedInAt: new Date(`${yesterday}T08:00:00+07:00`), status: 'OPEN', checkInMethod: 'FACE' });
     const afterMissed = await request(punchPath, 'POST', punchIn, staffTerminal, { 'Idempotency-Key': randomUUID() });
@@ -758,6 +764,8 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(automaticallyClosed?.checkedOutAt?.getTime(), cutoff);
     assert.equal(automaticallyClosed?.autoClosedAt?.getTime(), cutoff);
     const recentAfterMissed = await (await request(recentPath, 'GET', undefined, staffTerminal)).json();
+    assert.deepEqual(recentAfterMissed.find((entry: { id: string }) => entry.id === `${lateDeparture.id}:out`),
+      { id: `${lateDeparture.id}:out`, staffName: employeeProfile.staffName, direction: 'OUT', at: new Date(recordedOut).toISOString(), lateMinutes: 7 });
     assert.deepEqual(recentAfterMissed.find((entry: { id: string }) => entry.id === `${missed.id}:out`),
       { id: `${missed.id}:out`, staffName: employeeProfile.staffName, direction: 'OUT', at: new Date(cutoff).toISOString(), automatic: true });
     const deniedReview = await request(`${secondRoot}/staff-attendance/${missed.id}/outside-review`, 'PATCH',

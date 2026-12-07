@@ -40,7 +40,7 @@ type Attendance = OutsideWorkRecord & { membershipId: string; status: 'OPEN' | '
   scheduleId?: string; overtimeApproved?: boolean; missedPreviousCheckInAt?: string;
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; closeReason?: string };
-type RecentPunch = { id: string; staffName: string; at: string; direction: 'IN' | 'OUT'; automatic?: boolean; lateMinutes?: number };
+type RecentPunch = { id: string; staffName: string; at: string; direction: 'IN' | 'OUT'; automatic?: boolean; earlyMinutes?: number; lateMinutes?: number };
 type FaceDirection = 'in' | 'out';
 const faceClockLabels = { in: 'Quét mặt check-in', out: 'Quét mặt check-out' } as const;
 
@@ -395,8 +395,13 @@ function StaffClockDesk() {
             <span className={item.automatic ? 'badge warning' : 'badge'}>
               {t(item.automatic ? 'Check-out tự động' : item.direction === 'IN' ? 'Check-in' : 'Check-out')}
             </span>
+            {item.earlyMinutes !== undefined && <span className="badge warning">
+              {t(item.earlyMinutes === 0 ? 'Ra sớm dưới 1 phút' : 'Ra sớm {0} phút', item.earlyMinutes)}
+            </span>}
             {item.lateMinutes !== undefined && <span className="badge warning">
-              {item.lateMinutes === 0 ? t('Muộn dưới 1 phút') : t('Muộn {0} phút', item.lateMinutes)}
+              {item.direction === 'OUT'
+                ? t(item.lateMinutes === 0 ? 'Ra muộn dưới 1 phút' : 'Ra muộn {0} phút', item.lateMinutes)
+                : t(item.lateMinutes === 0 ? 'Muộn dưới 1 phút' : 'Muộn {0} phút', item.lateMinutes)}
             </span>}
           </div>
         </li>)}

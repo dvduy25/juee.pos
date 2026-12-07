@@ -402,7 +402,7 @@ export class StaffWorkController {
     const window = { $gte: new Date(now - 86_400_000), $lte: new Date(now) };
     const limit = 12;
     const recent = (field: 'checkedInAt' | 'checkedOutAt') => StaffAttendance.find({ ...scope, [field]: window })
-      .select(field === 'checkedInAt' ? 'staffName checkedInAt scheduledStartsAt' : 'staffName checkedOutAt autoClosedAt')
+      .select(field === 'checkedInAt' ? 'staffName checkedInAt scheduledStartsAt' : 'staffName checkedOutAt scheduledEndsAt autoClosedAt')
       .sort({ [field]: -1, _id: -1 }).limit(limit).lean();
     const [arrivals, departures] = await Promise.all([recent('checkedInAt'), recent('checkedOutAt')]);
     return [
@@ -411,8 +411,14 @@ export class StaffWorkController {
         return { id: `${item._id}:in`, staffName: item.staffName, at: item.checkedInAt, direction: 'IN',
           ...(delay > 0 && { lateMinutes: Math.floor(delay / 60_000) }) };
       }),
-      ...departures.flatMap(item => item.checkedOutAt ? [{ id: `${item._id}:out`, staffName: item.staffName,
-        at: item.checkedOutAt, direction: 'OUT', ...(item.autoClosedAt && { automatic: true }) }] : []),
+      ...departures.flatMap(item => {
+        if (!item.checkedOutAt) return [];
+        const offset = !item.autoClosedAt && item.scheduledEndsAt ? +item.checkedOutAt - +item.scheduledEndsAt : 0;
+        return [{ id: `${item._id}:out`, staffName: item.staffName, at: item.checkedOutAt, direction: 'OUT',
+          ...(item.autoClosedAt && { automatic: true }),
+          ...(offset < 0 && { earlyMinutes: Math.floor(-offset / 60_000) }),
+          ...(offset > 0 && { lateMinutes: Math.floor(offset / 60_000) }) }];
+      }),
     ].sort((a, b) => +b.at - +a.at || b.id.localeCompare(a.id)).slice(0, limit);
   }
 
