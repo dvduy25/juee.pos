@@ -755,6 +755,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .staff-clock-buttons, .staff-weekdays { flex-wrap: wrap; }
 .staff-clock-buttons > button { min-height: 48px; }
 .staff-clock-buttons > .plain { border: 1px solid var(--line); }
+.staff-clock-recent-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .staff-identity-avatar { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .staff-identity-avatar > label { flex: 1; min-width: 0; }
 .staff-identity-fields { display: grid; gap: 12px; }

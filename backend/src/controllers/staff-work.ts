@@ -394,6 +394,28 @@ export class StaffWorkController {
       canSetPhoto: !employeeId && (!worker.photoVersion || membership.role === 'OWNER') };
   }
 
+  @Get('staff-clock/recent')
+  @Header('Cache-Control', 'private, no-store')
+  async recentPunches(@Req() req: Request, @Param() route: Route) {
+    const { scope } = await access(req, route.tenantId, route.branchId, 'staff.face-clock');
+    const now = Date.now();
+    const window = { $gte: new Date(now - 86_400_000), $lte: new Date(now) };
+    const limit = 12;
+    const recent = (field: 'checkedInAt' | 'checkedOutAt') => StaffAttendance.find({ ...scope, [field]: window })
+      .select(field === 'checkedInAt' ? 'staffName checkedInAt scheduledStartsAt' : 'staffName checkedOutAt autoClosedAt')
+      .sort({ [field]: -1, _id: -1 }).limit(limit).lean();
+    const [arrivals, departures] = await Promise.all([recent('checkedInAt'), recent('checkedOutAt')]);
+    return [
+      ...arrivals.map(item => {
+        const delay = item.scheduledStartsAt ? +item.checkedInAt - +item.scheduledStartsAt : 0;
+        return { id: `${item._id}:in`, staffName: item.staffName, at: item.checkedInAt, direction: 'IN',
+          ...(delay > 0 && { lateMinutes: Math.floor(delay / 60_000) }) };
+      }),
+      ...departures.flatMap(item => item.checkedOutAt ? [{ id: `${item._id}:out`, staffName: item.staffName,
+        at: item.checkedOutAt, direction: 'OUT', ...(item.autoClosedAt && { automatic: true }) }] : []),
+    ].sort((a, b) => +b.at - +a.at || b.id.localeCompare(a.id)).slice(0, limit);
+  }
+
   @Get('staff-clock/face-gallery')
   @Header('Cache-Control', 'private, no-store')
   async faceGallery(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {

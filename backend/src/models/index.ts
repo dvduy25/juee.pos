@@ -353,6 +353,7 @@ const staffAttendances = new Schema({ tenantId: id, branchId: id, membershipId: 
 staffAttendances.index({ tenantId: 1, membershipId: 1 }, { unique: true, partialFilterExpression: { status: 'OPEN' } });
 staffAttendances.index({ checkedInAt: 1 }, { partialFilterExpression: { status: 'OPEN' } });
 staffAttendances.index({ tenantId: 1, branchId: 1, checkedInAt: -1, _id: -1 });
+staffAttendances.index({ tenantId: 1, branchId: 1, checkedOutAt: -1, _id: -1 });
 staffAttendances.index({ tenantId: 1, branchId: 1, scheduledStartsAt: 1, membershipId: 1 });
 staffAttendances.index({ tenantId: 1, membershipId: 1, checkedInAt: -1 });
 staffAttendances.index({ tenantId: 1, branchId: 1, scheduleId: 1 });

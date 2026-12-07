@@ -40,6 +40,7 @@ type Attendance = OutsideWorkRecord & { membershipId: string; status: 'OPEN' | '
   scheduleId?: string; overtimeApproved?: boolean; missedPreviousCheckInAt?: string;
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; closeReason?: string };
+type RecentPunch = { id: string; staffName: string; at: string; direction: 'IN' | 'OUT'; automatic?: boolean; lateMinutes?: number };
 type FaceDirection = 'in' | 'out';
 const faceClockLabels = { in: 'Quét mặt check-in', out: 'Quét mặt check-out' } as const;
 
@@ -365,6 +366,7 @@ function StaffClockDesk() {
   const { t } = useLanguage();
   const { branch } = useBusiness();
   const action = useAction();
+  const recent = useData<RecentPunch[]>('/staff-clock/recent', 10000);
   const [direction, setDirection] = useState<FaceDirection>();
   const gallery = useStaffFaceGallery(!!direction);
   const [last, setLast] = useState<{ direction: FaceDirection; attendance: Attendance }>();
@@ -382,6 +384,24 @@ function StaffClockDesk() {
         {t('Bạn quên check-out lượt vào ca lúc {0}. Hệ thống đã tự đóng lượt đó.', date(last.attendance.missedPreviousCheckInAt))}</p>}
       {!last.attendance.scheduleId && !last.attendance.outsideWorkApprovedAt && <p className="notice">{t('Lượt ngoài ca đang chờ quản lý xác nhận.')}</p>}
     </div>}
+    <section className="staff-clock-recent">
+      <h3>{t('Chấm công gần đây')}</h3>
+      <State query={recent}/>
+      {recent.data?.length === 0 && <p className="muted">{t('Chưa có lượt chấm công trong 24 giờ qua.')}</p>}
+      {!!recent.data?.length && <ol className="staff-clock-recent-list">
+        {recent.data.map(item => <li key={item.id} className="list-row service-list-row">
+          <div><strong>{item.staffName}</strong><small><time dateTime={item.at}>{date(item.at)}</time></small></div>
+          <div className="actions member-face-actions">
+            <span className={item.automatic ? 'badge warning' : 'badge'}>
+              {t(item.automatic ? 'Check-out tự động' : item.direction === 'IN' ? 'Check-in' : 'Check-out')}
+            </span>
+            {item.lateMinutes !== undefined && <span className="badge warning">
+              {item.lateMinutes === 0 ? t('Muộn dưới 1 phút') : t('Muộn {0} phút', item.lateMinutes)}
+            </span>}
+          </div>
+        </li>)}
+      </ol>}
+    </section>
     {direction && <BusinessDialog title={t(faceClockLabels[direction])} close={() => setDirection(undefined)}
       pending={action.pending} className="member-face-dialog">
       <StaffFaceCamera gallery={gallery} resetError={action.clearFeedback} record={async profile => {
