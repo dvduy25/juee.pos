@@ -13,16 +13,18 @@ import { workspaceBranches } from '@/services/workspace-start';
 import type { Membership } from '@/types/business';
 import { branchIcons, branchNames, roleNames } from './navigation';
 
-export function ChooseBranch({ businesses, email, error, fromLogin, onLogout, onSelected }: {
+export function ChooseBranch({ businesses, email, error, fromLogin, selectedBranch, onLogout, onSelected, onSwitch }: {
   businesses: Membership[];
   email: string;
   error: string;
   fromLogin: boolean;
+  selectedBranch?: BranchSelection;
   onLogout: () => void;
   onSelected: (scope: BranchSelection) => void;
+  onSwitch?: (scope: BranchSelection) => void;
 }) {
   const { t } = useLanguage();
-  const [businessId, setBusinessId] = useState(businesses[0].tenant.id);
+  const [businessId, setBusinessId] = useState(selectedBranch?.tenantId ?? businesses[0].tenant.id);
   const [pendingBranch, setPendingBranch] = useState('');
   const [selectionError, setSelectionError] = useState('');
   const submitting = useRef(false);
@@ -36,6 +38,7 @@ export function ChooseBranch({ businesses, email, error, fromLogin, onLogout, on
   }
 
   async function enterBranch(branchId: string) {
+    if (onSwitch) { onSwitch({ tenantId, branchId }); return; }
     if (submitting.current) return;
     submitting.current = true;
     setPendingBranch(branchId);

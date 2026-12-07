@@ -13,6 +13,7 @@ const titles: Record<string, string> = {
   '/verify-email': 'Xác minh email',
   '/forgot-password': 'Quên mật khẩu',
   '/reset-password': 'Đặt lại mật khẩu',
+  '/dashboard/choose-branch': 'Chọn cửa hàng hoặc chi nhánh',
   '/pricing': 'Bảng giá',
 };
 

@@ -298,6 +298,21 @@ export class AuthController {
     return { id: user.id, name: user.name, email: user.email, hasPassword, staffMode, selectedBranch };
   }
 
+  @Get('site-account')
+  async siteAccount(@Req() req: Request) {
+    const token = cookieToken(req, 'customer');
+    if (!token) return { name: null };
+    const session = await UserSession.findOne({ refreshHash: digest(token), ...sessionSurfaceFilter('customer'),
+      expiresAt: { $gt: new Date() } }).select('userId').lean();
+    if (!session) return { name: null };
+    const [user, grant, allowed] = await Promise.all([
+      User.findOne({ _id: session.userId, locked: { $ne: true } }).select('name').lean(),
+      PlatformGrant.exists({ userId: session.userId }),
+      canSignIntoBusinessAccount(session.userId),
+    ]);
+    return { name: !grant && allowed ? user?.name ?? null : null };
+  }
+
   @Post('branch-access')
   @HttpCode(200)
   async branchAccess(@Req() req: Request, @Body() body: unknown) {

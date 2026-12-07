@@ -30,6 +30,6 @@ export default async function Page({ params, searchParams }: {
   const takeawayView = section === 'takeaway' ? await searchParams : undefined;
   const takeawayOrdering = !!(takeawayView?.session || takeawayView?.new === '1' ||
     (takeawayView?.order && /^[a-f0-9]{24}$/.test(takeawayView.order)));
-  return <BusinessDashboard section={section} bill={typeof bill === 'string' && /^[a-f0-9]{24}$/.test(bill) ? bill : undefined}
+  return <BusinessDashboard section={section === 'choose-branch' ? undefined : section} bill={typeof bill === 'string' && /^[a-f0-9]{24}$/.test(bill) ? bill : undefined}
     takeawayOrdering={takeawayOrdering}/>;
 }

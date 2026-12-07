@@ -36,7 +36,8 @@
           <svg class="site-theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4Z"/></svg>
           <svg class="site-theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
         </button>
-        <a href="__JUEE_APP__/login">Đăng nhập</a><a class="button ink" href="__JUEE_APP__/register">Đăng ký</a>
+        <a href="__JUEE_APP__/login" data-site-guest>Đăng nhập</a><a class="button ink" href="__JUEE_APP__/register" data-site-guest>Đăng ký</a>
+        <a class="button ink site-account-name" href="__JUEE_APP__/dashboard/choose-branch" data-site-user hidden><bdi></bdi></a>
       </div>
     </div>
   </header>
@@ -47,8 +48,9 @@
         <h1 id="hero-title">Quản lý bán hàng, <em>kho và chi nhánh.</em></h1>
         <p class="hero-description">Bán tại quầy, nhận món qua QR, kiểm kê và theo dõi doanh thu trên JUEE POS. Chọn quy trình phù hợp với cửa hàng của bạn.</p>
         <div class="hero-actions">
-          <a class="button primary" href="__JUEE_APP__/register">Tạo tài khoản miễn phí</a>
-          <a class="button ghost" href="#giai-phap"><span data-icon="play" aria-hidden="true"></span> Trải nghiệm demo</a>
+          <a class="button primary" href="__JUEE_APP__/register" data-site-guest>Tạo tài khoản miễn phí</a>
+          <a class="button ghost" href="#giai-phap" data-site-guest><span data-icon="play" aria-hidden="true"></span> Trải nghiệm demo</a>
+          <a class="button primary" href="__JUEE_APP__/dashboard/choose-branch" data-site-user hidden>Chọn cửa hàng hoặc chi nhánh</a>
         </div>
       </div>
 
@@ -115,7 +117,7 @@
             alt="Món ăn, cà phê và mã QR đặt trên bàn">
           <div class="workflow-copy">
             <h3>Phục vụ tại bàn</h3>
-            <p>Khi khách gọi món qua QR, nhân viên xác nhận để chuyển món xuống bếp. Bếp xem thời gian chờ và ghi chú, rồi cập nhật khi món đã ra.</p>
+            <p>Khách quét QR tại bàn để gọi món. Cửa hàng có thể cho món vào bếp ngay hoặc để nhân viên duyệt trước. Bếp xem thời gian chờ và cập nhật khi món đã ra.</p>
             <a class="guide-link" href="#huong-dan-nha-hang">Cách nhận món và chuyển bếp <span aria-hidden="true">→</span></a>
           </div>
         </article>
@@ -189,7 +191,14 @@
               <img src="__JUEE_ASSETS__/features/pay.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Thanh toán và in hóa đơn</h4>
-                <p>Thu tiền hàng, gói hội viên, phòng và vé. Ghi nhận tiền mặt hoặc chuyển khoản và bật tự động in hóa đơn khi cần.</p>
+                <p>Thu tiền hàng, gói hội viên, phòng và vé. Nhập số tiền khách đưa để biết tiền thiếu hoặc tiền thừa phải trả. Có thể bật tự động in sau khi thanh toán.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/payment-qr.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Thanh toán bằng VietQR và VNPAY</h4>
+                <p>Hiện mã QR trên màn hình hoặc in phiếu riêng. Chi nhánh dùng thông tin nhận tiền của mình và có thể đối soát chuyển khoản qua SePay khi đã cấu hình.</p>
               </div>
             </article>
             <article>
@@ -229,14 +238,35 @@
               <img src="__JUEE_ASSETS__/features/tables.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Sơ đồ bàn và gọi món QR</h4>
-                <p>Mở lượt phục vụ, nhận món khách gửi từ mã QR, chuyển bàn hoặc chuyển đơn sang mang về.</p>
+                <p>Bật QR cho tất cả bàn, ghim vị trí để giới hạn nơi khách gọi và chọn duyệt món hoặc gửi thẳng tới bếp.</p>
               </div>
             </article>
             <article>
               <img src="__JUEE_ASSETS__/features/kitchen.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Màn hình bếp và pha chế</h4>
-                <p>Nhận phiếu theo thứ tự, xem thời gian chờ, tổng hợp số phần và xác nhận từng món đã phục vụ.</p>
+                <p>Xem thời gian chờ, tổng hợp số phần và xác nhận từng món hoặc toàn bộ món của đơn đã phục vụ.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/takeaway.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Đơn mang về</h4>
+                <p>Xem món, số lượng và tổng tiền từng đơn. Mở đơn để gọi thêm món, theo dõi bếp và thu tiền khi khách đến lấy.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/menu-photos.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Ảnh menu tại quầy</h4>
+                <p>Đăng nhiều trang ảnh menu cho từng chi nhánh. Nhân viên mở ảnh từ quầy phục vụ và chạm vào để xem toàn màn hình.</p>
+              </div>
+            </article>
+            <article>
+              <img src="__JUEE_ASSETS__/features/customer-alerts.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Thông báo tại quầy</h4>
+                <p>Nhận thông báo khi có khách đặt trước, gọi món hoặc yêu cầu tính tiền qua QR. Bật âm thanh tại quầy để nghe báo hiệu.</p>
               </div>
             </article>
             <article>
@@ -250,7 +280,7 @@
               <img src="__JUEE_ASSETS__/features/booking.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Trang đặt trước cho khách</h4>
-                <p>Chia sẻ đường dẫn riêng. Khách gửi yêu cầu, chủ cửa hàng theo dõi và xác nhận trong trang quản lý.</p>
+                <p>Chia sẻ link đặt trước của chi nhánh để khách chọn dịch vụ hoặc gói. Khi tạm dừng, trang khách hiển thị trạng thái hết bàn, dừng nhận khách hoặc dừng bán vé.</p>
               </div>
             </article>
             <article>
@@ -268,6 +298,13 @@
               </div>
             </article>
             <article>
+              <img src="__JUEE_ASSETS__/features/member-camera.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Hội viên tự check-in bằng camera</h4>
+                <p>Khi quầy bật phương thức khuôn mặt, hội viên có thể tự check-in bằng ảnh đã lưu trong hồ sơ. Quầy hiện tên và lượt vào gần đây.</p>
+              </div>
+            </article>
+            <article>
               <img src="__JUEE_ASSETS__/features/hotel.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Lễ tân và lịch phòng</h4>
@@ -278,7 +315,7 @@
               <img src="__JUEE_ASSETS__/features/tickets.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Bán vé và soát vé QR</h4>
-                <p>Cài loại vé và khung giờ, bán tại quầy rồi quét mã QR khi khách vào.</p>
+                <p>Cài loại vé và khung giờ, bật tự động in khi bán vé và dùng camera quét mã QR tại cửa vào.</p>
               </div>
             </article>
           </div>
@@ -301,10 +338,17 @@
               </div>
             </article>
             <article>
+              <img src="__JUEE_ASSETS__/features/stock-listing.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Đăng bán nhiều mặt hàng từ kho</h4>
+                <p>Lọc những mặt hàng đã đăng hoặc chưa đăng. Chọn nhiều mặt hàng chưa đăng, điền giá bán rồi đưa lên quầy theo danh mục.</p>
+              </div>
+            </article>
+            <article>
               <img src="__JUEE_ASSETS__/features/recipes.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Định lượng và trừ kho khi bán</h4>
-                <p>Gắn nguyên liệu theo công thức và chọn tự động trừ tồn. Cửa hàng quyết định lúc nào cần dừng bán.</p>
+                <p>Gắn nguyên liệu theo công thức và chọn tự động trừ tồn. Khi thiếu nguyên liệu, cửa hàng có thể tiếp tục bán và bù tồn sau.</p>
               </div>
             </article>
             <article>
@@ -323,7 +367,7 @@
               <img src="__JUEE_ASSETS__/features/branches.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Doanh nghiệp và chi nhánh</h4>
-                <p>Chọn địa điểm khi đăng nhập, quản lý theo từng mô hình và cấp quyền quản lý theo chi nhánh.</p>
+                <p>Chọn địa điểm khi đăng nhập và giao quyền quản lý theo chi nhánh. Mô hình kết hợp cho phép chuyển giữa quầy bán lẻ và nhà hàng.</p>
               </div>
             </article>
             <article>
@@ -334,10 +378,17 @@
               </div>
             </article>
             <article>
+              <img src="__JUEE_ASSETS__/features/staff-clock.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
+              <div class="feature-copy">
+                <h4>Quầy chấm công bằng khuôn mặt</h4>
+                <p>Nhân viên quét mặt để check-in hoặc check-out. Lịch sử tại quầy hiện giờ vào, giờ ra và số phút đi muộn, ra sớm hoặc ra muộn so với ca.</p>
+              </div>
+            </article>
+            <article>
               <img src="__JUEE_ASSETS__/features/payroll.webp" width="640" height="360" loading="lazy" decoding="async" alt="">
               <div class="feature-copy">
                 <h4>Tính lương và phiếu chi</h4>
-                <p>Tính lương theo ca hoặc giờ, đối chiếu thời gian tăng ca và ghi phiếu chi vào sổ quỹ khi chốt lương.</p>
+                <p>Tính lương theo ca hoặc giờ, duyệt làm ngoài ca và tăng ca trước khi tính lương. Phiếu chốt lương được ghi vào sổ quỹ.</p>
               </div>
             </article>
             <article>
@@ -400,10 +451,25 @@
         </details>
         <details id="huong-dan-nha-hang">
           <summary><span class="feature-icon orange" data-icon="utensils" aria-hidden="true"></span><span><strong>Gọi món QR và phục vụ</strong><small>Phối hợp giữa bàn, bếp và thu ngân</small></span></summary>
-          <ol><li>Tạo món trong <strong>Thực đơn</strong>, sau đó mở <strong>Sơ đồ bàn</strong> và lấy mã QR của bàn.</li>
-            <li>Khách quét mã để gọi món. Nhân viên xác nhận đơn và theo dõi món trong <strong>Màn hình bếp</strong>.</li>
+          <ol><li>Tạo món trong Thực đơn và ghim vị trí chi nhánh. Mở Bàn để bật gọi món QR và lấy mã của từng bàn.</li>
+            <li>Chọn có duyệt món QR trước khi gửi bếp hay không. Bật âm thanh thông báo tại quầy nếu cần.</li>
             <li>Khi đã phục vụ, xác nhận ra món. Quay lại bàn, mở <strong>Món đã gọi</strong> để chốt hóa đơn và thu tiền.</li></ol>
-          <a class="guide-link" href="__JUEE_APP__/dashboard/tables">Mở sơ đồ bàn</a>
+          <div class="guide-links"><a class="guide-link" href="__JUEE_APP__/dashboard/tables">Mở sơ đồ bàn</a>
+            <a class="guide-link" href="__JUEE_APP__/dashboard/takeaway">Mở đơn mang về</a></div>
+        </details>
+        <details id="huong-dan-dat-truoc">
+          <summary><span class="feature-icon orange" data-icon="calendar" aria-hidden="true"></span><span><strong>Nhận đặt trước</strong><small>Chia sẻ link đặt trước và quản lý yêu cầu của khách</small></span></summary>
+          <ol><li>Vào Quản lý doanh nghiệp → Đặt trước để cài đặt link, ảnh bìa và nội dung đặt trước của chi nhánh.</li>
+            <li>Chia sẻ link cho khách. Nhân viên xem yêu cầu ở mục Đặt trước ngoài quầy và xác nhận yêu cầu phù hợp.</li>
+            <li>Tạm dừng khi hết bàn, ngừng nhận khách hoặc dừng bán vé. Khách sẽ thấy trạng thái ngay trên trang đặt trước.</li></ol>
+          <a class="guide-link" href="__JUEE_APP__/dashboard/company?tab=booking-requests">Cài đặt trang đặt trước</a>
+        </details>
+        <details id="huong-dan-thanh-toan-qr">
+          <summary><span class="feature-icon green" data-icon="receipt" aria-hidden="true"></span><span><strong>Nhận thanh toán QR</strong><small>Hiện mã tại quầy hoặc in phiếu riêng</small></span></summary>
+          <ol><li>Thêm tài khoản nhận tiền cho chi nhánh để dùng VietQR. Với VNPAY, chủ doanh nghiệp nhập mã Merchant và khóa do VNPAY cấp.</li>
+            <li>Mở hóa đơn cần thu, tạo mã QR rồi chọn hiện trên màn hình hoặc in phiếu QR riêng.</li>
+            <li>Kiểm tra trạng thái thu tiền ở mục Thanh toán trước khi kết thúc giao dịch.</li></ol>
+          <a class="guide-link" href="__JUEE_APP__/dashboard/payments">Mở thanh toán</a>
         </details>
         <details id="huong-dan-kho-ai">
           <summary><span class="feature-icon" data-icon="scan" aria-hidden="true"></span><span><strong>AI cho kho, thực đơn và sản phẩm bán lẻ</strong><small>Đọc chứng từ và duyệt dữ liệu trước khi lưu</small></span></summary>
@@ -416,8 +482,15 @@
           <summary><span class="feature-icon green" data-icon="activity" aria-hidden="true"></span><span><strong>Gói hội viên và check-in</strong><small>Theo dõi hạn gói và số lượt sử dụng</small></span></summary>
           <ol><li>Chọn mô hình <strong>Hội viên</strong> và loại cơ sở phòng gym hoặc bể bơi.</li>
             <li>Tạo gói theo thời hạn hoặc theo số lượt. Thêm hồ sơ và ghi nhận gói khách đã mua.</li>
-            <li>Tại quầy tiếp đón, tra cứu hội viên, kiểm tra gói còn hiệu lực và xác nhận lượt vào.</li></ol>
+            <li>Tại quầy tiếp đón, kiểm tra gói còn hiệu lực và xác nhận lượt vào. Để khách tự check-in, lưu ảnh hồ sơ, chọn Khuôn mặt và bật Tự check-in bằng camera.</li></ol>
           <a class="guide-link" href="__JUEE_APP__/dashboard">Mở quầy tiếp đón</a>
+        </details>
+        <details id="huong-dan-cham-cong">
+          <summary><span class="feature-icon" data-icon="users" aria-hidden="true"></span><span><strong>Chấm công và duyệt tăng ca</strong><small>Từ ảnh đại diện đến lịch sử vào ra và tính lương</small></span></summary>
+          <ol><li>Trong Nhân viên và quản lý, lưu ảnh đại diện rõ mặt, chọn cách tính lương và xếp ca cho nhân viên.</li>
+            <li>Mở Quầy chấm công rồi chọn Quét mặt check-in hoặc Quét mặt check-out. Xem giờ vào ra và chênh lệch với ca trong Chấm công gần đây.</li>
+            <li>Quản lý kiểm tra lượt ngoài ca, duyệt làm thêm nếu có và đối chiếu trước khi chốt lương.</li></ol>
+          <a class="guide-link" href="__JUEE_APP__/dashboard/staff-attendance">Mở quầy chấm công</a>
         </details>
         <details id="huong-dan-dich-vu">
           <summary><span class="feature-icon orange" data-icon="bed" aria-hidden="true"></span><span><strong>Quản lý phòng và thu vé</strong><small>Đặt chỗ, trả phòng hoặc kiểm tra mã vé</small></span></summary>

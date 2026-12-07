@@ -164,6 +164,9 @@ h2{font-size:clamp(2.12rem,3.6vw,3.35rem);font-weight:800;letter-spacing:-.054em
 .nav-account { display: flex; align-items: center; gap: clamp(8px, 1.5vw, 19px); flex-shrink: 0; font-size: .91rem; font-weight: 730; }
 .nav-account a:not(.button) { display: flex; align-items: center; min-height: 42px; }
 .nav-account a:not(.button):hover { color: var(--accent); }
+.nav-account .site-account-name { max-width: clamp(96px, 32vw, 190px); }
+.site-account-name bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-site-guest][hidden], [data-site-user][hidden] { display: none !important; }
 .onboarding { padding-block: clamp(48px, 7vw, 86px); border-bottom: 1px solid var(--line); }
 .onboarding .section-heading { grid-template-columns: minmax(0, 1fr) auto; }
 .onboarding-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; counter-reset: setup; }

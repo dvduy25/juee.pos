@@ -72,6 +72,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const company = pathname === '/dashboard/company' || companySecurity;
   const staffMode = !!props.user.staffMode;
   const selectedScope = props.user.staffMode ?? props.user.selectedBranch;
+  const explicitChooser = pathname === '/dashboard/choose-branch' && !staffMode;
   const [switching, startSwitch] = useTransition();
   const [creating, setCreating] = useState(false);
   const [preferred, setPreferred] = useState<'RETAIL' | 'RESTAURANT'>();
@@ -83,7 +84,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   }, []);
   const tenants = useQuery({ ...workspaceTenants(props.user.staffMode?.branchId), refetchInterval: 15000 });
   const manageable = tenants.data?.filter(item => item.role === 'OWNER' || item.role === 'MANAGER') ?? [];
-  const choosing = !security && !selectedScope && manageable.length > 0;
+  const choosing = !security && (explicitChooser || !selectedScope) && manageable.length > 0;
   const selectable = company ? manageable : tenants.data;
   const member = selectedScope && !companySecurity ? selectable?.find(item => item.tenant.id === selectedScope.tenantId) :
     selectable?.find(item => item.tenant.id === selectedScope?.tenantId) ?? selectable?.[0];
@@ -104,8 +105,6 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const loading = tenants.isPending || (!security && !choosing && !!tenantId && branches.isPending) ||
     (branch?.mode === 'HYBRID' && !mode);
   if (switching || (loading && !error)) return <PageLoading fullPage dark={props.dark}/>;
-  if (choosing && !error) return <ChooseBranch businesses={manageable} email={props.user.email} error={props.error} fromLogin={props.fromLogin}
-    onLogout={props.onLogout} onSelected={scope => startSwitch(() => props.onBranchChange(scope))}/>;
 
   const allowedSections = mode ? employeeSections(mode) : [];
 
@@ -139,6 +138,18 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
     email={props.user.email} hasPassword={props.user.hasPassword !== false} close={() => setBranchChange(undefined)}
     changeAccount={() => { setBranchChange(undefined); props.onLogout(); }}
     onConfirmed={scope => changeBranch(scope, branchChange.destination)}/>;
+
+  if (choosing && !error) return <>
+    <ChooseBranch businesses={manageable} email={props.user.email} error={props.error} fromLogin={props.fromLogin}
+      selectedBranch={selectedScope} onLogout={props.onLogout} onSelected={scope => startSwitch(() => {
+        props.onBranchChange(scope);
+        if (explicitChooser) router.replace('/dashboard');
+      })} onSwitch={selectedScope && (scope => {
+        if (scope.tenantId === selectedScope.tenantId && scope.branchId === selectedScope.branchId) router.replace('/dashboard');
+        else requestBranchChange(scope.tenantId, scope.branchId, '/dashboard');
+      })}/>
+    {branchDialog}
+  </>;
 
   function availableBusinesses() {
     return selectable?.filter(item => item.role === 'OWNER' || item.role === 'MANAGER').map(item =>
