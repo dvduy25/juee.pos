@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
+import { hash } from 'argon2';
 import { connectDatabase } from '../src/config/db';
 import { hotelNoon } from '../src/services/hotel-stays';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
@@ -91,6 +92,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
   const seed = spawnSync(process.execPath, ['--import', 'tsx', 'src/jobs/seed.ts'], { env, encoding: 'utf8', timeout: 15000 });
   assert.equal(seed.status, 0, `Seed failed: ${seed.stderr}`);
   await connectDatabase();
+  await User.collection.createIndex({ email: 1 }, { unique: true });
   for (const phone of ['090 123 4503', '+84 901 234 503']) {
     const legacy = await User.create({ email: `legacy-${randomUUID()}@example.com`, name: 'Tài khoản cũ', phone });
     userIds.push(legacy.id);
@@ -112,27 +114,39 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const offers: { code: string; monthlyVnd: string }[] = await plans.json();
     assert.deepEqual(offers.map(({ code, monthlyVnd }) => [code, monthlyVnd]), [['FREE', '0']]);
 
-    const ownerRegistration = { email: ownerEmail, name: 'Chủ cửa hàng', password };
-    assert.equal((await request('/auth/register', 'POST', ownerRegistration)).status, 400);
-    const accountIds: string[] = [];
-    for (const [email, name, phone] of [[ownerEmail, 'Chủ cửa hàng', '0901234501'], [staffEmail, 'Quản lý', '0901234502']]) {
-      const response = await request('/auth/register', 'POST', { email, name, password, phone });
-      assert.equal(response.status, 201);
-      const { id } = await response.json();
-      accountIds.push(id);
-      userIds.push(id);
-    }
-    const [ownerId, staffId] = accountIds;
-    assert.equal((await request('/auth/register', 'POST', { ...ownerRegistration, email: ownerEmail.toUpperCase(), phone: '0901234504' })).status, 409);
-    const alternateEmail = `duplicate-${run}@example.com`;
+    const passwordHash = await hash(password);
+    const ownerName = 'Chủ cửa hàng';
+    const [legacyOwner, legacyStaff] = await User.create([
+      { email: ownerEmail, name: ownerName, passwordHash, registrationPhone: '+84901234501' },
+      { email: staffEmail, name: 'Quản lý', passwordHash, registrationPhone: '+84901234502' },
+    ]);
+    const [ownerId, staffId] = [legacyOwner.id, legacyStaff.id];
+    userIds.push(ownerId, staffId);
+    const signup = { name: 'Tài khoản số điện thoại', password, citizenId: '000000000004', issuedOn: '2024-05-01' };
+    assert.equal((await request('/auth/register', 'POST', { ...signup, email: ownerEmail, phone: '0901234504' })).status, 400);
+    assert.equal((await request('/auth/register', 'POST', { ...signup, phone: '0901234504', issuedOn: '2024-02-30' })).status, 400);
     for (const phone of ['+84 (901) 234-501', '84901234503']) {
-      assert.equal((await request('/auth/register', 'POST', { ...ownerRegistration, email: alternateEmail, phone })).status, 409);
+      assert.equal((await request('/auth/register', 'POST', { ...signup, phone })).status, 409);
     }
-    const simultaneous = await Promise.all(['0901234504', '+84 901 234 504'].map(phone => request('/auth/register', 'POST', {
-      ...ownerRegistration, email: `concurrent-${randomUUID()}@example.com`, phone,
-    })));
+    const candidatePhones = ['0901234504', '0901234507'];
+    const simultaneous = await Promise.all(candidatePhones.map(phone => request('/auth/register', 'POST', { ...signup, phone })));
     assert.deepEqual(simultaneous.map(response => response.status).sort(), [201, 409]);
-    for (const response of simultaneous) if (response.ok) userIds.push((await response.json()).id);
+    const winner = simultaneous.findIndex(response => response.ok);
+    const winningPhone = '+84' + candidatePhones[winner].slice(1);
+    const registered = await simultaneous[winner].json();
+    userIds.push(registered.id);
+    assert.equal((await request('/auth/register', 'POST', { ...signup, citizenId: '000000000005', phone: winningPhone })).status, 409);
+    const anotherPhone = await request('/auth/register', 'POST', { ...signup, citizenId: '000000000008', phone: '0901234508' });
+    assert.equal(anotherPhone.status, 201);
+    userIds.push((await anotherPhone.json()).id);
+    const storedIdentity = await User.findById(registered.id).select('+registrationIdDigest +citizenIdIssuedOn').lean();
+    assert.equal(storedIdentity?.email, undefined);
+    assert.match(storedIdentity?.registrationIdDigest ?? '', /^[a-f0-9]{64}$/);
+    assert.equal(storedIdentity?.citizenIdIssuedOn, signup.issuedOn);
+    const phoneLogin = await request('/auth/login', 'POST', { phone: winningPhone, password });
+    assert.equal(phoneLogin.status, 201);
+    const phoneAccount = await (await request('/auth/me', 'GET', undefined, (await phoneLogin.json()).accessToken)).json();
+    assert.deepEqual(phoneAccount, { id: registered.id, name: signup.name, phone: winningPhone, hasPassword: true });
 
     const startGoogle = await fetch(`${base}/auth/google/start?${new URLSearchParams({ from: 'register', origin: secondaryOrigin })}`, { redirect: 'manual' });
     assert.equal(startGoogle.status, 303);
@@ -147,10 +161,12 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const googleHeaders = { Origin: secondaryOrigin, Cookie: `${googleSignupCookie().name}=${googlePending.cookie}` };
     assert.equal((await request('/auth/google/register', 'POST', { phone: '0901234506' })).status, 401);
     assert.equal((await request('/auth/google/register', 'POST', {}, undefined, googleHeaders)).status, 400);
-    assert.equal((await request('/auth/google/register', 'POST', { phone: '+84901234501' }, undefined, googleHeaders)).status, 409);
+    const googleIdentity = { phone: '0901234506', citizenId: '000000000006', issuedOn: '2024-05-01' };
+    assert.equal((await request('/auth/google/register', 'POST', { ...googleIdentity, phone: '+84901234501' }, undefined, googleHeaders)).status, 409);
+    assert.equal((await request('/auth/google/register', 'POST', { ...googleIdentity, citizenId: signup.citizenId }, undefined, googleHeaders)).status, 409);
     assert.equal((await request('/auth/google/register', 'POST', { phone: '0901234506' }, undefined, { ...googleHeaders, Origin: origin })).status, 401);
     assert.equal(await User.exists({ email: googleProfile.email }), null);
-    const googleRegistration = await request('/auth/google/register', 'POST', { phone: '0901234506' }, undefined, googleHeaders);
+    const googleRegistration = await request('/auth/google/register', 'POST', googleIdentity, undefined, googleHeaders);
     assert.equal(googleRegistration.status, 200);
     assert.match(googleRegistration.headers.get('set-cookie') ?? '', /juee_refresh=/);
     const googleAccount = await User.findOne({ email: googleProfile.email });
@@ -159,7 +175,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(googleAccount.registrationPhone, '+84901234506');
     assert.ok(googleAccount.emailVerifiedAt);
     assert.equal(googleAccount.passwordHash, undefined);
-    assert.equal((await request('/auth/google/register', 'POST', { phone: '0901234507' }, undefined, googleHeaders)).status, 409);
+    assert.equal((await request('/auth/google/register', 'POST', googleIdentity, undefined, googleHeaders)).status, 409);
 
     await User.updateOne({ _id: ownerId }, { $set: { emailVerificationRequired: true } });
     assert.equal((await request('/auth/login', 'POST', { email: ownerEmail, password })).status, 403);
@@ -193,7 +209,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(websiteProfile.status, 200);
     assert.equal(websiteProfile.headers.get('cache-control'), 'private, no-store');
     assert.equal(websiteProfile.headers.get('set-cookie'), null);
-    assert.deepEqual(await websiteProfile.json(), { name: ownerRegistration.name });
+    assert.deepEqual(await websiteProfile.json(), { name: ownerName });
     const refreshedWeb = await request('/auth/refresh', 'POST', undefined, undefined, { Origin: secondaryOrigin, Cookie: secondCookie! });
     assert.equal(refreshedWeb.status, 201);
     const { accessToken: secondaryToken } = await refreshedWeb.json();
@@ -588,6 +604,16 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.deepEqual((await (await request('/auth/me', 'GET', undefined, delegatedManager)).json()).selectedBranch, scope);
     assert.equal((await request('/auth/branch-access', 'POST', scope, delegatedManager)).status, 409);
     assert.equal((await request('/auth/branch-access', 'POST', { ...scope, password }, delegatedManager)).status, 200);
+    const agedLogin = await login(managerEmail);
+    const agedSession = await UserSession.findOne({ userId: managerMembership.userId, selectedBranch: null }).sort('-createdAt').lean();
+    assert.ok(agedSession);
+    await UserSession.collection.updateOne({ _id: agedSession._id }, { $set: { createdAt: new Date(Date.now() - 11 * 60_000) } });
+    const passwordNeeded = await request('/auth/branch-access', 'POST', scope, agedLogin);
+    assert.equal(passwordNeeded.status, 403);
+    assert.equal((await passwordNeeded.json()).code, 'BRANCH_PASSWORD_REQUIRED');
+    const agedConfirmation = await request('/auth/branch-access', 'POST', { ...scope, password }, agedLogin);
+    assert.equal(agedConfirmation.status, 200);
+    assert.deepEqual(await agedConfirmation.json(), scope);
 
     const startsNow = Date.now() - 60_000;
     const shiftInput = { membershipId: managerMembership.id, title: 'Ca tiếp đón',
@@ -2025,9 +2051,8 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(ticketSalesUrl, 'POST', { ...groupInput, quantity: 2 }, owner,
       { 'Idempotency-Key': randomUUID() })).status, 409);
 
-    const adminRegistration = await request('/auth/register', 'POST', { email: adminEmail, password, name: 'Kiểm thử quản trị', phone: '0901234505' });
-    assert.equal(adminRegistration.status, 201);
-    const adminId = (await adminRegistration.json()).id;
+    const legacyAdmin = await User.create({ email: adminEmail, passwordHash, name: 'Kiểm thử quản trị' });
+    const adminId = legacyAdmin.id;
     userIds.push(adminId);
     const oldAdminSession = await login(adminEmail);
     function bootstrapAdmin(currentPassword: string) {

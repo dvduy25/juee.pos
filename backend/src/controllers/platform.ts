@@ -8,11 +8,11 @@ import { activatePaidSubscription, platformSubscriptionFilter, platformSubscript
   subscriptionExpiringDays, subscriptionRequestFields, validatePlanForTenant } from '../services/platform-subscriptions';
 import { platformActor } from '../middleware/auth';
 import { found, isDuplicate, jsonValue, localFilter } from '../utils/db';
-import { label, objectId, read } from '../validators/common';
+import { accountPhone, label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
 import { AdminAuditLog, Branch, IncomingTransfer, Membership, Plan, PlanVersion, PlatformGrant, SaaSInvoice, Subscription, SystemNotification, Tenant, User, UserSession, branchModes } from '../models';
 
-const userFields = 'name email phone locked createdAt emailVerifiedAt lastLoginAt';
+const userFields = 'name email phone registrationPhone locked createdAt emailVerifiedAt lastLoginAt';
 const tenantFields = 'name locked createdAt';
 const reason = z.string().trim().min(3).max(500);
 const planRequest = z.object({ planVersionId: objectId, requestId: z.string().uuid().optional(), reason });
@@ -113,7 +113,8 @@ export class PlatformController {
       Subscription.countDocuments(platformSubscriptionFilter('EXPIRED', now)), User.countDocuments({ locked: true }),
       Tenant.countDocuments({ locked: true }), User.find().select(userFields).sort('-createdAt -_id').limit(5).lean(),
     ]);
-    return { ...revenue, requests, expiring, expired, lockedUsers, lockedTenants, expiringDays: subscriptionExpiringDays, registrations };
+    return { ...revenue, requests, expiring, expired, lockedUsers, lockedTenants, expiringDays: subscriptionExpiringDays,
+      registrations: registrations.map(({ registrationPhone, ...user }) => ({ ...user, phone: registrationPhone ?? user.phone })) };
   }
 
   @Get('revenue')
@@ -155,9 +156,10 @@ export class PlatformController {
     await platformActor(req, 'platform.read');
     const { page, q, status, email, id } = read(pageQuery.extend({ email: z.enum(['verified', 'unverified']).optional(), id: objectId.optional() }), query);
     const search = localFilter(q);
+    const phone = accountPhone.safeParse(q);
     const where = { ...(id && { _id: id }), ...(status ? { locked: status === 'locked' ? true : { $ne: true } } : {}),
-      ...(email ? { emailVerifiedAt: email === 'verified' ? { $ne: null } : null } : {}),
-      ...(q ? { $or: [{ email: search }, { name: search }, { phone: search }] } : {}) };
+      ...(email ? { email: { $type: 'string' as const }, emailVerifiedAt: email === 'verified' ? { $ne: null } : null } : {}),
+      ...(q ? { $or: [{ email: search }, { name: search }, { phone: search }, { registrationPhone: phone.success ? phone.data : search }] } : {}) };
     const [users, total] = await Promise.all([
       User.find(where).select(userFields).sort('-createdAt -_id').skip(skip(page)).limit(take).lean(), User.countDocuments(where),
     ]);
@@ -166,7 +168,7 @@ export class PlatformController {
     ]), PlatformGrant.find({ userId: { $in: users.map(user => user._id) } }).select('userId').lean()]);
     const byId = new Map(counts.map(item => [String(item._id), item.count]));
     const platformAccounts = new Set(grants.map(grant => String(grant.userId)));
-    return { items: users.map(user => ({ ...user, platformAccount: platformAccounts.has(String(user._id)),
+    return { items: users.map(({ registrationPhone, ...user }) => ({ ...user, phone: registrationPhone ?? user.phone, platformAccount: platformAccounts.has(String(user._id)),
       _count: { memberships: byId.get(String(user._id)) ?? 0 } })), total, page, take };
   }
 
@@ -174,14 +176,14 @@ export class PlatformController {
   async user(@Req() req: Request, @Param('id') rawId: string) {
     await platformActor(req, 'platform.read');
     const id = read(objectId, rawId);
-    const user = found(await User.findById(id).select(userFields).lean());
+    const { registrationPhone, ...user } = found(await User.findById(id).select(userFields).lean());
     const [memberships, history, sessions, grant] = await Promise.all([
       Membership.find({ userId: id }).lean(), AdminAuditLog.find({ targetId: id }).sort('-createdAt').limit(25).lean(),
       UserSession.countDocuments({ userId: id, expiresAt: { $gt: new Date() } }), PlatformGrant.exists({ userId: id }),
     ]);
     const tenants = await Tenant.find({ _id: { $in: memberships.map(item => item.tenantId) } }).select('name').lean();
     const byId = new Map(tenants.map(item => [String(item._id), item]));
-    return { ...user, sessions, platformAccount: !!grant, _count: { memberships: memberships.length },
+    return { ...user, phone: registrationPhone ?? user.phone, sessions, platformAccount: !!grant, _count: { memberships: memberships.length },
       memberships: memberships.flatMap(item => {
         const tenant = byId.get(String(item.tenantId));
         return tenant ? [{ id: item._id.toString(), role: item.role, disabled: item.disabled, archivedAt: item.archivedAt, tenant }] : [];

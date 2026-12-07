@@ -7,21 +7,21 @@ import { State } from '@/components/business-ui';
 import type { BranchSelection } from '@/components/workspace';
 import { AuthScene } from '@/features/auth/auth-scene';
 import { useLanguage } from '@/i18n/language';
-import { maskAccountEmail } from '@/lib/format';
-import { api } from '@/services/api-client';
+import { api, ApiError } from '@/services/api-client';
 import { workspaceBranches } from '@/services/workspace-start';
 import type { Membership } from '@/types/business';
 import { branchIcons, branchNames, roleNames } from './navigation';
 
-export function ChooseBranch({ businesses, email, error, fromLogin, selectedBranch, onLogout, onSelected, onSwitch }: {
+export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selectedBranch, onLogout, onSelected, onSwitch, onPasswordRequired }: {
   businesses: Membership[];
-  email: string;
+  accountLabel: string;
   error: string;
   fromLogin: boolean;
   selectedBranch?: BranchSelection;
   onLogout: () => void;
   onSelected: (scope: BranchSelection) => void;
   onSwitch?: (scope: BranchSelection) => void;
+  onPasswordRequired: (scope: BranchSelection) => void;
 }) {
   const { t } = useLanguage();
   const [businessId, setBusinessId] = useState(selectedBranch?.tenantId ?? businesses[0].tenant.id);
@@ -47,7 +47,8 @@ export function ChooseBranch({ businesses, email, error, fromLogin, selectedBran
       const scope = await api<BranchSelection>('/auth/branch-access', 'POST', { tenantId, branchId });
       onSelected(scope);
     } catch (cause) {
-      setSelectionError(cause instanceof Error ? cause.message : 'Chưa xác nhận được quyền vào chi nhánh.');
+      if (cause instanceof ApiError && cause.code === 'BRANCH_PASSWORD_REQUIRED') onPasswordRequired({ tenantId, branchId });
+      else setSelectionError(cause instanceof Error ? cause.message : 'Chưa xác nhận được quyền vào chi nhánh.');
     } finally {
       submitting.current = false;
       setPendingBranch('');
@@ -58,7 +59,7 @@ export function ChooseBranch({ businesses, email, error, fromLogin, selectedBran
     title={t("Chọn cửa hàng hoặc chi nhánh")} description={t("Chọn nơi bạn muốn làm việc trong phiên này.")}
     headerAction={<button className="plain access-logout" type="button" onClick={onLogout} disabled={!!pendingBranch}>
       <LogOut size={17} aria-hidden="true"/> {t("Đăng xuất")}</button>}
-    titleAside={<p className="access-account"><small>{t("Tài khoản đang đăng nhập")}</small><bdi>{maskAccountEmail(email)}</bdi></p>}>
+    titleAside={<p className="access-account"><small>{t("Tài khoản đang đăng nhập")}</small><bdi>{accountLabel}</bdi></p>}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <div className="branch-selection">
       <section className="card branch-selection-businesses" aria-labelledby="branch-selection-businesses">

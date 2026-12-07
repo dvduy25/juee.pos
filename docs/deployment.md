@@ -11,7 +11,7 @@ Các tên miền trên là ví dụ. Thay bằng địa chỉ của bạn khi tr
 
 ## 1. API và MongoDB
 
-Dùng thư mục gốc làm ngữ cảnh dựng image. API dùng MongoDB replica set. Cấu hình môi trường dựa trên `backend/.env.example`, gồm `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `WEB_ORIGIN`, `SMTP_URL` và `MAIL_FROM`. Đặt `WEB_ORIGIN` là tên miền của **web app**, và dùng cùng địa chỉ HTTPS cho `PUBLIC_ORDER_ORIGIN` nếu khách quét QR từ điện thoại.
+Dùng thư mục gốc làm ngữ cảnh dựng image. API dùng MongoDB replica set. Cấu hình môi trường dựa trên `backend/.env.example`, gồm `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET` và `WEB_ORIGIN`. Đặt `WEB_ORIGIN` là tên miền của **web app**, và dùng cùng địa chỉ HTTPS cho `PUBLIC_ORDER_ORIGIN` nếu khách quét QR từ điện thoại. Cấu hình `SMTP_URL` và `MAIL_FROM` nếu dùng xác minh hoặc khôi phục qua email.
 
 Đặt `ADMIN_WEB_ORIGIN=https://admin.example.com` nếu triển khai Super Admin. Tên miền này phải khác tên miền khách hàng trong production. Thiếu biến này thì API từ chối đăng nhập và làm mới phiên quản trị trong production.
 
@@ -75,7 +75,7 @@ docker run --rm -p 3001:80 juee-site
 ## Kiểm tra ở môi trường thử nghiệm trước khi mở công khai
 
 1. Dùng database replica set riêng cho staging, sao lưu dữ liệu thật và thử khôi phục bản sao. Chạy seed hoặc cập nhật chỉ mục trước khi khởi động API mới. Kiểm tra health từ cả tên miền API và cổng chuyển tiếp của web app.
-2. Dùng tài khoản SMTP đã được phép gửi. Qua tên miền HTTPS của staging, đăng ký một email kiểm thử, xác nhận thư nhận được, thử sai mã, gửi lại và đăng nhập sau khi xác minh. Kiểm tra thêm đặt lại mật khẩu và đăng nhập Super Admin bằng TOTP.
+2. Qua tên miền HTTPS của staging, thử đăng ký bằng số điện thoại, CCCD và ngày cấp, đăng nhập bằng số điện thoại, và kiểm tra hệ thống từ chối thông tin trùng. Nếu dùng SMTP, kiểm tra xác minh và đặt lại mật khẩu cho tài khoản có email. Kiểm tra Super Admin bằng TOTP.
 3. Tạo doanh nghiệp và chi nhánh thử, kiểm tra có thể sử dụng ngay. Thử tài khoản chỉ có quyền xem và kiểm tra việc chặn truy cập khi quản trị viên tạm dừng doanh nghiệp.
 4. Chạy `npm test`, `npm run build`, `npm audit --omit=dev` và `npm run test:integration` với database thử có tên kết thúc bằng `_test`. Chạy quy trình thanh toán, hoàn tiền, soát vé, nhận/trả phòng và QR gọi món qua trình duyệt và thiết bị tại quầy.
 5. Chạy qua reverse proxy cho môi trường tự quản. Cấu hình `TRUST_PROXY_HOPS` theo số proxy tin cậy trên đường đến API, bảo đảm đường vào API đi đúng tuyến đã cấu hình. Kiểm tra nhiều IP thực tế và áp giới hạn tại proxy nếu API chạy nhiều bản sao. Kiểm tra cảnh báo khi API/MongoDB/SMTP gián đoạn và chuẩn bị cách quay lại image trước.

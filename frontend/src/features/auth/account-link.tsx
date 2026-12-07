@@ -85,6 +85,7 @@ export function AccountLink({ mode }: { mode: Mode }) {
 
   const verify = mode === 'verify-email';
   const content = <>
+    {mode === 'forgot-password' && <p className="muted">{t("Đặt lại mật khẩu qua email áp dụng cho tài khoản có email.")}</p>}
     {error && <p className={`error ${verify ? 'access-feedback' : ''}`} role="alert">{t(error)}</p>}
     {message && <p className={verify ? 'access-note' : undefined} role="status">{t(message)}</p>}
     {ready && !completed && (mode === 'reset-password' && !token

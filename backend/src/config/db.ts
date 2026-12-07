@@ -1,5 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
-import { User, registrationPhoneIndex } from '../models';
+import { User, accountEmailIndex, registrationIdIndex, registrationPhoneIndex } from '../models';
 import { isDuplicate } from '../utils/db';
 import { accountPhone } from '../validators/common';
 
@@ -65,6 +65,20 @@ export async function ensureRegistrationPhones() {
       // A different legacy account may already reserve this number.
       if (!isDuplicate(cause)) throw cause;
     }
+  }
+}
+
+export async function ensureAccountIdentityIndexes() {
+  await User.collection.createIndex({ registrationIdDigest: 1 }, registrationIdIndex);
+  await User.collection.createIndex({ email: 1 }, accountEmailIndex);
+  const indexes = await User.collection.listIndexes().toArray();
+  const legacy = indexes.find(index => index.name === 'email_1' && index.unique && !index.sparse &&
+    !index.partialFilterExpression && JSON.stringify(index.key) === '{"email":1}');
+  if (!legacy) return;
+  try {
+    await User.collection.dropIndex(legacy.name);
+  } catch (cause) {
+    if (!(cause instanceof mongoose.mongo.MongoServerError && cause.code === 27)) throw cause;
   }
 }
 

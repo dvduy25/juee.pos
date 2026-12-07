@@ -7,6 +7,7 @@ import { ArrowRight, Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from 'react';
 import { ApiError, api, restore, setToken } from '@/services/api-client';
 import { prepareWorkspace } from '@/services/workspace-start';
+import { value, vietnamLocalTime } from '@/lib/format';
 import { AuthScene } from './auth-scene';
 
 const googleMessages: Record<string, string> = {
@@ -16,7 +17,7 @@ const googleMessages: Record<string, string> = {
   failed: 'Chưa đăng nhập được bằng Google. Vui lòng thử lại.',
   existing: 'Email này đã có tài khoản JUEE POS. Hãy đăng nhập bằng email và mật khẩu.',
   restricted: 'Tài khoản này chưa được phép đăng nhập vào quầy.',
-  unsupported_email: 'Hãy chọn tài khoản Gmail hoặc Google Workspace. Bạn cũng có thể đăng ký bằng email và xác minh OTP.',
+  unsupported_email: 'Hãy chọn tài khoản Gmail hoặc Google Workspace, hoặc đăng ký bằng số điện thoại.',
 };
 
 function GoogleAccess({ from }: { from: 'login' | 'register' }) {
@@ -42,7 +43,7 @@ function GoogleAccess({ from }: { from: 'login' | 'register' }) {
   if (!available && !Object.hasOwn(googleMessages, status)) return null;
   const registering = from === 'register';
   const params = new URLSearchParams({ from, origin, transition: 'access', ...(next && { next }) });
-  const divider = <div className="access-divider"><span>{registering ? t("hoặc đăng ký bằng email") : t("hoặc")}</span></div>;
+  const divider = <div className="access-divider"><span>{registering ? t("hoặc đăng ký bằng số điện thoại") : t("hoặc")}</span></div>;
   return <div className={registering ? 'access-provider access-provider-first' : 'access-provider'}>
     {Object.hasOwn(googleMessages, status) && <p className="error access-feedback" role="alert">{t(googleMessages[status])}</p>}
     {available && <>
@@ -77,15 +78,29 @@ function PasswordField({ name, label, registering, hint, invalid, onInput }: {
   </div>;
 }
 
-function PhoneField() {
+function RegistrationIdentityFields() {
   const { t } = useLanguage();
-  return <label className="access-field">{t("Số điện thoại")}
-    <input name="phone" type="tel" autoComplete="tel" maxLength={32} placeholder="09xx xxx xxx" required/>
-  </label>;
+  return <>
+    <label className="access-field">{t("Số điện thoại")}
+      <input name="phone" type="tel" autoComplete="tel" maxLength={32} placeholder="09xx xxx xxx" required/>
+    </label>
+    <label className="access-field">{t("Số CCCD")}
+      <input name="citizenId" inputMode="numeric" autoComplete="off" pattern="[0-9]{12}" maxLength={12}
+        title={t("Số CCCD phải có đúng 12 chữ số.")} required/>
+    </label>
+    <label className="access-field">{t("Ngày cấp CCCD")}
+      <input name="issuedOn" type="date" max={vietnamLocalTime().slice(0, 10)} autoComplete="off" required/>
+    </label>
+  </>;
 }
 
-async function signIn(email: string, password: string) {
-  const session = await api<{ accessToken: string }>('/auth/login', 'POST', { email, password });
+function registrationIdentity(form: FormData) {
+  return { phone: value(form, 'phone'), citizenId: value(form, 'citizenId'), issuedOn: value(form, 'issuedOn') };
+}
+
+async function signIn(identifier: string, password: string) {
+  const account = identifier.includes('@') ? { email: identifier } : { phone: identifier };
+  const session = await api<{ accessToken: string }>('/auth/login', 'POST', { ...account, password });
   setToken(session.accessToken);
 }
 
@@ -170,10 +185,10 @@ export function CustomerLogin() {
     if (busy) return;
     const element = event.currentTarget;
     const form = new FormData(element);
-    const email = String(form.get('email')).trim();
+    const identifier = value(form, 'identifier');
     const password = String(form.get('password'));
     void run(async () => {
-      await signIn(email, password);
+      await signIn(identifier, password);
       const field = element.elements.namedItem('password');
       if (field instanceof HTMLInputElement) field.value = '';
       await enter(loginDestination());
@@ -184,8 +199,8 @@ export function CustomerLogin() {
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
       <fieldset disabled={busy} aria-busy={busy}>
-        <label className="access-field">Email<input name="email" type="email" autoComplete="username" maxLength={254}
-          placeholder="ban@cuahang.vn" required/></label>
+        <label className="access-field">{t("Số điện thoại hoặc email")}<input name="identifier" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="09xx xxx xxx" required/></label>
         <PasswordField name="password" label={t("Mật khẩu")}/>
         <div className="access-help">
           <Link href="/forgot-password">{t("Quên mật khẩu?")}</Link>
@@ -213,8 +228,7 @@ export function CustomerRegister() {
     const element = event.currentTarget;
     const form = new FormData(element);
     const name = String(form.get('name')).trim();
-    const email = String(form.get('email')).trim();
-    const phone = String(form.get('phone')).trim();
+    const identity = registrationIdentity(form);
     const password = String(form.get('password'));
     if (form.get('confirm') !== password) {
       setConfirmationError(true);
@@ -222,25 +236,19 @@ export function CustomerRegister() {
       return;
     }
     void run(async () => {
-      const result = await api<{ emailVerificationRequired: boolean; verificationSent: boolean }>(
-        '/auth/register', 'POST', { name, email, phone, password },
-      );
-      if (result.emailVerificationRequired) {
-        const parameters = new URLSearchParams({ email, delivery: result.verificationSent ? 'sent' : 'retry' });
-        window.location.replace(`/verify-email#${parameters}`);
-      } else {
-        try {
-          await signIn(email, password);
-          await enter('/dashboard');
-        } catch (cause) {
-          setCreated(true);
-          throw cause;
-        }
+      await api('/auth/register', 'POST', { ...identity, name, password });
+      element.reset();
+      try {
+        await signIn(identity.phone, password);
+        await enter('/dashboard');
+      } catch (cause) {
+        setCreated(true);
+        throw cause;
       }
     });
   }
 
-  return <AuthScene interactive title={t("Tạo tài khoản")} description={t("Chuẩn bị số điện thoại để hoàn tất đăng ký.")}>
+  return <AuthScene interactive title={t("Tạo tài khoản")} description={t("Nhập số điện thoại, số CCCD và ngày cấp để đăng ký.")}>
     {created && <p className="success access-feedback" role="status">{t("Đã tạo tài khoản.")}</p>}
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     {!created && <GoogleAccess from="register"/>}
@@ -249,9 +257,7 @@ export function CustomerRegister() {
         <fieldset disabled={busy} aria-busy={busy}>
           <label className="access-field">{t("Họ và tên")}<input name="name" autoComplete="name" maxLength={120} placeholder="Nguyễn Văn An"
             pattern={'.*\\S.*'} title={t("Nhập họ và tên.")} required/></label>
-          <label className="access-field">Email<input name="email" type="email" autoComplete="username" maxLength={254}
-            placeholder="ban@cuahang.vn" required/></label>
-          <PhoneField/>
+          <RegistrationIdentityFields/>
           <PasswordField name="password" label={t("Mật khẩu")} registering hint={t("Ít nhất 12 ký tự.")}
             onInput={() => setConfirmationError(false)}/>
           <PasswordField name="confirm" label={t("Nhập lại mật khẩu")} registering invalid={confirmationError}
@@ -272,18 +278,20 @@ export function GoogleRegistration() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const phone = String(new FormData(event.currentTarget).get('phone')).trim();
+    const element = event.currentTarget;
+    const identity = registrationIdentity(new FormData(element));
     void run(async () => {
-      const { destination } = await api<{ destination: string }>('/auth/google/register', 'POST', { phone });
+      const { destination } = await api<{ destination: string }>('/auth/google/register', 'POST', identity);
+      element.reset();
       if (!await restore()) throw new ApiError(401, googleMessages.failed);
       await enter(destination);
     });
   }
 
-  return <AuthScene interactive title={t("Hoàn tất đăng ký Google")} description={t("Nhập số điện thoại của bạn để tạo tài khoản JUEE POS.")}>
+  return <AuthScene interactive title={t("Hoàn tất đăng ký Google")} description={t("Nhập số điện thoại, số CCCD và ngày cấp để đăng ký.")}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
-      <fieldset disabled={busy} aria-busy={busy}><PhoneField/></fieldset>
+      <fieldset disabled={busy} aria-busy={busy}><RegistrationIdentityFields/></fieldset>
       <AccessSubmit pending={busy} coolingDown={coolingDown} label={t("Tạo tài khoản")} working={t("Đang tạo tài khoản…")}/>
     </form>
     <p className="access-footer"><Link href="/register">{t("Về đăng ký")}</Link></p>

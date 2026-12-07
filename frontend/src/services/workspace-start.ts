@@ -4,7 +4,7 @@ import { api } from './api-client';
 
 export type BranchSelection = { tenantId: string; branchId: string };
 export type WorkspaceUser = {
-  name: string; email: string; hasPassword?: boolean; staffMode?: BranchSelection; selectedBranch?: BranchSelection;
+  name: string; email?: string; phone?: string; hasPassword?: boolean; staffMode?: BranchSelection; selectedBranch?: BranchSelection;
 };
 
 export const workspaceTenants = (staffBranchId?: string) => queryOptions({

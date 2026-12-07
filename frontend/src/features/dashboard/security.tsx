@@ -6,11 +6,11 @@ import { usePathname } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Shield } from 'lucide-react';
-import { maskAccountEmail } from '@/lib/format';
+import { maskAccountContact } from '@/lib/format';
 import { api, setToken } from '@/services/api-client';
 
 type Session = { id: string; current: boolean; createdAt: string | null; expiresAt: string };
-type CurrentAccount = { id: string; name: string; email: string; hasPassword: boolean };
+type CurrentAccount = { id: string; name: string; email?: string; phone?: string; hasPassword: boolean };
 const formatTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
 
 export function AccountSecurity() {
@@ -70,7 +70,7 @@ export function AccountSecurity() {
       {account.isLoading && <div className="skeleton" aria-label={t("Đang tải tài khoản đăng nhập")}/>}
       {account.error && <p className="error" role="alert">{account.error.message}</p>}
       {account.data && <div className="list-row"><div><small>{t("Tài khoản đang đăng nhập")}</small><strong>{account.data.name}</strong>
-        <small>{maskAccountEmail(account.data.email)}</small></div></div>}
+        <small>{maskAccountContact(account.data)}</small></div></div>}
       {error && <p className="error" role="alert">{t(error)}</p>}
       {account.data && <form onSubmit={changePassword}>
         {initialPassword ? <p className="muted">{t("Bạn có thể đặt mật khẩu trong vòng 5 phút sau khi")} <Link href={'/login?' + new URLSearchParams({ next: pathname })}>{t("đăng nhập bằng Google")}</Link>.</p> :

@@ -67,7 +67,7 @@ export async function authenticateToken(token?: string, options: AuthOptions = {
     : await UserSession.findOne(filter).lean();
   if (!session) throw new UnauthorizedException();
   if (options.management && session.staffMode) throw new ForbiddenException('Hãy chuyển về chế độ Quản lý để thực hiện thao tác này.');
-  const user = await User.findOne({ _id: session.userId, locked: { $ne: true } }).session(options.session ?? null).select('email name').lean();
+  const user = await User.findOne({ _id: session.userId, locked: { $ne: true } }).session(options.session ?? null).select('email name registrationPhone').lean();
   if (!user) throw new UnauthorizedException();
   const grant = !session.staffMode && await PlatformGrant.findOne({ userId: user._id }).session(options.session ?? null).select('permissions').lean();
   if (surface === 'admin' ? !canAdmin(session.mfa, grant ? grant.permissions : [], 'platform.read') : grant) throw new UnauthorizedException();

@@ -71,8 +71,9 @@ test('service branches sell warehouse goods from reception and account for them 
     const today = facilityToday();
     const [expired, nearest, preferred, latest] = [-2, 3, 10, 20].map(days => shiftDays(today, days));
     {
-      const credentials = { email: `dish-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
-      const user = await expectJson(await request('/auth/register', 'POST', { ...credentials, name: 'Chủ nhà hàng', phone: '0901234539' }));
+      const credentials = { phone: '0901234539', password: 'counter-test-password-1' };
+      const user = await expectJson(await request('/auth/register', 'POST',
+        { ...credentials, name: 'Chủ nhà hàng', citizenId: '000000000039', issuedOn: '2024-05-01' }));
       userIds.push(user.id);
       const { accessToken: owner } = await expectJson(await request('/auth/login', 'POST', credentials));
       const location = { latitude: 21, longitude: 105, radiusMeters: 100 };
@@ -364,8 +365,9 @@ test('service branches sell warehouse goods from reception and account for them 
       assert.equal(await Payment.countDocuments({ ...scope, billId: unpaid.id, provider: 'VNPAY' }), 1);
     }
     for (const [index, mode] of ['GYM', 'POOL', 'HOTEL', 'TICKETS'].entries()) {
-      const credentials = { email: `counter-${randomUUID()}@example.com`, password: 'counter-test-password-1' };
-      const user = await expectJson(await request('/auth/register', 'POST', { ...credentials, name: 'Quản lý quầy', phone: `090123452${index}` }));
+      const credentials = { phone: `090123452${index}`, password: 'counter-test-password-1' };
+      const user = await expectJson(await request('/auth/register', 'POST',
+        { ...credentials, name: 'Quản lý quầy', citizenId: `00000000002${index}`, issuedOn: '2024-05-01' }));
       userIds.push(user.id);
       const { accessToken: owner } = await expectJson(await request('/auth/login', 'POST', credentials));
       const site = await expectJson(await request('/tenants', 'POST', { name: `Quầy ${mode}`,
@@ -534,9 +536,9 @@ test('service branches sell warehouse goods from reception and account for them 
         const cover = `${queuePath}/cover`;
         assert.equal((await request(publicLink)).status, 404);
         assert.equal((await request(queuePath)).status, 401);
-        const delegatedCredentials = { email: `booking-${randomUUID()}@example.com`, password: credentials.password };
+        const delegatedCredentials = { phone: '0901234545', password: credentials.password };
         const delegatedUser = await expectJson(await request('/auth/register', 'POST',
-          { ...delegatedCredentials, name: 'Quản lý đặt trước', phone: '0901234545' }));
+          { ...delegatedCredentials, name: 'Quản lý đặt trước', citizenId: '000000000045', issuedOn: '2024-05-01' }));
         userIds.push(delegatedUser.id);
         await Membership.create({ tenantId: scope.tenantId, userId: delegatedUser.id, role: 'MANAGER', branchIds: [scope.branchId] });
         const { accessToken: delegated } = await expectJson(await request('/auth/login', 'POST', delegatedCredentials));

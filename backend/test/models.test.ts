@@ -16,7 +16,6 @@ import { ingredientLineCost, refundBeforeTax, revenueRange } from '../src/servic
 import { inventoryCountValue, profitAfterInventory, saleCost } from '../src/services/profit-report';
 import { hotelNoon, quoteHotelStay, isStayDate, stayNights, stayOverlap, stayTotal, stayWindowOverlap } from '../src/services/hotel-stays';
 import { ticketEntryQuantities, ticketSalePrice, ticketWindowState } from '../src/services/ticket-rules';
-import { signupNeedsVerification } from '../src/services/account-email';
 import { platformSubscriptionFilter, platformSubscriptionState } from '../src/services/platform-subscriptions';
 import { summarizeExpenses } from '../src/services/operating-expenses';
 import { calculatePayroll } from '../src/services/payroll';
@@ -27,17 +26,6 @@ import { retailAmounts, roundedMoney } from '../src/services/retail';
 import { stockReturnPlan } from '../src/services/sales';
 import { addIngredientUsage, dishRecipeInput } from '../src/services/dish-recipes';
 import { branchLocation, distanceMeters, guestLocation, requireGuestLocation } from '../src/validators/order-location';
-
-test('public registration requires SMTP and local signup exceptions stay on loopback', () => {
-  const local = { NODE_ENV: 'development', WEB_ORIGIN: 'http://localhost:3000', ALLOW_UNVERIFIED_LOCAL_SIGNUP: 'true' };
-  assert.equal(signupNeedsVerification({ NODE_ENV: 'production', ALLOW_UNVERIFIED_LOCAL_SIGNUP: 'true' }), true);
-  assert.equal(signupNeedsVerification({ NODE_ENV: 'development' }), true);
-  assert.equal(signupNeedsVerification(local), false);
-  assert.equal(signupNeedsVerification({ ...local, BIND_HOST: '0.0.0.0' }), true);
-  assert.equal(signupNeedsVerification({ ...local, WEB_ORIGIN: 'https://app.example.com' }), true);
-  assert.equal(signupNeedsVerification({ ...local, NODE_ENV: 'test', BIND_HOST: '0.0.0.0' }), true);
-  assert.equal(signupNeedsVerification({ ...local, SMTP_URL: 'smtps://smtp.example.com', MAIL_FROM: 'mail@example.com' }), true);
-});
 
 test('platform subscription states and expiry filters agree at the date boundaries', () => {
   const now = new Date('2026-11-20T04:00:00Z');

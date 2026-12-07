@@ -67,7 +67,9 @@ Sao lưu database trước khi chạy bản mới trên dữ liệu vận hành.
 
 ## Tài khoản và Super Admin
 
-Đặt `SMTP_URL` và `MAIL_FROM` trong `backend/.env` để gửi OTP xác minh email và liên kết đặt lại mật khẩu. Ví dụ cấu trúc URL là `smtps://USERNAME:PASSWORD@smtp.example.com:465`. Dùng địa chỉ gửi được nhà cung cấp SMTP cho phép. Tài khoản đăng ký mới cần xác minh OTP trước khi đăng nhập. OTP gồm 6 chữ số, hết hạn sau 10 phút và có tối đa 5 lần nhập. Hai lần gửi OTP thành công phải cách nhau ít nhất 60 giây.
+Tài khoản đăng ký mới dùng số điện thoại, số CCCD và ngày cấp. Đăng nhập bằng số điện thoại và mật khẩu đã đăng ký. Tài khoản đã có email có thể dùng email để đăng nhập.
+
+Đặt `SMTP_URL` và `MAIL_FROM` trong `backend/.env` để gửi OTP xác minh email cho tài khoản có email và gửi liên kết đặt lại mật khẩu. Ví dụ cấu trúc URL là `smtps://USERNAME:PASSWORD@smtp.example.com:465`. Dùng địa chỉ gửi được nhà cung cấp SMTP cho phép. OTP gồm 6 chữ số, hết hạn sau 10 phút và có tối đa 5 lần nhập.
 
 Nếu dùng Gmail để gửi OTP, bật xác minh 2 bước và tạo [mật khẩu ứng dụng](https://myaccount.google.com/apppasswords). Điền hai dòng dưới đây với tài khoản gửi thư và mật khẩu ứng dụng của bạn. Trong `SMTP_URL`, thay dấu `@` trong tên đăng nhập bằng `%40`. Khởi động lại API sau khi lưu.
 
@@ -76,7 +78,7 @@ SMTP_URL=smtps://tenban%40gmail.com:MAT_KHAU_UNG_DUNG@smtp.gmail.com:465
 MAIL_FROM=tenban@gmail.com
 ```
 
-Khi thử riêng trên máy, có thể đặt `ALLOW_UNVERIFIED_LOCAL_SIGNUP=true` nếu API và web chỉ dùng địa chỉ loopback, `NODE_ENV=development` và SMTP để trống. Production yêu cầu SMTP lúc khởi động.
+API dùng giá trị HMAC để kiểm tra trùng CCCD. Đặt `ACCOUNT_IDENTITY_SECRET` ổn định từ trước khi mở đăng ký nếu có thể. Khi để trống, API dùng `JWT_SECRET`. Nếu cần đổi `JWT_SECRET` sau khi đã đăng ký theo cấu hình mặc định, đặt giá trị JWT cũ vào `ACCOUNT_IDENTITY_SECRET` trước khi đổi để giữ kiểm tra trùng cho các tài khoản đã tạo.
 
 ### Đăng nhập và đăng ký bằng Google
 
@@ -84,7 +86,7 @@ Khi thử riêng trên máy, có thể đặt `ALLOW_UNVERIFIED_LOCAL_SIGNUP=tru
 2. Trong **Authorized redirect URIs**, thêm đường dẫn `/api/v1/auth/google/callback` cho từng địa chỉ web dùng Google. Ví dụ `http://localhost:3000/api/v1/auth/google/callback` khi chạy trên máy hoặc `https://juee-pos-web.onrender.com/api/v1/auth/google/callback` trên Render. Nếu mở Google trên Netlify, thêm `https://juee-pos-web.netlify.app/api/v1/auth/google/callback`.
 3. Điền `GOOGLE_CLIENT_ID` và `GOOGLE_CLIENT_SECRET` vào `backend/.env` hoặc cấu hình biến môi trường của dịch vụ API khi triển khai. Chạy `npm run db:indexes` nếu cơ sở dữ liệu chưa có các chỉ mục tài khoản, rồi khởi động lại API để bật đăng nhập và đăng ký bằng Google.
 
-Người dùng mới chọn Gmail hoặc Google Workspace, sau đó nhập số điện thoại để tạo tài khoản khách hàng. JUEE POS dùng thông tin đã được Google xác minh. Email đã dùng cho tài khoản JUEE POS cần đăng nhập bằng phương thức hiện có. Có thể đặt mật khẩu trong **Bảo mật tài khoản** trong vòng 5 phút sau khi đăng nhập bằng Google để sử dụng những thao tác yêu cầu xác nhận mật khẩu.
+Người dùng mới chọn Gmail hoặc Google Workspace, sau đó nhập số điện thoại, số CCCD và ngày cấp để tạo tài khoản. Email đã dùng cho tài khoản JUEE POS cần đăng nhập bằng phương thức hiện có. Có thể đặt mật khẩu trong **Bảo mật tài khoản** trong vòng 5 phút sau khi đăng nhập bằng Google để sử dụng những thao tác yêu cầu xác nhận mật khẩu.
 
 ### Super Admin
 

@@ -41,8 +41,8 @@ test('hotel API receives open hourly stays and settles overtime on nightly and p
       if (!healthy) await setTimeout(200);
     }
     assert.ok(healthy);
-    const credentials = { email: `hotel-${randomUUID()}@example.com`, password: 'hotel-test-password-1' };
-    const created = await request('/auth/register', 'POST', { ...credentials, name: 'Lễ tân kiểm thử', phone: '0901234510' });
+    const credentials = { phone: '0901234510', password: 'hotel-test-password-1' };
+    const created = await request('/auth/register', 'POST', { ...credentials, name: 'Lễ tân kiểm thử', citizenId: '000000000010', issuedOn: '2024-05-01' });
     assert.equal(created.status, 201);
     userId = (await created.json()).id;
     const login = await request('/auth/login', 'POST', credentials);

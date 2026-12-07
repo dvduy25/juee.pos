@@ -10,16 +10,6 @@ export function accountMailConfigured(env = process.env) {
   return Boolean(env.SMTP_URL?.trim() && env.MAIL_FROM?.trim());
 }
 
-export function signupNeedsVerification(env = process.env) {
-  if (accountMailConfigured(env)) return true;
-  const host = env.BIND_HOST ?? '127.0.0.1';
-  const origin = env.WEB_ORIGIN ?? '';
-  const localWeb = URL.canParse(origin) && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
-  const localSignup = (env.NODE_ENV === 'test' || (env.NODE_ENV === 'development' && env.ALLOW_UNVERIFIED_LOCAL_SIGNUP === 'true')) &&
-    ['127.0.0.1', '::1'].includes(host) && localWeb;
-  return !localSignup;
-}
-
 export function tokenDigest(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }

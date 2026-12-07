@@ -13,6 +13,7 @@ import { Workspace, type BranchSelection, type WorkspaceLayoutProps } from '@/co
 import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use-business';
 import type { Branch, Membership, WorkspaceMode } from '@/types/business';
 import { subscriptionActive, usesMemberships, usesTables } from '@/types/business';
+import { maskAccountContact } from '@/lib/format';
 import { Pos, Takeaway } from './catalog';
 import { MenuPhotosDesk } from './menu-photos';
 import { Orders, Tables, Kitchen } from './sales';
@@ -76,7 +77,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   const [switching, startSwitch] = useTransition();
   const [creating, setCreating] = useState(false);
   const [preferred, setPreferred] = useState<'RETAIL' | 'RESTAURANT'>();
-  const [branchChange, setBranchChange] = useState<{ member: Membership; branchId?: string; destination?: string }>();
+  const [branchChange, setBranchChange] = useState<{ member: Membership; branchId?: string; destination?: string; firstBranch: boolean }>();
   useEffect(() => {
     let saved: string | null = null;
     try { saved = localStorage.getItem('juee-hybrid-mode'); } catch { /* The workspace can run without persisted preferences. */ }
@@ -107,6 +108,7 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   if (switching || (loading && !error)) return <PageLoading fullPage dark={props.dark}/>;
 
   const allowedSections = mode ? employeeSections(mode) : [];
+  const accountLabel = maskAccountContact(props.user);
 
   function chooseHybridMode(hybridMode: 'RETAIL' | 'RESTAURANT', navigateHome = false) {
     try { localStorage.setItem('juee-hybrid-mode', hybridMode); } catch { /* The selected mode still applies for this session. */ }
@@ -118,11 +120,11 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   function requestBranchChange(id: string, branchId?: string, destination?: string) {
     const next = selectable?.find(item => item.tenant.id === id);
     if (!next || staffMode) return;
-    if (branch && id === tenantId && (!branchId || branch.id === branchId)) {
+    if (selectedScope?.tenantId === id && (!branchId || selectedScope.branchId === branchId)) {
       if (destination) router.push(destination);
       return;
     }
-    setBranchChange({ member: next, branchId, destination });
+    setBranchChange({ member: next, branchId, destination, firstBranch: !selectedScope });
   }
 
   function changeBranch(scope: BranchSelection, destination?: string) {
@@ -134,17 +136,23 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
     });
   }
 
-  const branchDialog = branchChange && <BranchAccessDialog member={branchChange.member} requestedBranch={branchChange.branchId}
-    email={props.user.email} hasPassword={props.user.hasPassword !== false} close={() => setBranchChange(undefined)}
+  function selectFirstBranch(scope: BranchSelection) {
+    setBranchChange(undefined);
+    startSwitch(() => {
+      props.onBranchChange(scope);
+      if (explicitChooser) router.replace('/dashboard');
+    });
+  }
+
+  const branchDialog = branchChange && <BranchAccessDialog member={branchChange.member} requestedBranch={branchChange.branchId} firstBranch={branchChange.firstBranch}
+    accountLabel={accountLabel} hasPassword={props.user.hasPassword !== false} close={() => setBranchChange(undefined)}
     changeAccount={() => { setBranchChange(undefined); props.onLogout(); }}
-    onConfirmed={scope => changeBranch(scope, branchChange.destination)}/>;
+    onConfirmed={branchChange.firstBranch ? selectFirstBranch : scope => changeBranch(scope, branchChange.destination)}/>;
 
   if (choosing && !error) return <>
-    <ChooseBranch businesses={manageable} email={props.user.email} error={props.error} fromLogin={props.fromLogin}
-      selectedBranch={selectedScope} onLogout={props.onLogout} onSelected={scope => startSwitch(() => {
-        props.onBranchChange(scope);
-        if (explicitChooser) router.replace('/dashboard');
-      })} onSwitch={selectedScope && (scope => {
+    <ChooseBranch businesses={manageable} accountLabel={accountLabel} error={props.error} fromLogin={props.fromLogin}
+      selectedBranch={selectedScope} onLogout={props.onLogout} onSelected={selectFirstBranch}
+      onPasswordRequired={scope => requestBranchChange(scope.tenantId, scope.branchId)} onSwitch={selectedScope && (scope => {
         if (scope.tenantId === selectedScope.tenantId && scope.branchId === selectedScope.branchId) router.replace('/dashboard');
         else requestBranchChange(scope.tenantId, scope.branchId, '/dashboard');
       })}/>

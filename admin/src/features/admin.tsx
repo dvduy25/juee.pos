@@ -67,7 +67,7 @@ function Revenue({ section }: { section: string }) {
           {!data.registrations?.length && <p className="muted">Chưa có tài khoản.</p>}
           {data.registrations?.map(user => <div className="list-row" key={user.id}>
             <div><Link className="platform-link" href={`/super-admin/users?id=${user.id}`}>{user.name}</Link>
-              <small>{user.email} · {user.emailVerifiedAt ? 'Đã xác minh email' : 'Chưa xác minh email'}</small></div>
+              <small>{user.email ? `${user.email} · ${user.emailVerifiedAt ? 'Đã xác minh email' : 'Chưa xác minh email'}` : user.phone}</small></div>
             <span>{dateTime(user.createdAt)}</span>
           </div>)}
         </section>
@@ -123,7 +123,7 @@ function cells(section: string, row: Row) {
   const revision = row.revisions?.[0];
   const locked = <span className={`badge ${row.locked ? 'warning' : ''}`}>{row.locked ? 'Đã khóa' : 'Hoạt động'}</span>;
   switch (section) {
-    case 'users': return [<><strong>{row.name}</strong><small>{row.email}</small><small>{row.emailVerifiedAt ? 'Email đã xác minh' : 'Email chưa xác minh'}</small>
+    case 'users': return [<><strong>{row.name}</strong>{row.email && <><small>{row.email}</small><small>{row.emailVerifiedAt ? 'Email đã xác minh' : 'Email chưa xác minh'}</small></>}
       {row.platformAccount && <small>Quản trị nền tảng</small>}</>,
       row.phone ?? '—', row._count?.memberships, date(row.createdAt), date(row.lastLoginAt), locked];
     case 'tenants': return [<><strong>{row.name}</strong><small>Đăng ký {date(row.createdAt)}</small></>, row._count?.branches, row._count?.memberships,
@@ -235,7 +235,7 @@ function Directory({ section, initial }: { section: string; initial: AdminFilter
           {stateOptions.map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select>}
         {section === 'users' && <select aria-label="Xác minh email" value={email} onChange={e => { setEmail(e.target.value); setPage(1); }}>
-          <option value="">Tất cả email</option><option value="verified">Đã xác minh</option><option value="unverified">Chưa xác minh</option>
+          <option value="">Tất cả tài khoản</option><option value="verified">Đã xác minh email</option><option value="unverified">Chưa xác minh email</option>
         </select>}
         {section === 'branches' && <select aria-label="Mô hình" value={mode} onChange={e => { setMode(e.target.value); setPage(1); }}>
           <option value="">Tất cả mô hình</option>{Object.entries(branchNames).map(([key, value]) => <option value={key} key={key}>{value}</option>)}

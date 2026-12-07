@@ -14,7 +14,7 @@ import { TenantsController } from './controllers/tenants';
 import { PlatformController } from './controllers/platform';
 import { publishedPlans } from './services/plans';
 import { syncServicePlans } from './services/service-plan-catalog';
-import { connectDatabase, ensureRegistrationPhones, verifyProductionIndexes } from './config/db';
+import { connectDatabase, ensureAccountIdentityIndexes, ensureRegistrationPhones, verifyProductionIndexes } from './config/db';
 import { jsonTransform } from './utils/db';
 import { CatalogController, ProductImagesController } from './controllers/catalog';
 import { MenuPhotosController } from './controllers/menu-photos';
@@ -86,6 +86,9 @@ class AppModule {}
 
 async function main() {
   signingSecret();
+  if (process.env.ACCOUNT_IDENTITY_SECRET && process.env.ACCOUNT_IDENTITY_SECRET.length < 32) {
+    throw new Error('ACCOUNT_IDENTITY_SECRET must be a random secret of at least 32 characters');
+  }
   const origin = process.env.WEB_ORIGIN;
   const web = origin && URL.canParse(origin) ? new URL(origin) : null;
   if (!web || web.origin !== origin || !['http:', 'https:'].includes(web.protocol)) throw new Error('Invalid WEB_ORIGIN');
@@ -107,7 +110,7 @@ async function main() {
       throw new Error('ADMIN_WEB_ORIGIN must use HTTPS on a separate hostname in production');
     }
   }
-  if ((process.env.NODE_ENV === 'production' || process.env.SMTP_URL || process.env.MAIL_FROM) && !accountMailConfigured()) {
+  if ((process.env.SMTP_URL || process.env.MAIL_FROM) && !accountMailConfigured()) {
     throw new Error('Set SMTP_URL and MAIL_FROM to enable account email');
   }
   const smtp = process.env.SMTP_URL;
@@ -130,6 +133,7 @@ async function main() {
   if (!Number.isInteger(proxyHops) || proxyHops < 0) throw new Error('Invalid TRUST_PROXY_HOPS');
   await connectDatabase();
   await ensureRegistrationPhones();
+  await ensureAccountIdentityIndexes();
   await ensureBookingAddresses();
   await Promise.all([BookingRequest.createIndexes(), BranchMenuPhoto.createIndexes(), BranchProductStock.createIndexes(),
     IngredientShortage.createIndexes(), StaffAttendance.createIndexes()]);

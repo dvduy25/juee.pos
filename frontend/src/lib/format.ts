@@ -22,6 +22,12 @@ export function maskAccountEmail(email: string) {
     (suffix > 0 ? mask(domain.slice(0, suffix), 1) + domain.slice(suffix) : mask(domain, 1));
 }
 
+export function maskAccountContact({ email, phone }: { email?: string; phone?: string }) {
+  if (email) return maskAccountEmail(email);
+  const local = phone?.replace(/^\+84/, '0');
+  return local ? `${local.slice(0, 2)}•••${local.slice(-3)}` : '';
+}
+
 export async function printReceipt() {
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
   window.print();

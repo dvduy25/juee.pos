@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { hash, verify } from 'argon2';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { authenticator } from 'otplib';
 import { z } from 'zod';
@@ -14,13 +14,19 @@ import { transaction } from '../config/db';
 import { AccountToken, Branch, PlatformGrant, User, UserSession } from '../models';
 import { canAdmin, canManageBranches } from '../middleware/policy';
 import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verifyAdminOrigin, verifyOrigin, type SessionSurface } from '../middleware/auth';
-import { requestAccountLink, requireAccountMail, signupNeedsVerification, tokenDigest, verificationDigest } from '../services/account-email';
+import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
 import { requireBusinessAvailable, canSignIntoBusinessAccount, tenantMembership } from '../services/tenants';
 import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleDestination, googleFlowCookie, googleSignupCookie,
   readGoogleFlow, readGoogleSignup } from '../services/google-auth';
 
 const accountToken = z.string().regex(/^[a-f0-9]{64}$/);
-const signupConflict = 'Email hoặc số điện thoại đã được đăng ký.';
+const signupConflict = 'Số điện thoại hoặc CCCD đã được đăng ký.';
+const registrationIdentity = z.object({
+  phone: accountPhone,
+  citizenId: z.string().trim().regex(/^\d{12}$/, 'Số CCCD phải có đúng 12 chữ số.'),
+  issuedOn: z.string().date('Ngày cấp CCCD không hợp lệ.').refine(value =>
+    value <= new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10), 'Ngày cấp CCCD không được ở tương lai.'),
+});
 const authCookies = { customer: 'juee_refresh', admin: 'juee_admin_refresh' } as const;
 const sessionLifetimes = { customer: 14 * 86400 * 1000, admin: 8 * 3600 * 1000 };
 const cookieOptions = (surface: SessionSurface) => ({
@@ -30,6 +36,12 @@ const cookieOptions = (surface: SessionSurface) => ({
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function registrationDetails(identity: z.output<typeof registrationIdentity>) {
+  const registrationIdDigest = createHmac('sha256', process.env.ACCOUNT_IDENTITY_SECRET || signingSecret())
+    .update(`juee:registration-id:${identity.citizenId}`).digest('hex');
+  return { registrationPhone: identity.phone, registrationIdDigest, citizenIdIssuedOn: identity.issuedOn };
 }
 
 function requirePassword(hash: string | null | undefined): string {
@@ -61,10 +73,11 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
   const admin = surface === 'admin';
   if (admin) verifyAdminOrigin(req);
   else verifyOrigin(req);
-  const credentials = z.object({ email, password });
+  const credentials = z.object({ email, password }).strict();
+  const phoneCredentials = z.object({ phone: accountPhone, password }).strict();
   const otp = z.string().regex(/^\d{6}$/);
-  const input = read(admin ? credentials.extend({ otp }).strict() : credentials.strict(), body);
-  const user = await User.findOne({ email: input.email });
+  const input = admin ? read(credentials.extend({ otp }), body) : read(z.union([phoneCredentials, credentials]), body);
+  const user = await User.findOne('phone' in input ? { registrationPhone: input.phone } : { email: input.email });
   if (!user?.passwordHash || user.locked || !await verify(user.passwordHash, input.password)) {
     throw new UnauthorizedException('Thông tin đăng nhập không hợp lệ');
   }
@@ -94,17 +107,18 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
   return sessionResponse(res, session.id, refresh, expiresAt, undefined, surface);
 }
 
-async function googleCustomer(profile: Pick<Awaited<ReturnType<typeof exchangeGoogleCode>>, 'subject' | 'email' | 'name'>, registrationPhone?: string) {
+async function googleCustomer(profile: Pick<Awaited<ReturnType<typeof exchangeGoogleCode>>, 'subject' | 'email' | 'name'>,
+  identity?: ReturnType<typeof registrationDetails>) {
   const refresh = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + sessionLifetimes.customer);
   try {
     return await transaction(async session => {
       let user = await User.findOne({ googleSubject: profile.subject }).select('+managedByTenantId').session(session);
-      if (registrationPhone && user) throw new ConflictException(signupConflict);
+      if (identity && user) throw new ConflictException('Tài khoản Google này đã được đăng ký.');
       if (!user) {
-        if (await User.exists({ email: profile.email }).session(session)) throw new ConflictException(signupConflict);
-        if (!registrationPhone) return undefined;
-        user = await User.insertOne({ email: profile.email, name: profile.name, googleSubject: profile.subject, registrationPhone,
+        if (await User.exists({ email: profile.email }).session(session)) throw new ConflictException('Email này đã có tài khoản JUEE POS.');
+        if (!identity) return undefined;
+        user = await User.insertOne({ email: profile.email, name: profile.name, googleSubject: profile.subject, ...identity,
           emailVerificationRequired: true, emailVerifiedAt: new Date() }, { session });
       }
       if (user.locked || !user.emailVerifiedAt || user.managedByTenantId || await PlatformGrant.exists({ userId: user.id }).session(session) ||
@@ -248,8 +262,8 @@ export class AuthController {
     if (!pending || !config || (pending.origin && pending.origin !== config.origin)) {
       throw new UnauthorizedException('Phiên đăng ký Google đã hết hạn. Hãy chọn lại tài khoản Google.');
     }
-    const { phone } = read(z.object({ phone: accountPhone }).strict(), body);
-    const customer = await googleCustomer(pending, phone);
+    const identity = registrationDetails(read(registrationIdentity.strict(), body));
+    const customer = await googleCustomer(pending, identity);
     if (!customer) throw new UnauthorizedException();
     res.clearCookie(cookie.name, cookie.options);
     sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
@@ -259,20 +273,20 @@ export class AuthController {
   @Post('register')
   async register(@Body() body: unknown, @Req() req: Request) {
     verifyOrigin(req);
-    const input = read(z.object({ email, password, phone: accountPhone, name: label }).strict(), body);
-    if (await User.exists({ $or: [{ email: input.email }, { registrationPhone: input.phone }] })) throw new ConflictException(signupConflict);
-    const emailVerificationRequired = signupNeedsVerification();
-    if (emailVerificationRequired) requireAccountMail();
+    const input = read(registrationIdentity.extend({ password, name: label }).strict(), body);
+    const identity = registrationDetails(input);
+    if (await User.exists({ $or: [{ registrationPhone: identity.registrationPhone }, { registrationIdDigest: identity.registrationIdDigest }] })) {
+      throw new ConflictException(signupConflict);
+    }
     const passwordHash = await hash(input.password);
     let user;
     try {
-      user = await User.create({ email: input.email, name: input.name, registrationPhone: input.phone, passwordHash, emailVerificationRequired });
+      user = await User.create({ name: input.name, ...identity, passwordHash });
     } catch (error) {
       if (isDuplicate(error)) throw new ConflictException(signupConflict);
       throw error;
     }
-    const verificationSent = emailVerificationRequired && await requestAccountLink(user, 'VERIFY_EMAIL');
-    return { id: user.id, emailVerificationRequired, verificationSent };
+    return { id: user.id };
   }
 
   @Post('login')
@@ -295,7 +309,7 @@ export class AuthController {
     const { user, staffMode, selectedBranch } = await authenticate(req);
     if (!await canSignIntoBusinessAccount(user._id)) throw new UnauthorizedException();
     const hasPassword = !!await User.exists({ _id: user._id, passwordHash: { $type: 'string', $ne: '' } });
-    return { id: user.id, name: user.name, email: user.email, hasPassword, staffMode, selectedBranch };
+    return { id: user.id, name: user.name, email: user.email, phone: user.registrationPhone, hasPassword, staffMode, selectedBranch };
   }
 
   @Get('site-account')
@@ -334,7 +348,7 @@ export class AuthController {
         if (current.selectedBranch) throw new ConflictException('Phiên này đã có chi nhánh. Tải lại trang để tiếp tục.');
         const age = Date.now() - (current.createdAt?.getTime() ?? 0);
         if (age < 0 || age > 10 * 60 * 1000) {
-          throw new ForbiddenException('Hãy đăng nhập lại để xác nhận chi nhánh đầu tiên.');
+          throw new ForbiddenException({ code: 'BRANCH_PASSWORD_REQUIRED', message: 'Nhập mật khẩu để xác nhận chi nhánh đầu tiên.' });
         }
       }
       const selectedBranch = { tenantId, branchId };
@@ -381,7 +395,7 @@ export class AuthController {
     requireAccountMail();
     const input = read(z.object({ email }).strict(), body);
     const user = await User.findOne({ email: input.email });
-    if (user && !user.locked && !user.emailVerifiedAt) await requestAccountLink(user, 'VERIFY_EMAIL');
+    if (user?.email && !user.locked && !user.emailVerifiedAt) await requestAccountLink({ id: user.id, email: user.email }, 'VERIFY_EMAIL');
     return { ok: true };
   }
 
@@ -420,7 +434,9 @@ export class AuthController {
     requireAccountMail();
     const input = read(z.object({ email }).strict(), body);
     const user = await User.findOne({ email: input.email });
-    if (user && !user.locked && !await PlatformGrant.exists({ userId: user._id })) await requestAccountLink(user, 'RESET_PASSWORD');
+    if (user?.email && !user.locked && !await PlatformGrant.exists({ userId: user._id })) {
+      await requestAccountLink({ id: user.id, email: user.email }, 'RESET_PASSWORD');
+    }
     return { ok: true };
   }
 
