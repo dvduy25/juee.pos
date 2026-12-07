@@ -734,12 +734,20 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .menu-photo-fullscreen .plain { min-height: 44px; }
 .menu-photo-fullscreen .menu-photo-picture { min-height: 0; overflow: hidden; background: #16151b; border-radius: 8px; }
 .menu-photo-fullscreen img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.menu-photo-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0; }
-.menu-photo-library li { display: grid; gap: 6px; min-width: 0; }
-.menu-photo-library .actions { flex-wrap: wrap; }
-.menu-photo-thumbnail.plain { display: block; width: 100%; padding: 0; overflow: hidden; }
-.menu-photo-thumbnail .menu-photo-picture { width: 100%; aspect-ratio: 4 / 3; background: var(--tint); }
-.menu-photo-thumbnail img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.menu-photo-settings { gap: 8px; padding: 8px 12px; }
+.menu-photo-settings > .desk-section-header { margin: 0; }
+.menu-photo-settings > .desk-section-header h2 { font-size: 16px; }
+.menu-photo-settings-actions { flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
+.menu-photo-settings .menu-photo-settings-actions > button { min-height: 40px; padding-inline: 9px; }
+.menu-photo-settings-actions [aria-expanded="true"] svg { transform: rotate(180deg); }
+.menu-photo-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 282px), 1fr)); gap: 6px; list-style: none; padding: 0; margin: 8px 0 0; }
+.menu-photo-library li { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px; border: 1px solid var(--line); border-radius: 9px; }
+.menu-photo-library .actions { gap: 0; }
+.menu-photo-library .icon { width: 42px; min-height: 44px; }
+.menu-photo-thumbnail.plain { flex: 1; min-width: 0; padding: 0; justify-content: start; color: var(--ink); text-align: start; overflow-wrap: anywhere; }
+.menu-photo-thumbnail .menu-photo-picture { display: block; flex: 0 0 54px; height: 44px; border-radius: 6px; overflow: hidden; background: var(--tint); }
+.menu-photo-thumbnail .skeleton { min-height: 100%; }
+.menu-photo-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .member-face-candidates { display: grid; gap: 6px; max-height: min(360px, 48dvh); overflow: auto; }
 .member-face-previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(6px, 2vw, 14px); }
 .member-face-previews figure { display: grid; gap: 6px; margin: 0; text-align: center; }
