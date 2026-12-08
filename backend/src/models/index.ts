@@ -22,7 +22,7 @@ export type AccountTokenKind = 'VERIFY_EMAIL' | 'RESET_PASSWORD';
 
 const users = new Schema({
   email: String, name: text, phone: String, registrationPhone: String, passwordHash: String, googleSubject: String,
-  registrationIdDigest: { type: String, select: false }, citizenIdIssuedOn: { type: String, select: false },
+  registrationIdDigest: { type: String, select: false }, citizenIdIssuedOn: { type: String, select: false }, registrationPhoneVerifiedAt: Date,
   emailVerifiedAt: Date, emailVerificationRequired: Boolean, lastLoginAt: Date, trialStartedAt: Date, tenantWriteToken: String,
   managedByTenantId: { type: Schema.Types.ObjectId, select: false },
   locked: { type: Boolean, default: false },
@@ -43,6 +43,13 @@ const accountTokens = new Schema({
 }, { collection: 'AccountToken' });
 accountTokens.index({ userId: 1, kind: 1 }, { unique: true });
 export const AccountToken = model('AccountToken', accountTokens);
+
+export const RegistrationPhoneOtp = model('RegistrationPhoneOtp', new Schema({
+  _id: text, challengeId: text, codeDigest: text, expiresAt: { type: Date, required: true },
+  resendAt: { type: Date, required: true }, sendWindowEndsAt: { type: Date, required: true },
+  sends: { type: Number, required: true }, attempts: { type: Number, required: true },
+  purgeAt: { type: Date, required: true, expires: 0 },
+}, { collection: 'RegistrationPhoneOtp' }));
 
 export const PlatformGrant = model('PlatformGrant', new Schema({
   userId: { ...id, unique: true }, permissions: [String], totpSecret: text,

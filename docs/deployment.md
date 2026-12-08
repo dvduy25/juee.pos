@@ -33,6 +33,15 @@ Nếu nền tảng triển khai trực tiếp từ mã nguồn, đặt thư mụ
 
 Trên Netlify, trình duyệt gửi yêu cầu đọc chứng từ AI trực tiếp đến API khi `API_ORIGIN` là địa chỉ HTTPS. Đặt `WEB_ORIGIN` tại API bằng địa chỉ khách hàng chính. Cặp `https://juee-pos-web.netlify.app` và `https://juee-pos-web.onrender.com` được chấp nhận cùng nhau khi một trong hai là địa chỉ chính. Với địa chỉ khác, đặt `SECONDARY_WEB_ORIGIN` bằng tên miền web thứ hai, gồm giao thức và không có dấu gạch chéo ở cuối. Email tài khoản dùng `WEB_ORIGIN`. Google quay về địa chỉ web nơi người dùng bắt đầu đăng ký. Thêm `/api/v1/auth/google/callback` của từng địa chỉ sử dụng Google vào danh sách **Authorized redirect URIs** của OAuth Client.
 
+### OTP đăng ký bằng Zalo hoặc SMS
+
+Thêm `ESMS_API_KEY` và `ESMS_SECRET_KEY` vào biến môi trường của **dịch vụ API** trên Render. Có thể bật một kênh hoặc cả hai cho số điện thoại Việt Nam.
+
+- **SMS.** Điền `ESMS_SMS_BRANDNAME` và `ESMS_SMS_OTP_TEMPLATE` theo mẫu đã được duyệt cho thương hiệu. Trong nội dung mẫu, dùng `{otp}` tại vị trí mã. [Tài liệu SMS OTP của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-sms-otp-cskh)
+- **Zalo.** Điền `ESMS_ZALO_OA_ID` và `ESMS_ZALO_OTP_TEMPLATE_ID` theo OA đã xác thực và mẫu tin xác minh có một biến mã. Nếu mẫu dùng tên biến khác `otp`, điền tên đó vào `ESMS_ZALO_OTP_FIELD`. [Tài liệu gửi qua Zalo của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-zalo)
+
+Đặt `REGISTRATION_OTP_REQUIRED=true` khi ít nhất một kênh đã sẵn sàng. Trang đăng ký thường và trang hoàn tất đăng ký Google sẽ hiện các kênh được cấu hình. Kiểm tra nhận mã trên thiết bị thật bằng số thử nghiệm của bạn sau khi bật. Mã hết hạn sau 5 phút, tối đa 5 lần nhập. Mỗi số có thể yêu cầu tối đa 5 mã trong một giờ và cần đợi 60 giây giữa hai lần gửi.
+
 ```sh
 docker build -f frontend/Dockerfile \
   --build-arg API_ORIGIN=https://api.example.com -t juee-web .

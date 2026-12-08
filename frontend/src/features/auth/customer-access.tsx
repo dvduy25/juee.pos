@@ -10,6 +10,10 @@ import { prepareWorkspace } from '@/services/workspace-start';
 import { value, vietnamLocalTime } from '@/lib/format';
 import { AuthScene } from './auth-scene';
 
+const otpChannelLabels = { ZALO: 'Zalo', SMS: 'SMS' } as const;
+type OtpChannel = keyof typeof otpChannelLabels;
+type OtpOptions = { required: boolean; channels: OtpChannel[] };
+
 const googleMessages: Record<string, string> = {
   unavailable: 'Trang này chưa bật đăng nhập bằng Google.',
   expired: 'Yêu cầu đăng nhập Google đã hết hạn. Vui lòng thử lại.',
@@ -80,10 +84,60 @@ function PasswordField({ name, label, registering, hint, invalid, onInput }: {
 
 function RegistrationIdentityFields() {
   const { t } = useLanguage();
+  const [options, setOptions] = useState<OtpOptions>();
+  const [selected, setSelected] = useState<OtpChannel>();
+  const [sent, setSent] = useState<OtpChannel>();
+  const phone = useRef<HTMLInputElement>(null);
+  const code = useRef<HTMLInputElement>(null);
+  const { run, pending, error, coolingDown, wait, clearError } = useAuthSubmit();
+  const channel = selected ?? options?.channels?.[0];
+
+  useEffect(() => {
+    let mounted = true;
+    api<OtpOptions>('/auth/registration-otp')
+      .then(result => { if (mounted) setOptions(result); }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  function sendOtp() {
+    if (!channel || !phone.current?.reportValidity()) return;
+    const number = phone.current.value.trim();
+    setSent(undefined);
+    void run(async () => {
+      const result = await api<{ resendAfterSeconds: number }>('/auth/registration-otp', 'POST', { phone: number, channel });
+      wait(result.resendAfterSeconds);
+      if (phone.current?.value.trim() === number && code.current) {
+        code.current.value = '';
+        code.current.focus();
+        setSent(channel);
+      }
+    });
+  }
+
   return <>
     <label className="access-field">{t("Số điện thoại")}
-      <input name="phone" type="tel" autoComplete="tel" maxLength={32} placeholder="09xx xxx xxx" required/>
+      <input ref={phone} name="phone" type="tel" autoComplete="tel" maxLength={32} placeholder="09xx xxx xxx" required
+        onInput={() => { setSent(undefined); clearError(); if (code.current) code.current.value = ''; }}/>
     </label>
+    {options?.required && (channel ? <>
+      <div className="access-otp-actions">
+        <div className="access-field">
+          <label htmlFor="registration-otp-channel">{t("Kênh nhận mã OTP")}</label>
+          <select id="registration-otp-channel" value={channel} onChange={event => setSelected(event.target.value as OtpChannel)} disabled={pending}>
+            {options.channels.map(item => <option key={item} value={item}>{otpChannelLabels[item]}</option>)}
+          </select>
+        </div>
+        <button className="plain" type="button" onClick={sendOtp} disabled={pending || coolingDown}>
+          {t(pending ? "Đang gửi mã…" : coolingDown ? "Chờ gửi lại mã" : sent ? "Gửi lại mã OTP" : "Gửi mã OTP")}
+        </button>
+      </div>
+      <label className="access-field">{t("Mã OTP 6 chữ số")}
+        <input ref={code} name="otp" className="access-code" inputMode="numeric" pattern="[0-9]{6}"
+          autoComplete="one-time-code" maxLength={6} aria-describedby={sent ? 'registration-otp-status' : undefined} required/>
+      </label>
+      {sent && <small id="registration-otp-status" role="status">{t("Kiểm tra tin nhắn {0}. Mã có hiệu lực trong 5 phút.", otpChannelLabels[sent])}</small>}
+      {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
+    </> : <p className="notice" role="status">{t("Kênh gửi mã OTP chưa sẵn sàng.")}</p>)}
     <label className="access-field">{t("Số CCCD")}
       <input name="citizenId" inputMode="numeric" autoComplete="off" pattern="[0-9]{12}" maxLength={12}
         title={t("Số CCCD phải có đúng 12 chữ số.")} required/>
@@ -95,7 +149,7 @@ function RegistrationIdentityFields() {
 }
 
 function registrationIdentity(form: FormData) {
-  return { phone: value(form, 'phone'), citizenId: value(form, 'citizenId'), issuedOn: value(form, 'issuedOn') };
+  return { phone: value(form, 'phone'), citizenId: value(form, 'citizenId'), issuedOn: value(form, 'issuedOn'), otp: value(form, 'otp') || undefined };
 }
 
 async function signIn(identifier: string, password: string) {
@@ -132,7 +186,8 @@ function useAuthSubmit() {
     }
   }, [retryAt]);
 
-  return { run, pending, error, coolingDown: retryAt > 0 };
+  return { run, pending, error, coolingDown: retryAt > 0,
+    wait: (seconds: number) => setRetryAt(Date.now() + seconds * 1000), clearError: () => setError('') };
 }
 
 function AccessSubmit({ pending, coolingDown, label, working }: {

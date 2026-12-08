@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus,
   Param, Post, Query, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -15,6 +15,7 @@ import { AccountToken, Branch, PlatformGrant, User, UserSession } from '../model
 import { canAdmin, canManageBranches } from '../middleware/policy';
 import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verifyAdminOrigin, verifyOrigin, type SessionSurface } from '../middleware/auth';
 import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
+import { checkRegistrationOtp, consumeRegistrationOtp, registrationOtpChannels, registrationOtpOptions, sendRegistrationOtp } from '../services/registration-otp';
 import { requireBusinessAvailable, canSignIntoBusinessAccount, tenantMembership } from '../services/tenants';
 import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleDestination, googleFlowCookie, googleSignupCookie,
   readGoogleFlow, readGoogleSignup } from '../services/google-auth';
@@ -26,6 +27,7 @@ const registrationIdentity = z.object({
   citizenId: z.string().trim().regex(/^\d{12}$/, 'Số CCCD phải có đúng 12 chữ số.'),
   issuedOn: z.string().date('Ngày cấp CCCD không hợp lệ.').refine(value =>
     value <= new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10), 'Ngày cấp CCCD không được ở tương lai.'),
+  otp: z.string().regex(/^\d{6}$/, 'Mã OTP phải có đúng 6 chữ số.').optional(),
 });
 const authCookies = { customer: 'juee_refresh', admin: 'juee_admin_refresh' } as const;
 const sessionLifetimes = { customer: 14 * 86400 * 1000, admin: 8 * 3600 * 1000 };
@@ -108,7 +110,7 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
 }
 
 async function googleCustomer(profile: Pick<Awaited<ReturnType<typeof exchangeGoogleCode>>, 'subject' | 'email' | 'name'>,
-  identity?: ReturnType<typeof registrationDetails>) {
+  identity?: ReturnType<typeof registrationDetails>, proof?: Awaited<ReturnType<typeof checkRegistrationOtp>>) {
   const refresh = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + sessionLifetimes.customer);
   try {
@@ -118,8 +120,9 @@ async function googleCustomer(profile: Pick<Awaited<ReturnType<typeof exchangeGo
       if (!user) {
         if (await User.exists({ email: profile.email }).session(session)) throw new ConflictException('Email này đã có tài khoản JUEE POS.');
         if (!identity) return undefined;
+        const registrationPhoneVerifiedAt = await consumeRegistrationOtp(proof, session);
         user = await User.insertOne({ email: profile.email, name: profile.name, googleSubject: profile.subject, ...identity,
-          emailVerificationRequired: true, emailVerifiedAt: new Date() }, { session });
+          registrationPhoneVerifiedAt, emailVerificationRequired: true, emailVerifiedAt: new Date() }, { session });
       }
       if (user.locked || !user.emailVerifiedAt || user.managedByTenantId || await PlatformGrant.exists({ userId: user.id }).session(session) ||
           !await canSignIntoBusinessAccount(user._id, session)) throw new ForbiddenException();
@@ -262,12 +265,32 @@ export class AuthController {
     if (!pending || !config || (pending.origin && pending.origin !== config.origin)) {
       throw new UnauthorizedException('Phiên đăng ký Google đã hết hạn. Hãy chọn lại tài khoản Google.');
     }
-    const identity = registrationDetails(read(registrationIdentity.strict(), body));
-    const customer = await googleCustomer(pending, identity);
+    const input = read(registrationIdentity.strict(), body);
+    const proof = await checkRegistrationOtp(input.phone, input.otp);
+    const customer = await googleCustomer(pending, registrationDetails(input), proof);
     if (!customer) throw new UnauthorizedException();
     res.clearCookie(cookie.name, cookie.options);
     sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
     return { destination: googleDestination(pending.next, config.origin) };
+  }
+
+  @Get('registration-otp')
+  registrationOtp() {
+    return registrationOtpOptions();
+  }
+
+  @Post('registration-otp')
+  @HttpCode(200)
+  async requestRegistrationOtp(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    verifyOrigin(req);
+    const { phone, channel } = read(z.object({ phone: accountPhone, channel: z.enum(registrationOtpChannels) }).strict(), body);
+    if (await User.exists({ registrationPhone: phone })) throw new ConflictException(signupConflict);
+    const result = await sendRegistrationOtp(phone, channel);
+    if (result.retryAfter) {
+      res.setHeader('Retry-After', result.retryAfter);
+      throw new HttpException('Bạn vừa yêu cầu mã OTP. Vui lòng thử lại sau.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return { resendAfterSeconds: result.resendAfterSeconds };
   }
 
   @Post('register')
@@ -278,15 +301,19 @@ export class AuthController {
     if (await User.exists({ $or: [{ registrationPhone: identity.registrationPhone }, { registrationIdDigest: identity.registrationIdDigest }] })) {
       throw new ConflictException(signupConflict);
     }
+    const proof = await checkRegistrationOtp(input.phone, input.otp);
     const passwordHash = await hash(input.password);
-    let user;
+    const account = { name: input.name, ...identity, passwordHash };
     try {
-      user = await User.create({ name: input.name, ...identity, passwordHash });
+      const user = proof ? await transaction(async session => {
+        const registrationPhoneVerifiedAt = await consumeRegistrationOtp(proof, session);
+        return User.insertOne({ ...account, registrationPhoneVerifiedAt }, { session });
+      }) : await User.create(account);
+      return { id: user.id };
     } catch (error) {
       if (isDuplicate(error)) throw new ConflictException(signupConflict);
       throw error;
     }
-    return { id: user.id };
   }
 
   @Post('login')

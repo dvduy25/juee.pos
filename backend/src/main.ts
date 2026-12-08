@@ -32,7 +32,7 @@ import { TaxDeclarationsController } from './controllers/tax-declarations';
 import { HotelController } from './controllers/hotel';
 import { TicketsController } from './controllers/tickets';
 import { BookingRequestsController, PublicBookingsController } from './controllers/bookings';
-import { BookingRequest, BranchMenuPhoto, BranchProductStock, IngredientShortage, StaffAttendance } from './models';
+import { BookingRequest, BranchMenuPhoto, BranchProductStock, IngredientShortage, RegistrationPhoneOtp, StaffAttendance } from './models';
 import { StaffAutoCheckout } from './services/staff-auto-checkout';
 import { StaffWorkController } from './controllers/staff-work';
 import { StaffDeviceController } from './controllers/staff-devices';
@@ -136,7 +136,7 @@ async function main() {
   await ensureAccountIdentityIndexes();
   await ensureBookingAddresses();
   await Promise.all([BookingRequest.createIndexes(), BranchMenuPhoto.createIndexes(), BranchProductStock.createIndexes(),
-    IngredientShortage.createIndexes(), StaffAttendance.createIndexes()]);
+    IngredientShortage.createIndexes(), StaffAttendance.createIndexes(), RegistrationPhoneOtp.createIndexes()]);
   if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
   else if (googleConfig()) await verifyProductionIndexes(['User']);
   if (subscriptionPayments) await verifyProductionIndexes(['SaaSCheckout', 'SaaSInvoice', 'IncomingTransfer']);
@@ -170,6 +170,8 @@ async function main() {
     skipSuccessfulRequests: true, message: 'Bạn đã thử xác nhận chuyển chi nhánh quá nhiều lần.' }));
   app.use('/api/v1/auth/register', apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
     message: 'Bạn đã gửi quá nhiều yêu cầu đăng ký.' }));
+  app.use('/api/v1/auth/registration-otp', apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
+    message: 'Bạn đã gửi quá nhiều yêu cầu mã OTP.' }));
   app.use('/api/v1/auth/verify-email', apiRateLimit({ windowMs: authWindow, limit: 15, postOnly: true,
     message: 'Bạn đã thử xác minh email quá nhiều lần.' }));
   for (const route of ['forgot-password', 'resend-verification', 'reset-password', 'change-password', 'set-initial-password']) {

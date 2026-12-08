@@ -151,6 +151,9 @@
 .access-form { gap: 14px; }
 .access-form > fieldset { min-width: 0; display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
 .access-field { font-size: 14px; gap: 5px; }
+.access-otp-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.access-otp-actions > .access-field { display: grid; flex: 1 1 120px; }
+.access-otp-actions .plain { min-height: 44px; border: 1px solid var(--line); }
 .access-password-field { display: grid; }
 .access-password-field > label { font-size: inherit; }
 .access-card :is(input, select) {
