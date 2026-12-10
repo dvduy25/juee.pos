@@ -12,6 +12,7 @@ const icons = {
   facebook: '<path d="M14 21v-8h3l.5-4H14V7c0-1 .5-2 2-2h2V2h-3c-3 0-5 2-5 5v2H7v4h3v8"/>',
   instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
   play: '<path d="m8 5 11 7-11 7V5z"/>',
+  download: '<path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/>',
   utensils: '<path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v18M20 3c-3 2-5 5-5 9h5m0-9v18"/>',
   store: '<path d="M3 10V8l2-4h14l2 4v2M3 10a3 3 0 0 0 4.5 2.6 3 3 0 0 0 4.5-1.2 3 3 0 0 0 4.5 1.2A3 3 0 0 0 21 10M5 13v7h14v-7M10 20v-5h4v5"/>',
   coffee: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9zM16 10h2a3 3 0 1 1 0 6h-2M3 21h18M8 3v3m4-3v3"/>',

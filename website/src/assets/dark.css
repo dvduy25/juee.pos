@@ -19,7 +19,7 @@
 [data-theme="dark"] .faq-list summary::after,
 [data-theme="dark"] .model-copy li::before { color: var(--accent); }
 [data-theme="dark"] :is(.skip, .model-tabs button, .model-screen, .management-grid article, .workflow-card,
-  .feature-topics a, .onboarding-steps li, .guide-topics details, .mobile-topics a, .contact-links a) {
+  .feature-topics a, .onboarding-steps li, .guide-topics details, .mobile-topics a, .contact-links a, .offline-download-card) {
   background: var(--dark-panel);
   border-color: var(--line);
 }

@@ -161,6 +161,27 @@ h2{font-size:clamp(2.12rem,3.6vw,3.35rem);font-weight:800;letter-spacing:-.054em
 .footer-links{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px 19px;font-size:.91rem;color:#5f576e}
 @media(max-width:580px){.footer-content{grid-template-columns:1fr}.footer-content p{grid-row:auto;grid-column:auto}.footer-links{justify-content:flex-start}}
 
+.offline-downloads { padding-block: clamp(36px, 6vw, 72px); border-bottom: 1px solid var(--line); }
+.offline-download-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.offline-download-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+  padding: clamp(16px, 2.5vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+}
+.offline-download-card h3 { font-size: 1.13rem; margin-bottom: 6px; }
+.offline-download-card p { color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.offline-release-note { margin-top: 14px; font-size: .88rem; }
+@media(max-width: 880px) { .offline-download-grid { grid-template-columns: 1fr; } }
+@media(max-width: 480px) {
+  .offline-download-card { grid-template-columns: 1fr; }
+  .offline-download-card .button { justify-self: start; }
+}
+
 .nav-account { display: flex; align-items: center; gap: clamp(8px, 1.5vw, 19px); flex-shrink: 0; font-size: .91rem; font-weight: 730; }
 .nav-account a:not(.button) { display: flex; align-items: center; min-height: 42px; }
 .nav-account a:not(.button):hover { color: var(--accent); }
