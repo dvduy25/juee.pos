@@ -41,6 +41,7 @@ import { accountMailConfigured } from './services/account-email';
 import { googleConfig } from './services/google-auth';
 import { subscriptionPaymentConfig } from './services/subscription-payments';
 import { ensureBookingAddresses } from './services/booking-address';
+import { DesktopCloudController } from './controllers/desktop-cloud';
 
 @Catch(mongoose.mongo.MongoServerError, mongoose.Error.ValidationError, mongoose.Error.CastError)
 class DatabaseErrors implements ExceptionFilter {
@@ -81,13 +82,16 @@ class PublicPlansController {
   published() { return publishedPlans(); }
 }
 
-@Module({ providers: [StaffAutoCheckout], controllers: [HealthController, AuthController, AdminAuthController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
+@Module({ providers: [StaffAutoCheckout], controllers: [HealthController, AuthController, AdminAuthController, DesktopCloudController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
 class AppModule {}
 
 async function main() {
   signingSecret();
   if (process.env.ACCOUNT_IDENTITY_SECRET && process.env.ACCOUNT_IDENTITY_SECRET.length < 32) {
     throw new Error('ACCOUNT_IDENTITY_SECRET must be a random secret of at least 32 characters');
+  }
+  if (process.env.DESKTOP_BACKUP_SECRET && process.env.DESKTOP_BACKUP_SECRET.length < 32) {
+    throw new Error('DESKTOP_BACKUP_SECRET must be a random secret of at least 32 characters');
   }
   const origin = process.env.WEB_ORIGIN;
   const web = origin && URL.canParse(origin) ? new URL(origin) : null;
@@ -155,6 +159,7 @@ async function main() {
   });
   const authWindow = authLimitWindow(process.env.NODE_ENV, bindHost, web);
   app.use('/api/v1', apiRateLimit({ windowMs: 60_000, limit: 300, message: 'API đang nhận quá nhiều yêu cầu.' }));
+  app.use('/api/v1/desktop-cloud/backup', apiRateLimit({ windowMs: 60_000, limit: 8, message: 'Vui lòng đợi trước khi thử sao lưu lại.' }));
   app.use(/^\/api\/v1\/tenants\/[^/]+\/branches\/[^/]+\/orders\/[^/]+\/cancel\/?$/i,
     apiRateLimit({ windowMs: 300_000, limit: 8, postOnly: true, skipSuccessfulRequests: true,
       message: 'Bạn đã thử hủy đơn quá nhiều lần.' }));
