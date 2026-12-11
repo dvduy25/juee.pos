@@ -1,20 +1,43 @@
 import {
-  BadRequestException, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, NotFoundException, Post, Req, Res,
+  BadRequestException, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, Head,
+  HttpCode, Injectable, NotFoundException, PayloadTooLargeException, Post, Req, Res, UnauthorizedException,
   UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { authenticate, signingSecret, verifyOrigin } from '../middleware/auth';
-import { cloudArchiveSignature, cloudBackupLimit, localDesktop } from '../services/desktop-mode';
+import { PlatformGrant, User } from '../models';
+import { cloudArchiveSignature, cloudBackupLimit, legacyCloudBackupLimit, localDesktop, noCloudBackup } from '../services/desktop-mode';
 import { canSignIntoBusinessAccount } from '../services/tenants';
+import { isDuplicate } from '../utils/db';
 
-type CloudRequest = Request & { backupOwner: string };
-type SavedBackup = { _id: string; archive: Buffer; size: number; sha256: string; savedAt: Date };
+type CloudRequest = Request & { backupOwner: string; backupGrant?: string };
+type BackupManifest = { size: number; sha256: string; savedAt: Date };
+type SavedBackup = BackupManifest & { _id: string; archive?: Buffer; fileId?: mongoose.mongo.ObjectId };
+type BackupGrant = { _id: string; digest: string; passwordVersion: string };
+const signature = Buffer.from(cloudArchiveSignature);
+const tokenPattern = /^Bearer (juee_backup_([a-f0-9]{24})_[a-f0-9]{64})$/;
+const backupPaths = new Set(['GET key', 'GET manifest', 'POST snapshot', 'POST automatic/revoke']);
+const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 function backups() {
   return mongoose.connection.db!.collection<SavedBackup>('DesktopCloudBackup', { promoteBuffers: true });
+}
+
+function archives() {
+  return new mongoose.mongo.GridFSBucket(mongoose.connection.db!, { bucketName: 'DesktopCloudArchive' });
+}
+
+function grants() {
+  return mongoose.connection.db!.collection<BackupGrant>('DesktopCloudGrant');
+}
+
+function manifestFields(backup: BackupManifest) {
+  return { size: backup.size, sha256: backup.sha256, savedAt: backup.savedAt };
 }
 
 @Injectable()
@@ -23,6 +46,26 @@ class CloudBackupGuard implements CanActivate {
     if (localDesktop) throw new NotFoundException();
     const req = context.switchToHttp().getRequest<CloudRequest>();
     if (req.method !== 'GET') verifyOrigin(req);
+    const token = req.get('authorization')?.match(tokenPattern);
+    if (token) {
+      const route = req.path.replace(/^\/api\/v1\/desktop-cloud\//, '').replace(/\/$/, '');
+      if (!backupPaths.has(req.method + ' ' + route)) throw new UnauthorizedException();
+      const grant = await grants().findOne({ _id: token[2]!, digest: sha256(token[1]!) });
+      if (!grant) throw new UnauthorizedException();
+      if (route === 'automatic/revoke') {
+        req.backupOwner = grant._id;
+        req.backupGrant = grant.digest;
+        return true;
+      }
+      const user = await User.findOne({ _id: grant._id, locked: { $ne: true } }).select('passwordHash').lean();
+      if (!user?.passwordHash || sha256(user.passwordHash) !== grant.passwordVersion ||
+          await PlatformGrant.exists({ userId: user._id }) || !await canSignIntoBusinessAccount(user._id)) {
+        throw new UnauthorizedException();
+      }
+      req.backupOwner = grant._id;
+      req.backupGrant = grant.digest;
+      return true;
+    }
     const current = await authenticate(req, { management: true });
     if (!await canSignIntoBusinessAccount(current.user._id)) throw new ForbiddenException();
     req.backupOwner = current.userId;
@@ -30,37 +73,140 @@ class CloudBackupGuard implements CanActivate {
   }
 }
 
+async function replaceBackup(owner: string, manifest: BackupManifest,
+  content: { archive: Buffer } | { fileId: mongoose.mongo.ObjectId }, base?: string) {
+  const filter = { _id: owner, ...(base === noCloudBackup ? { sha256: { $exists: false } } :
+    base ? { sha256: base } : {}) };
+  const previous = await backups().findOneAndUpdate(filter, {
+    $set: { ...manifest, ...content },
+    $unset: 'fileId' in content ? { archive: '' } : { fileId: '' },
+  }, { projection: { fileId: 1 }, upsert: !base || base === noCloudBackup }).catch(error => {
+    if (!isDuplicate(error)) throw error;
+    throw new ConflictException('Bản sao trên cloud vừa thay đổi. Hãy kiểm tra lại.');
+  });
+  if (!previous && base && base !== noCloudBackup) throw new ConflictException('Bản sao trên cloud vừa thay đổi. Hãy kiểm tra lại.');
+  if (previous?.fileId) await archives().delete(previous.fileId).catch(() => {});
+}
+
 @Controller('desktop-cloud')
 @UseGuards(CloudBackupGuard)
 export class DesktopCloudController {
   @Get('key')
-  async key(@Req() req: CloudRequest) {
+  key(@Req() req: CloudRequest) {
     const secret = process.env.DESKTOP_BACKUP_SECRET || signingSecret();
     return { key: createHmac('sha256', secret).update('juee:desktop-cloud:v1:' + req.backupOwner).digest('base64') };
   }
 
+  @Post('automatic/grant')
+  @HttpCode(200)
+  async grantAutomatic(@Req() req: CloudRequest) {
+    const user = await User.findById(req.backupOwner).select('passwordHash').lean();
+    if (!user?.passwordHash) throw new ForbiddenException();
+    const token = 'juee_backup_' + req.backupOwner + '_' + randomBytes(32).toString('hex');
+    await grants().updateOne({ _id: req.backupOwner }, {
+      $set: { digest: sha256(token), passwordVersion: sha256(user.passwordHash) },
+    }, { upsert: true });
+    return { token };
+  }
+
+  @Post('automatic/revoke')
+  @HttpCode(200)
+  async revokeAutomatic(@Req() req: CloudRequest) {
+    if (!req.backupGrant) throw new UnauthorizedException();
+    await grants().deleteOne({ _id: req.backupOwner, digest: req.backupGrant });
+    return { ok: true };
+  }
+
+  @Get('manifest')
+  async manifest(@Req() req: CloudRequest) {
+    const backup = await backups().findOne({ _id: req.backupOwner }, { projection: { archive: 0 } });
+    return { backup: backup ? manifestFields(backup) : null };
+  }
+
   @Post('backup')
-  @UseInterceptors(FileInterceptor('archive', { limits: { fileSize: cloudBackupLimit, files: 1, fields: 0 } }))
+  @UseInterceptors(FileInterceptor('archive', { limits: { fileSize: legacyCloudBackupLimit, files: 1, fields: 0 } }))
   async save(@Req() req: CloudRequest, @UploadedFile() file?: { buffer: Buffer }) {
     const archive = file?.buffer;
-    if (!archive || archive.length <= Buffer.byteLength(cloudArchiveSignature) + 28 ||
-        !archive.subarray(0, Buffer.byteLength(cloudArchiveSignature)).equals(Buffer.from(cloudArchiveSignature))) {
+    if (!archive || archive.length <= signature.length + 28 || !archive.subarray(0, signature.length).equals(signature)) {
       throw new BadRequestException('Tệp sao lưu không hợp lệ.');
     }
-    const manifest = { size: archive.length, sha256: createHash('sha256').update(archive).digest('hex'), savedAt: new Date() };
-    await backups().updateOne({ _id: req.backupOwner }, { $set: { ...manifest, archive } }, { upsert: true });
+    const manifest = { size: archive.length, sha256: sha256(archive), savedAt: new Date() };
+    await replaceBackup(req.backupOwner, manifest, { archive });
     return manifest;
+  }
+
+  @Post('snapshot')
+  @HttpCode(200)
+  async snapshot(@Req() req: CloudRequest) {
+    const length = Number(req.get('content-length'));
+    const base = req.get('x-juee-backup-base');
+    if (!Number.isSafeInteger(length) || length <= signature.length + 28 ||
+        req.get('content-type') !== 'application/octet-stream' ||
+        !base || (base !== noCloudBackup && !/^[a-f0-9]{64}$/.test(base))) {
+      throw new BadRequestException('Thông tin bản sao không hợp lệ.');
+    }
+    if (length > cloudBackupLimit) throw new PayloadTooLargeException('Bản sao vượt 64 MB.');
+    const current = await backups().findOne({ _id: req.backupOwner }, { projection: { sha256: 1 } });
+    if ((current?.sha256 ?? noCloudBackup) !== base) throw new ConflictException('Bản sao trên cloud vừa thay đổi. Hãy kiểm tra lại.');
+    const digest = createHash('sha256');
+    let received = 0;
+    const validate = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        const prefixSize = Math.max(0, Math.min(chunk.length, signature.length - received));
+        if (received + chunk.length > length || (prefixSize &&
+            !chunk.subarray(0, prefixSize).equals(signature.subarray(received, received + prefixSize)))) {
+          callback(new BadRequestException('Tệp sao lưu không hợp lệ.'));
+          return;
+        }
+        received += chunk.length;
+        digest.update(chunk);
+        callback(null, chunk);
+      },
+      flush(callback) {
+        callback(received === length ? undefined : new BadRequestException('Tệp sao lưu chưa đầy đủ.'));
+      },
+    });
+    const bucket = archives();
+    const upload = bucket.openUploadStream('juee-desktop.juee-backup');
+    try {
+      await pipeline(req, validate, upload);
+      if (req.backupGrant && !await grants().findOne({ _id: req.backupOwner, digest: req.backupGrant })) {
+        throw new UnauthorizedException();
+      }
+      const manifest = { size: received, sha256: digest.digest('hex'), savedAt: new Date() };
+      await replaceBackup(req.backupOwner, manifest, { fileId: upload.id }, base);
+      return manifest;
+    } catch (error) {
+      await upload.abort().catch(() => {});
+      await bucket.delete(upload.id).catch(() => {});
+      throw error;
+    }
+  }
+
+  @Head('backup')
+  async describe(@Req() req: CloudRequest, @Res() res: Response) {
+    const backup = await backups().findOne({ _id: req.backupOwner }, { projection: { archive: 0 } });
+    if (!backup) throw new NotFoundException('Tài khoản này chưa có bản sao lưu cloud.');
+    this.setDownloadHeaders(res, backup);
+    res.end();
   }
 
   @Get('backup')
   async download(@Req() req: CloudRequest, @Res() res: Response) {
     const backup = await backups().findOne({ _id: req.backupOwner });
     if (!backup) throw new NotFoundException('Tài khoản này chưa có bản sao lưu cloud.');
+    this.setDownloadHeaders(res, backup);
+    if (backup.fileId) await pipeline(archives().openDownloadStream(backup.fileId), res);
+    else res.end(backup.archive);
+  }
+
+  private setDownloadHeaders(res: Response, backup: BackupManifest) {
     res.set({
       'Content-Type': 'application/octet-stream',
       'Content-Length': String(backup.size),
       'X-Juee-Backup-SHA256': backup.sha256,
+      'X-Juee-Backup-Saved-At': backup.savedAt.toISOString(),
+      'Cache-Control': 'no-store',
     });
-    res.end(backup.archive);
   }
 }
