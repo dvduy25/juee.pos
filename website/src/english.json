@@ -20,7 +20,7 @@
   "Trải nghiệm demo": "Try the demo",
   "Tải bản cài": "Download the app",
   "Tải JUEE POS Offline": "Download JUEE POS Offline",
-  "Bán hàng và nhập kho khi mất mạng. Dữ liệu lưu ngay trên máy. Lần mở đầu tiên cần Internet để thiết lập.": "Sell and receive stock offline. Data stays on your computer. Internet is required for the initial setup.",
+  "Đăng ký, đăng nhập và sao lưu cloud cần Internet. Sau khi đăng nhập, bạn có thể bán hàng và nhập kho khi mất mạng. Dữ liệu lưu ngay trên máy.": "Internet is required to sign up, sign in, and back up to the cloud. Once signed in, you can sell and receive stock offline. Data stays on your computer.",
   "Giải nén tệp ZIP, rồi chạy Cai dat JUEE POS.cmd.": "Extract the ZIP, then run Cai dat JUEE POS.cmd.",
   "Tải cho Windows": "Download for Windows",
   "Mở tệp DMG và kéo JUEE POS Offline vào Applications.": "Open the DMG and drag JUEE POS Offline to Applications.",
