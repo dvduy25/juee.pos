@@ -4,15 +4,17 @@ import {
   UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { authenticate, signingSecret, verifyOrigin } from '../middleware/auth';
+import { authenticate, verifyOrigin } from '../middleware/auth';
 import { PlatformGrant, User } from '../models';
 import { cloudArchiveSignature, cloudBackupLimit, legacyCloudBackupLimit, localDesktop, noCloudBackup } from '../services/desktop-mode';
 import { canSignIntoBusinessAccount } from '../services/tenants';
+import { desktopCloudKey, streamWebData, webDataSummary } from '../services/desktop-web-data';
 import { isDuplicate } from '../utils/db';
 
 type CloudRequest = Request & { backupOwner: string; backupGrant?: string };
@@ -93,8 +95,21 @@ async function replaceBackup(owner: string, manifest: BackupManifest,
 export class DesktopCloudController {
   @Get('key')
   key(@Req() req: CloudRequest) {
-    const secret = process.env.DESKTOP_BACKUP_SECRET || signingSecret();
-    return { key: createHmac('sha256', secret).update('juee:desktop-cloud:v1:' + req.backupOwner).digest('base64') };
+    return { key: desktopCloudKey(req.backupOwner).toString('base64') };
+  }
+
+  @Get('workspace')
+  workspace(@Req() req: CloudRequest) {
+    return webDataSummary(req.backupOwner);
+  }
+
+  @Get('workspace/archive')
+  async exportWorkspace(@Req() req: CloudRequest, @Res() res: Response) {
+    await streamWebData(req.backupOwner, async (file, size, sha256) => {
+      await authenticate(req, { management: true });
+      this.setDownloadHeaders(res, { size, sha256, savedAt: new Date() });
+      await pipeline(createReadStream(file), res);
+    });
   }
 
   @Post('automatic/grant')
