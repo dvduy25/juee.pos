@@ -16,6 +16,7 @@ import { ingredientLineCost } from './revenue';
 import { recordWarehouseMovement, warehouseRecipeNote, warehouseSaleNote } from './warehouse';
 import { applyStockLotChanges, availableStock, issueStockLots, sliceStockLots, stockLots, type StockLot } from './stock-lots';
 import { facilityToday } from './membership-plans';
+import { recordRetailCheckout } from './desktop-retail-sync';
 
 export async function idempotent<T>(scope: Scope, operation: string, rawKey: unknown, input: unknown, work: (session: ClientSession) => Promise<T>): Promise<T> {
   const key = readIdempotencyKey(rawKey);
@@ -367,5 +368,6 @@ export async function collect(scope: Scope, billId: string, actorId: string | un
   await finishPaidTable(scope, bill, session);
   await logChange(scope, actorId, 'PAYMENT_COLLECT', payment._id, session);
   await recordEvent(scope, 'payment.completed', payment._id, session);
+  await recordRetailCheckout(scope, bill, payment, session);
   return { bill: bill.toObject(), payment: payment.toObject() };
 }

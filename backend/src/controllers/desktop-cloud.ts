@@ -1,5 +1,5 @@
 import {
-  BadRequestException, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, Head,
+  BadRequestException, Body, CanActivate, ConflictException, Controller, ExecutionContext, ForbiddenException, Get, Head,
   HttpCode, Injectable, NotFoundException, PayloadTooLargeException, Post, Req, Res, UnauthorizedException,
   UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
@@ -16,14 +16,20 @@ import { cloudArchiveSignature, cloudBackupLimit, legacyCloudBackupLimit, localD
 import { canSignIntoBusinessAccount } from '../services/tenants';
 import { desktopCloudKey, streamWebData, webDataSummary } from '../services/desktop-web-data';
 import { isDuplicate } from '../utils/db';
+import { z } from 'zod';
+import { transaction } from '../config/db';
+import { read } from '../validators/common';
+import { appendRetailSale, authorizeRetailScope, receiveRetailSale, retailSale, retailSalesAfter, syncPosition, syncScope } from '../services/desktop-retail-sync';
+import { createRetailSyncGrant, requireRetailSyncGrant, retailSyncToken, revokeRetailSyncGrant } from '../services/desktop-sync-access';
 
-type CloudRequest = Request & { backupOwner: string; backupGrant?: string };
+type CloudRequest = Request & { backupOwner: string; backupGrant?: string; retailGrant?: Awaited<ReturnType<typeof requireRetailSyncGrant>> };
 type BackupManifest = { size: number; sha256: string; savedAt: Date };
 type SavedBackup = BackupManifest & { _id: string; archive?: Buffer; fileId?: mongoose.mongo.ObjectId };
 type BackupGrant = { _id: string; digest: string; passwordVersion: string };
 const signature = Buffer.from(cloudArchiveSignature);
 const tokenPattern = /^Bearer (juee_backup_([a-f0-9]{24})_[a-f0-9]{64})$/;
 const backupPaths = new Set(['GET key', 'GET manifest', 'POST snapshot', 'POST automatic/revoke']);
+const syncPaths = new Set(['POST sync/push', 'POST sync/pull', 'POST sync/revoke']);
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 function backups() {
@@ -48,9 +54,17 @@ class CloudBackupGuard implements CanActivate {
     if (localDesktop) throw new NotFoundException();
     const req = context.switchToHttp().getRequest<CloudRequest>();
     if (req.method !== 'GET') verifyOrigin(req);
-    const token = req.get('authorization')?.match(tokenPattern);
+    const route = req.path.replace(/^\/api\/v1\/desktop-cloud\//, '').replace(/\/$/, '');
+    const authorization = req.get('authorization');
+    const retailToken = authorization?.match(/^Bearer (\S+)$/)?.[1];
+    if (retailToken && retailSyncToken.test(retailToken)) {
+      if (!syncPaths.has(req.method + ' ' + route)) throw new UnauthorizedException();
+      req.retailGrant = await requireRetailSyncGrant(retailToken, route === 'sync/revoke');
+      req.backupOwner = req.retailGrant.ownerId;
+      return true;
+    }
+    const token = authorization?.match(tokenPattern);
     if (token) {
-      const route = req.path.replace(/^\/api\/v1\/desktop-cloud\//, '').replace(/\/$/, '');
       if (!backupPaths.has(req.method + ' ' + route)) throw new UnauthorizedException();
       const grant = await grants().findOne({ _id: token[2]!, digest: sha256(token[1]!) });
       if (!grant) throw new UnauthorizedException();
@@ -93,6 +107,43 @@ async function replaceBackup(owner: string, manifest: BackupManifest,
 @Controller('desktop-cloud')
 @UseGuards(CloudBackupGuard)
 export class DesktopCloudController {
+  @Post('sync/grant')
+  @HttpCode(200)
+  grantRetailSync(@Req() req: CloudRequest) {
+    return createRetailSyncGrant(req.backupOwner);
+  }
+
+  @Post('sync/revoke')
+  @HttpCode(200)
+  async revokeSync(@Req() req: CloudRequest) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    await revokeRetailSyncGrant(req.retailGrant);
+    return { ok: true };
+  }
+
+  @Post('sync/push')
+  @HttpCode(200)
+  syncRetailSale(@Req() req: CloudRequest, @Body() body: unknown) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    const input = read(z.object({ scope: syncScope, sale: retailSale }).strict(), body);
+    return transaction(async session => {
+      const scope = await authorizeRetailScope(req.backupOwner, input.scope, session);
+      if (await receiveRetailSale(scope, req.backupOwner, input.sale, session)) {
+        await appendRetailSale(input.scope, input.sale, session);
+      }
+      return { accepted: true };
+    });
+  }
+
+  @Post('sync/pull')
+  @HttpCode(200)
+  async pullRetailSales(@Req() req: CloudRequest, @Body() body: unknown) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    const input = read(z.object({ scope: syncScope, after: syncPosition }).strict(), body);
+    await authorizeRetailScope(req.backupOwner, input.scope);
+    return { entries: await retailSalesAfter(input.scope, input.after) };
+  }
+
   @Get('key')
   key(@Req() req: CloudRequest) {
     return { key: desktopCloudKey(req.backupOwner).toString('base64') };
