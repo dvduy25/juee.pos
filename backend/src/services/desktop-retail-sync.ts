@@ -123,7 +123,7 @@ export async function ownedRetailScopes(ownerId: string) {
   return branches.map(item => ({ tenantId: String(item.tenantId), branchId: String(item._id) }));
 }
 
-export async function authorizeRetailScope(ownerId: string, ids: SyncScope, session?: ClientSession) {
+export async function authorizeRetailScope(ownerId: string, ids: SyncScope, session?: ClientSession, write = !!session) {
   const scope = bsonScope(ids);
   const membership = await Membership.findOne({ tenantId: scope.tenantId, userId: ownerId, role: 'OWNER',
     disabled: { $ne: true }, archivedAt: null }).select('_id').session(session ?? null).lean();
@@ -131,8 +131,8 @@ export async function authorizeRetailScope(ownerId: string, ids: SyncScope, sess
   const branch = tenant && await Branch.exists({ _id: scope.branchId, tenantId: scope.tenantId, mode: { $in: retailBranchModes } })
     .session(session ?? null);
   if (!membership || !tenant || !branch) throw new ForbiddenException('Tài khoản không có quyền đồng bộ chi nhánh này.');
-  await requireBusinessAvailable(scope.tenantId, session, !!session);
-  if (session) {
+  await requireBusinessAvailable(scope.tenantId, session, write);
+  if (session && write) {
     // Use the same write locks as a checkout so a lock or membership change cannot race with an import.
     await Tenant.updateOne({ _id: tenant._id }, { $set: { branchWriteToken: randomUUID() } }, { session });
     await Branch.updateOne({ _id: branch._id }, { $set: { writeToken: randomUUID() } }, { session });

@@ -21,6 +21,7 @@ import { transaction } from '../config/db';
 import { read } from '../validators/common';
 import { appendRetailSale, authorizeRetailScope, receiveRetailSale, retailSale, retailSalesAfter, syncPosition, syncScope } from '../services/desktop-retail-sync';
 import { createRetailSyncGrant, requireRetailSyncGrant, retailSyncToken, revokeRetailSyncGrant } from '../services/desktop-sync-access';
+import { androidRetailBranches, androidRetailCatalog } from '../services/android-retail-catalog';
 
 type CloudRequest = Request & { backupOwner: string; backupGrant?: string; retailGrant?: Awaited<ReturnType<typeof requireRetailSyncGrant>> };
 type BackupManifest = { size: number; sha256: string; savedAt: Date };
@@ -29,7 +30,7 @@ type BackupGrant = { _id: string; digest: string; passwordVersion: string };
 const signature = Buffer.from(cloudArchiveSignature);
 const tokenPattern = /^Bearer (juee_backup_([a-f0-9]{24})_[a-f0-9]{64})$/;
 const backupPaths = new Set(['GET key', 'GET manifest', 'POST snapshot', 'POST automatic/revoke']);
-const syncPaths = new Set(['POST sync/push', 'POST sync/pull', 'POST sync/revoke']);
+const syncPaths = new Set(['POST sync/push', 'POST sync/pull', 'POST sync/revoke', 'POST sync/branches', 'POST sync/catalog']);
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 function backups() {
@@ -107,6 +108,20 @@ async function replaceBackup(owner: string, manifest: BackupManifest,
 @Controller('desktop-cloud')
 @UseGuards(CloudBackupGuard)
 export class DesktopCloudController {
+  @Post('sync/branches')
+  @HttpCode(200)
+  async retailBranches(@Req() req: CloudRequest) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    return { branches: await androidRetailBranches(req.backupOwner) };
+  }
+
+  @Post('sync/catalog')
+  @HttpCode(200)
+  async retailCatalog(@Req() req: CloudRequest, @Body() body: unknown) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    return androidRetailCatalog(req.backupOwner, read(syncScope, body));
+  }
+
   @Post('sync/grant')
   @HttpCode(200)
   grantRetailSync(@Req() req: CloudRequest) {
