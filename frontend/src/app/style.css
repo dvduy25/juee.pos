@@ -647,6 +647,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .company-table th:first-child { text-align: left; }
 .company-table tbody th { font-weight: 650; }
 .company-table small { display: block; color: var(--muted); font-weight: 400; }
+.owner-performance { grid-template-columns: minmax(0, 1fr); }
 .owner-performance-filters { display: flex; flex-wrap: wrap; align-items: end; }
 .owner-performance [data-loss="true"] strong { color: #a5372c; }
 .dark .owner-performance [data-loss="true"] strong { color: #ffb1a8; }
@@ -656,7 +657,11 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .company-split > .business-panel, .company-dashboard > .business-panel { margin: 0; }
 .company-split > .business-panel:only-child { grid-column: 1 / -1; }
 .company-filters { display: flex; flex-wrap: wrap; gap: 10px; }
-.company-filters label { flex: 1 1 130px; min-width: 0; }
+.company-filters > label { flex: 1 1 130px; }
+:is(.company-filters, .owner-performance-filters) > label {
+  max-width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr);
+}
+:is(.company-filters, .owner-performance-filters) select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .company-stock-item { border-bottom: 1px solid var(--line); }
 .company-stock-item .list-row { border: 0; padding-block: 8px; }
 .company-stock-actions .plain { min-height: 32px; padding: 5px 7px; }
