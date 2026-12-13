@@ -19,6 +19,7 @@ const models = [
   { mode: 'TICKETS', name: branchNames.TICKETS, Icon: Ticket, description: 'Bán vé QR và soát vé vào cửa.' },
 ] as const;
 type Model = typeof models[number];
+const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
 
 export function StoreSetup({ onLogout, error, onCreate, onBack }: Pick<WorkspaceLayoutProps, 'onLogout' | 'error'> & {
   onCreate: (id: string, branchId: string) => void; onBack?: () => void;
@@ -68,7 +69,7 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
     setSaving(true); setError('');
     try {
       const store = await api<{ id: string; branches: { id: string }[] }>('/tenants', 'POST', {
-        name: data.get('tenant'), branch: { name: data.get('branch'), mode, location: readBranchLocation(data) },
+        name: data.get('tenant'), branch: { name: data.get('branch'), mode, location: readBranchLocation(data, desktop) },
       });
       await client.invalidateQueries({ queryKey: ['tenants'] });
       onCreate(store.id, store.branches[0].id);
@@ -89,7 +90,7 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
           <select value={facility} onChange={event => setFacility(event.target.value === 'POOL' ? 'POOL' : 'GYM')}>
             <option value="GYM">{t(branchNames.GYM)}</option><option value="POOL">{t(branchNames.POOL)}</option>
           </select></label>}
-        <BranchLocationFields onLocating={setLocating}/>
+        <BranchLocationFields onLocating={setLocating} required={!desktop}/>
       </fieldset>
       {error && <p className="error" role="alert">{t(error)}</p>}
       <button className="button access-submit" disabled={saving || locating}>{t(saving ? "Đang xử lý…" : "Tạo cửa hàng miễn phí")}

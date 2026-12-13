@@ -38,6 +38,7 @@ export function BranchSettings({ member, branches, onCreate, embedded = false }:
 }
 
 function BranchManagement({ tenantId, membership, branches }: { tenantId: string; membership: Membership; branches: Branch[] }) {
+  const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
   const { t } = useLanguage();
   const client = useQueryClient();
   const [action, setAction] = useState<{ type: 'rename' | 'create' } | { type: 'edit' | 'pin'; branch: Branch }>();
@@ -72,7 +73,7 @@ function BranchManagement({ tenantId, membership, branches }: { tenantId: string
         await client.invalidateQueries({ queryKey: ['tenants'] });
       } else {
         if (action.type === 'edit') await api(`${root}/branches/${action.branch.id}`, 'PATCH', { name, mode, bankAccount });
-        else await api(`${root}/branches`, 'POST', { name, mode, bankAccount, location: readBranchLocation(form) });
+        else await api(`${root}/branches`, 'POST', { name, mode, bankAccount, location: readBranchLocation(form, desktop) });
         await client.invalidateQueries({ queryKey: ['branches', tenantId] });
       }
       setAction(undefined);
@@ -113,7 +114,7 @@ function BranchManagement({ tenantId, membership, branches }: { tenantId: string
       {action.type !== 'rename' && <label>{t("Mô hình")}<select name="mode" defaultValue={editing?.mode ?? 'RETAIL'}>
         {Object.entries(branchNames).map(([mode, name]) => <option key={mode} value={mode}>{name}</option>)}
       </select></label>}
-      {owner && action.type === 'create' && <BranchLocationFields onLocating={setLocating}/>}
+      {owner && action.type === 'create' && <BranchLocationFields onLocating={setLocating} required={!desktop}/>}
       {owner && action.type !== 'rename' && <fieldset><legend>{t("Thông tin nhận chuyển khoản")}</legend>
         <label>{t("Mã BIN ngân hàng (6 số)")}<input name="bank" inputMode="numeric" pattern="[0-9]{6}" defaultValue={editing?.bankAccount?.bank}/></label>
         <label>{t("Số tài khoản")}<input name="account" inputMode="numeric" pattern="[0-9]{4,30}" defaultValue={editing?.bankAccount?.account}/></label>

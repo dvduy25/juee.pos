@@ -9,14 +9,17 @@ import type { BranchLocation } from '@/types/business';
 
 const BranchPinMap = dynamic(() => import('./branch-pin-map'), { ssr: false });
 
-export function readBranchLocation(form: FormData): BranchLocation {
+export function readBranchLocation(form: FormData, optional = false): BranchLocation | undefined {
   const latitude = form.get('latitude');
   const longitude = form.get('longitude');
+  if (optional && !latitude && !longitude) return undefined;
   if (!latitude || !longitude) throw new Error('Hãy nhập cả vĩ độ và kinh độ của chi nhánh.');
   return { latitude: Number(latitude), longitude: Number(longitude), radiusMeters: Number(form.get('radiusMeters')) };
 }
 
-export function BranchLocationFields({ location, onLocating }: { location?: BranchLocation; onLocating: (pending: boolean) => void }) {
+export function BranchLocationFields({ location, onLocating, required = true }: {
+  location?: BranchLocation; onLocating: (pending: boolean) => void; required?: boolean;
+}) {
   const { t } = useLanguage();
   const [latitude, setLatitude] = useState(location?.latitude.toString() ?? '');
   const [longitude, setLongitude] = useState(location?.longitude.toString() ?? '');
@@ -74,11 +77,11 @@ export function BranchLocationFields({ location, onLocating }: { location?: Bran
     {error && <p className="error" role="alert">{t(error)}</p>}
     {mapOpen && <BranchPinMap pin={mapPin} radius={Number.isInteger(meters) && meters >= 20 && meters <= 2000 ? meters : 0} onChoose={choosePin}/>}
     <div className="form-grid form-grid-business">
-      <label>{t("Vĩ độ")}<input name="latitude" type="number" step="any" min={-90} max={90} required readOnly={pending}
+      <label>{t("Vĩ độ")}<input name="latitude" type="number" step="any" min={-90} max={90} required={required || !!longitude} readOnly={pending}
         value={latitude} onPaste={pasteCoordinates} onChange={event => { setLatitude(event.target.value); setMapOpen(false); setAccuracy(undefined); setError(''); }}/></label>
-      <label>{t("Kinh độ")}<input name="longitude" type="number" step="any" min={-180} max={180} required readOnly={pending}
+      <label>{t("Kinh độ")}<input name="longitude" type="number" step="any" min={-180} max={180} required={required || !!latitude} readOnly={pending}
         value={longitude} onPaste={pasteCoordinates} onChange={event => { setLongitude(event.target.value); setMapOpen(false); setAccuracy(undefined); setError(''); }}/></label>
-      <label>{t("Bán kính (m)")}<input name="radiusMeters" type="number" min={20} max={2000} step={1} required
+      <label>{t("Bán kính (m)")}<input name="radiusMeters" type="number" min={20} max={2000} step={1} required={required || !!(latitude && longitude)}
         value={radius} onChange={event => setRadius(event.target.value)}/></label>
     </div>
     <small className="muted">{t('Bạn có thể dán cả cặp tọa độ từ bản đồ vào ô Vĩ độ hoặc Kinh độ.')}</small>

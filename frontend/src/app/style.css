@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: Inter;
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--surface);
@@ -888,6 +896,9 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .table-preview-grid :is(.table-serving, .table-payment, .table-billed) { background: var(--tint); color: var(--accent); }
 .restaurant-kitchen-preview .button { margin-top: 14px; }
 .branch-onboarding + .branch-settings { margin-top: 15px; }
+.branch-settings :is(h2, .list-row > div:first-child) { min-width: 0; overflow-wrap: anywhere; }
+.branch-settings .actions { max-width: 100%; min-width: 0; flex-wrap: wrap; }
+.branch-settings form { grid-template-columns: minmax(0, 1fr); }
 .branch-models { display: grid; gap: 9px; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 0; padding: 0; }
 .branch-models legend { margin-bottom: 8px; font-size: 13px; font-weight: 650; }
 .branch-model { position: relative; border: 1px solid var(--line); padding: 13px; border-radius: 12px; cursor: pointer; }
