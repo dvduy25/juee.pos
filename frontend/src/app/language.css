@@ -20,3 +20,8 @@
   .desk-account .language-switch { min-width: 34px; padding-inline: 5px; }
   .desk-account .language-switch svg { display: none; }
 }
+
+@media (max-width: 360px) {
+  .access-header:has(.access-logout) .access-header-tools { flex-wrap: wrap; justify-content: end; }
+  .access-header:has(.access-logout) .language-switch svg { display: none; }
+}

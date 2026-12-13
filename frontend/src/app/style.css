@@ -560,7 +560,7 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .customer-alert > svg { flex: none; color: var(--accent); }
 .customer-alert a { color: var(--accent); font-weight: 700; }
 .customer-alert > .icon { margin-inline-start: auto; flex: none; }
-.desk-avatar { display: grid; place-items: center; flex: 0 0 29px; height: 29px; border-radius: 50%;
+.desk-avatar { display: grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 50%;
   background: var(--tint); color: var(--accent); font-weight: 710; }
 .desk-icon { display: inline-grid; place-items: center; border-radius: 7px; width: 36px; height: 36px; background: none; color: var(--muted); }
 .desk-icon:hover { background: var(--tint); color: var(--accent); }
@@ -605,6 +605,11 @@ th { color: var(--muted); white-space: nowrap; font-weight: 650; background: var
 .desk-drawer[open] { display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; margin: 0;
   width: min(295px, 86vw); height: 100dvh; max-height: none; overflow: auto; }
 .desk-drawer header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.desk-drawer-picker .branch-picker-selects { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); }
+.desk-drawer-picker .branch-picker-selects label {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.desk-drawer-picker .branch-picker-selects select { min-height: 36px; font-size: 16px; }
 .desk-drawer::backdrop { background: #18223075; }
 .company-entity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .company-item { overflow-wrap: anywhere; }
@@ -1211,15 +1216,11 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
   .desk-frame { grid-template-columns: minmax(0, 1fr); }
   .desk-sidebar { display: none; }
   .desk-menu-toggle { display: inline-grid; flex: 0 0 36px; margin-inline-start: -5px; }
+  .desk-top .branch-picker-selects { display: none; }
   .restaurant-status-grid { grid-template-columns: 1fr; }
 }
 @media(max-width: 680px) {
   .desk-top { gap: 6px; }
-  .desk-frame:has(.branch-picker-selects) { --header-height: 108px; }
-  .desk-top:has(.branch-picker-selects) { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; }
-  .desk-top:has(.branch-picker-selects) .desk-where { grid-row: 1; grid-column: 1 / -1; }
-  .desk-top:has(.branch-picker-selects) .desk-menu-toggle { grid-row: 2; grid-column: 1; }
-  .desk-top:has(.branch-picker-selects) .desk-account { grid-row: 2; grid-column: 3; }
   .desk-username, .desk-where > svg { display: none; }
   .desk-account { gap: 2px; }
   .desk-account > .desk-icon:not(.work-mode-toggle) { width: 30px; }
@@ -1227,7 +1228,6 @@ a.table-card:hover, button.table-card:is(:hover, [aria-pressed="true"]) { border
   .desk-profile-trigger > svg { display: none; }
   .desk-where { font-size: 13px; }
   .desk-where small { font-size: 11px; }
-  .branch-picker-selects { grid-auto-columns: minmax(0, 1fr); }
   .branch-models { grid-template-columns: 1fr; }
   .pos-desk .product-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
   .desk-recent-order { grid-template-columns: minmax(0, 1fr) auto; }

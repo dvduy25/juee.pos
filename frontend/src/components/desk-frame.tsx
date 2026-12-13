@@ -92,6 +92,7 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
     <dialog className="desk-drawer" ref={drawer} aria-label={area}
       onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
       <header>{brand}<button type="button" className="desk-icon" aria-label={t("Đóng điều hướng")} onClick={() => drawer.current?.close()}><X size={21}/></button></header>
+      {picker && <div className="desk-drawer-picker" onChange={() => drawer.current?.close()}>{picker}</div>}
       <nav aria-label={area} onClick={event => { if (event.target instanceof Element && event.target.closest('a')) drawer.current?.close(); }}>{navigation}</nav>
       {footer}
     </dialog>
