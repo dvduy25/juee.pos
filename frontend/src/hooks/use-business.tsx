@@ -9,6 +9,7 @@ import { api, requestKey } from '@/services/api-client';
 export type CompanySelection = { businesses: Membership[]; selectBusiness: (id: string) => void; selectBranch: (id: string, destination?: string) => void };
 export const BusinessContext = createContext<{ tenantId: string; branch: Branch; branches: Branch[]; membership: Membership; role: string;
   root: string; mode: WorkspaceMode; staffMode: boolean; active: boolean;
+  previewAlert?: () => void;
   company?: CompanySelection & { membership: Membership; createBusiness?: () => void } } | null>(null);
 export function useBusiness() {
   const value = useContext(BusinessContext);

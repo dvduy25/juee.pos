@@ -2,14 +2,39 @@ import { Controller, Get, Header, Headers, Param, Query, Req, Res } from '@nestj
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { Types } from 'mongoose';
-import { access, assertRestaurantMode } from '../middleware/business-access';
+import { access, allows, assertRestaurantMode } from '../middleware/business-access';
 import { mongoId } from '../utils/db';
 import { objectId, read } from '../validators/common';
-import { BookingRequest, OutboxEvent } from '../models';
+import { BookingRequest, FacilityMember, KitchenTicket, Order, OutboxEvent, Shift, TableSession, WarehouseItem, memberBranchModes, tableBranchModes } from '../models';
 import { scopedRoute } from '../routes/branch';
+import { expiringMemberships, facilityToday, shiftDays } from '../services/membership-plans';
+import { stockAlertFilters } from '../services/stock-lots';
 
 @Controller(scopedRoute)
 export class RealtimeController {
+  @Get('daily-tasks')
+  @Header('Cache-Control', 'no-store')
+  async tasks(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }) {
+    const { scope, branch, membership: { role } } = await access(req, route.tenantId, route.branchId, 'tasks.read');
+    const tables = tableBranchModes.includes(branch.mode);
+    const today = facilityToday();
+    const stock = stockAlertFilters(today, shiftDays(today, 7));
+    const tasks = {
+      bookings: allows(role, 'bookings.serve') ? BookingRequest.countDocuments({ ...scope, status: 'PENDING' }) : undefined,
+      qr: tables && allows(role, 'tables.serve') ? Order.countDocuments({ ...scope, source: 'QR', status: 'PLACED', billId: null }) : undefined,
+      checkout: tables && allows(role, 'tables.serve') ? TableSession.countDocuments({ ...scope, status: 'OPEN', takeaway: { $ne: true },
+        paymentRequestedAt: { $type: 'date' }, checkoutBillId: null }) : undefined,
+      kitchen: tables && allows(role, 'kitchen.serve') ? KitchenTicket.countDocuments({ ...scope, 'items.status': { $in: ['NEW', 'COOKING', 'READY'] } }) : undefined,
+      stockLow: allows(role, 'warehouse.read') ? WarehouseItem.countDocuments({ ...scope, ...stock.LOW }) : undefined,
+      stockExpiry: allows(role, 'warehouse.read') ? WarehouseItem.countDocuments({ ...scope, ...stock.SOON }) : undefined,
+      members: memberBranchModes.includes(branch.mode) && allows(role, 'members.read') ?
+        FacilityMember.countDocuments({ ...scope, ...expiringMemberships(today) }) : undefined,
+      shift: allows(role, 'registers.manage') ? Shift.countDocuments({ ...scope, status: 'CLOSED', cashDifference: { $exists: true, $nin: [null, 0] },
+        confirmedAt: null }) : undefined,
+    };
+    return Object.fromEntries(await Promise.all(Object.entries(tasks).map(async ([kind, pending]) => [kind, await pending])));
+  }
+
   @Get('customer-activity')
   @Header('Cache-Control', 'no-store')
   async customerActivity(@Req() req: Request, @Param() route: { tenantId: string; branchId: string }, @Query('view') rawView?: string,

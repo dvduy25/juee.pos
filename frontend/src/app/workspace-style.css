@@ -16,18 +16,30 @@
     --backdrop: #050a15ad;
   }
 
+  @supports not (color: color-mix(in srgb, black 10%, white)) {
+    :is(.desk-frame, .auth, .landing, .member-kiosk-page), :is(.desk-frame, .auth).dark {
+      --workspace-wash: var(--surface);
+      --workspace-edge: var(--line);
+      --focus-shadow: var(--floating-shadow);
+      --button-end: var(--accent);
+    }
+  }
+
   /* Shell and navigation */
   .desk-workspace {
     background: radial-gradient(ellipse at 88% 0%, var(--workspace-wash), transparent 43rem), var(--surface);
   }
 
-  :is(.desk-sidebar, .desk-drawer) {
-    background: linear-gradient(166deg, color-mix(in srgb, var(--accent) 5%, var(--panel)), var(--panel) 21rem);
+  .desk-sidebar {
+    background-image: linear-gradient(166deg, color-mix(in srgb, var(--accent) 5%, var(--panel)), var(--panel) 21rem);
   }
 
   .desk-top {
-    background: color-mix(in srgb, var(--panel) 93%, var(--workspace-wash));
     box-shadow: 0 2px 9px #1d2e5510;
+  }
+
+  @supports (color: color-mix(in srgb, black 10%, white)) {
+    .desk-top { background-color: color-mix(in srgb, var(--panel) 93%, var(--workspace-wash)); }
   }
 
   .desk-brand > span {
@@ -40,7 +52,7 @@
   .desk-nav-group a { position: relative; border: 1px solid transparent; border-radius: 8px; min-height: 39px; }
   .desk-nav-group a[aria-current="page"] {
     border-color: var(--workspace-edge);
-    background: linear-gradient(120deg, var(--tint), color-mix(in srgb, var(--accent) 4%, var(--panel)));
+    background-image: linear-gradient(120deg, var(--tint), color-mix(in srgb, var(--accent) 4%, var(--panel)));
   }
 
   .desk-nav-group a[aria-current="page"]::before {
@@ -190,18 +202,18 @@
 }
 
 @keyframes workspace-enter {
-  from { opacity: .78; translate: 0 6px; }
-  to { opacity: 1; translate: 0 0; }
+  from { opacity: .78; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes workspace-dialog-in {
-  from { opacity: .6; translate: 0 9px; scale: .986; }
-  to { opacity: 1; translate: 0 0; scale: 1; }
+  from { opacity: .6; transform: translateY(9px) scale(.986); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes workspace-drawer-in {
-  from { translate: -100% 0; }
-  to { translate: 0 0; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
 }
 
 @keyframes workspace-backdrop-in {

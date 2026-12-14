@@ -1,6 +1,7 @@
 'use client';
 
 import { useLanguage } from '@/i18n/language';
+import { useSearchParams } from 'next/navigation';
 import { CategoryOptions } from '@/components/service-categories';
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -216,14 +217,15 @@ export function MemberDirectory({ management = false }: { management?: boolean }
   const { role } = useBusiness();
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
+  const expiring = useSearchParams().get('expiring') === '1';
+  const [status, setStatus] = useState(expiring ? 'SOON' : '');
   const [detailsId, setDetailsId] = useState<string>();
   const [editId, setEditId] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Member>();
   const [notice, setNotice] = useState('');
   const canEdit = editable(role) && (role !== 'OWNER' || management);
-  const members = useData<MemberList>(`/members?page=${page}&q=${encodeURIComponent(q)}${status ? `&status=${status}` : ''}`, 10000);
+  const members = useData<MemberList>(`/members?page=${page}&q=${encodeURIComponent(q)}${status === 'SOON' ? '&expiring=1' : status ? `&status=${status}` : ''}`, 10000);
   const profile = useData<Member>(`/members/${editId}`, 10000, canEdit && !!editId);
   const edit = profile.data ?? members.data?.members.find(member => member.id === editId);
   return <div className={canEdit && edit ? 'service-split' : ''}><Panel title={t("Danh sách hội viên")} action={<div className="actions service-tools">
@@ -238,6 +240,7 @@ export function MemberDirectory({ management = false }: { management?: boolean }
     </div>}>
     <label>{t("Trạng thái gói")}<select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
       <option value="">{t("Tất cả trạng thái")}</option>
+      <option value="SOON">{t('Sắp hết gói trong 7 ngày')}</option>
       {Object.entries(statusLabels).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
     </select></label>
     {notice && <p className="success" role="status">{notice}</p>}

@@ -7,6 +7,7 @@ import { found } from '../utils/db';
 import { label, objectId, vnd } from '../validators/common';
 import { roundedMoney } from './retail';
 import { recordWarehouseMovement, warehouseExpiry, warehouseQuantity } from './warehouse';
+import { cashierShift } from './register-shifts';
 
 export const purchaseHeader = z.object({ supplier: label, reference: label.optional(), method: z.enum(recordedPaymentMethods) }).strict();
 export const purchaseLine = z.object({
@@ -31,7 +32,8 @@ export async function savePurchase(scope: Scope, actorId: string, input: z.outpu
   const taxAmount = lines.reduce((sum, line) => sum + line.taxAmount, 0);
   const totalAmount = subtotal + taxAmount;
   if (!Number.isSafeInteger(totalAmount)) throw new ConflictException('Tổng giá trị phiếu nhập vượt giới hạn.');
-  const receipt = await PurchaseReceipt.insertOne({ ...scope, actorId, ...input, lines, subtotal, taxAmount, totalAmount }, { session });
+  const shift = input.method === 'CASH' ? await cashierShift(scope, actorId, session) : null;
+  const receipt = await PurchaseReceipt.insertOne({ ...scope, actorId, ...input, lines, subtotal, taxAmount, totalAmount, shiftId: shift?._id }, { session });
   for (const line of lines) {
     const item = byId.get(String(line.itemId))!;
     await recordWarehouseMovement(scope, item, { operation: 'RECEIPT', quantity: line.quantity,

@@ -1,5 +1,6 @@
 let accessToken = '';
 let refreshPending: Promise<boolean> | undefined;
+const localServiceError = 'API Super Admin trên máy chưa phản hồi. Mở cả trang và API bằng lệnh npm run dev:admin rồi thử lại.';
 
 export function setToken(value: string) {
   accessToken = value;
@@ -7,7 +8,7 @@ export function setToken(value: string) {
 
 export async function restore() {
   if (!refreshPending) {
-    refreshPending = fetch('/api/v1/admin-auth/refresh', { method: 'POST', credentials: 'same-origin' })
+    refreshPending = localFetch('/api/v1/admin-auth/refresh', { method: 'POST', credentials: 'same-origin' })
       .then(async response => {
         if (response.status === 401) {
           accessToken = '';
@@ -25,8 +26,16 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly retryAfterSeconds?: number) { super(message); }
 }
 
+async function localFetch(url: string, options: RequestInit) {
+  try { return await fetch(url, options); }
+  catch { throw new ApiError(503, localServiceError); }
+}
+
 async function responseError(response: Response) {
   const result = await response.json().catch(() => null);
+  if ([502, 504].includes(response.status) || (response.status >= 500 && !result)) {
+    return new ApiError(response.status, localServiceError);
+  }
   const message = Array.isArray(result?.message) ? result.message.join(', ') :
     typeof result?.message === 'string' ? result.message : '';
   if (response.status === 413 && message === 'File too large') return new ApiError(413, 'Tệp ảnh vượt quá 4 MB.');
@@ -45,7 +54,7 @@ async function responseError(response: Response) {
 
 async function requestApi(path: string, method: string, data?: unknown, extraHeaders?: Record<string, string>) {
   const multipart = data instanceof FormData;
-  const request = () => fetch('/api/v1' + path, {
+  const request = () => localFetch('/api/v1' + path, {
     method, credentials: 'same-origin', cache: 'no-store',
     headers: { ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(data === undefined || multipart ? {} : { 'Content-Type': 'application/json' }), ...extraHeaders },

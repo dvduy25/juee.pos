@@ -68,3 +68,8 @@ export function membershipStatusExpression(today: string) {
     { case: { $eq: [expiry, ''] }, then: 'NO_PLAN' },
   ], default: 'ACTIVE' } };
 }
+
+export function expiringMemberships(today: string) {
+  return { $expr: { $and: [{ $eq: [membershipStatusExpression(today), 'ACTIVE'] },
+    { $lte: [{ $ifNull: ['$enrollment.expiresOn', '$expiresOn', '9999-12-31'] }, shiftDays(today, 7)] }] } };
+}

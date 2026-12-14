@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { canAdmin, hasBranchAccess, canManageBranches } from '../src/middleware/policy.ts';
-import { adminWebOrigin, authenticateToken, sessionIssuer } from '../src/middleware/auth';
+import { adminWebOrigin, authenticateToken, localAdminOrigins, sessionIssuer } from '../src/middleware/auth';
 import { allows } from '../src/middleware/business-access';
 import { loginRoles } from '../src/models';
 
@@ -25,7 +25,10 @@ test('admin and customer tokens are rejected by the opposite session surface', a
     await assert.rejects(authenticateToken(customer, { surface: 'admin' }), { name: 'UnauthorizedException' });
     await assert.rejects(authenticateToken(admin), { name: 'UnauthorizedException' });
     assert.equal(adminWebOrigin({ NODE_ENV: 'production' }), undefined);
-    assert.equal(adminWebOrigin({ NODE_ENV: 'development' }), 'http://127.0.0.1:3002');
+    assert.equal(adminWebOrigin({ NODE_ENV: 'development' }), undefined);
+    assert.equal(adminWebOrigin({ JUEE_ADMIN_LOCAL: 'true' }), 'http://127.0.0.1:3002');
+    assert.deepEqual(localAdminOrigins('http://localhost:3002'), ['http://127.0.0.1:3002', 'http://localhost:3002']);
+    assert.throws(() => localAdminOrigins('https://admin.example.com'));
   } finally {
     if (previous === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = previous;

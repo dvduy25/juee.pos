@@ -1,10 +1,10 @@
 import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { authenticate, verifyOrigin } from '../middleware/auth';
-import { found, mongoId } from '../utils/db';
+import { found, isDuplicate, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
 import { Branch, HotelBooking, Membership, Plan, SaaSInvoice, Subscription, SystemNotification, TableSession, Tenant, UserSession, branchModes, loginRoles, tableBranchModes } from '../models';
@@ -16,6 +16,7 @@ import { branchLocation } from '../validators/order-location';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { ownerPerformance } from '../services/owner-performance';
 import { bookingSlug, withUniqueBookingSlug } from '../services/booking-address';
+import { demoNames, seedDemo } from '../services/store-demo';
 
 const branchSchema = z.object({
   name: label, mode: z.enum(branchModes),
@@ -23,12 +24,20 @@ const branchSchema = z.object({
   bankAccount: z.object({ bank: z.string().regex(/^\d{6}$/), account: z.string().regex(/^\d{4,30}$/), holder: label }).strict().optional(),
 }).strict();
 const branchChanges = branchSchema.partial().extend({ bankAccount: branchSchema.shape.bankAccount.nullable() }).refine(input => Object.keys(input).length > 0);
+const branchSetupSchema = process.env.JUEE_LOCAL_DESKTOP === 'true' ? branchSchema.partial({ location: true }) : branchSchema;
 const branchFields = 'name tenantId mode createdAt bankAccount location';
 const planCode = z.string().regex(/^[A-Z][A-Z0-9_]{1,29}$/);
 const tenantInput = z.object({
-  name: label, branch: branchSchema,
+  name: label, branch: branchSetupSchema,
   subscription: z.enum(['FREE', 'PAID']).optional(), planCode: planCode.optional(),
 }).strict();
+
+async function freePlanRevision(session: ClientSession) {
+  const plan = await Plan.findOne({ code: freePlanCode }).select('_id').session(session).orFail();
+  const [revision] = await revisions(plan._id, session);
+  if (!revision) throw new ConflictException('Cấu hình dịch vụ miễn phí chưa sẵn sàng.');
+  return revision._id;
+}
 
 @Controller('tenants')
 export class TenantsController {
@@ -39,7 +48,7 @@ export class TenantsController {
       ...(staffMode ? { tenantId: staffMode.tenantId } : {}) }).lean();
     const ids = memberships.map(item => item.tenantId);
     const [tenants, subscriptions, branches] = await Promise.all([
-      Tenant.find({ _id: { $in: ids }, locked: { $ne: true } }).select('name').sort('name _id').lean(),
+      Tenant.find({ _id: { $in: ids }, locked: { $ne: true } }).select('name demoMode').sort('name _id').lean(),
       Subscription.find({ tenantId: { $in: ids } }).select('tenantId status').lean(),
       Branch.find({ tenantId: { $in: memberships.filter(item => item.role === 'MANAGER' && !staffMode).map(item => item.tenantId) } })
         .select('tenantId').lean(),
@@ -76,18 +85,49 @@ export class TenantsController {
     const tenantId = new Types.ObjectId();
     return withUniqueBookingSlug(useSuffix => transaction(async session => {
       const { id: sessionId, userId } = await authenticate(req, { management: true, session });
-      const plan = await Plan.findOne({ code: freePlanCode }).select('_id').session(session).orFail();
-      const [revision] = await revisions(plan._id, session);
-      if (!revision) throw new ConflictException('Cấu hình dịch vụ miễn phí chưa sẵn sàng.');
+      const planVersionId = await freePlanRevision(session);
       const tenant = await new Tenant({
         _id: tenantId, name: input.name, bookingSlug: bookingSlug(input.name, 'cua-hang', useSuffix ? tenantId : undefined),
       }).save({ session });
       await Membership.insertOne({ tenantId, userId, role: 'OWNER', branchIds: [] }, { session });
       const branch = await Branch.insertOne({ tenantId, ...input.branch, bookingSlug: bookingSlug(input.branch.name, 'chi-nhanh') }, { session });
-      await Subscription.insertOne({ tenantId, planVersionId: revision._id, status: 'ACTIVE' }, { session });
+      await Subscription.insertOne({ tenantId, planVersionId, status: 'ACTIVE' }, { session });
       await UserSession.updateOne({ _id: sessionId }, { $set: { selectedBranch: { tenantId, branchId: branch._id } } }, { session });
       return { _id: tenantId, name: tenant.name, createdAt: tenant.createdAt, bookingSlug: tenant.bookingSlug, branches: [branch.toObject()] };
     }));
+  }
+
+  @Post('demo')
+  async demo(@Req() req: Request, @Body() body: unknown) {
+    verifyOrigin(req);
+    const { mode } = read(z.object({ mode: z.enum(branchModes) }).strict(), body);
+    const create = () => transaction(async session => {
+      const { id: sessionId, userId } = await authenticate(req, { management: true, session });
+      const existing = await Tenant.findOne({ demoOwnerId: userId, demoMode: mode }).select('locked').session(session).lean();
+      if (existing?.locked) throw new ForbiddenException('Cửa hàng mẫu này đang tạm ngừng truy cập.');
+      let tenantId = existing?._id;
+      let branchId = tenantId ? (await Branch.findOne({ tenantId }).select('_id').sort('createdAt _id').session(session).lean())?._id : undefined;
+      if (!tenantId) {
+        tenantId = new Types.ObjectId();
+        const planVersionId = await freePlanRevision(session);
+        await new Tenant({ _id: tenantId, name: demoNames[mode], demoOwnerId: userId, demoMode: mode,
+          bookingSlug: bookingSlug(demoNames[mode], 'cua-hang-mau', tenantId) }).save({ session });
+        await Membership.insertOne({ tenantId, userId, role: 'OWNER', branchIds: [] }, { session });
+        const branch = await Branch.insertOne({ tenantId, name: 'Chi nhánh mẫu', mode, bookingSlug: 'chi-nhanh-mau',
+          ...(tableBranchModes.includes(mode) && { tableQrOrdering: true, tableQrRequiresApproval: true }) }, { session });
+        branchId = branch._id;
+        await Subscription.insertOne({ tenantId, planVersionId, status: 'ACTIVE' }, { session });
+        await seedDemo({ tenantId, branchId }, mode, userId, session);
+      }
+      const selected = { tenantId, branchId: found(branchId) };
+      await UserSession.updateOne({ _id: sessionId }, { $set: { selectedBranch: selected } }, { session });
+      return selected;
+    });
+    try { return await create(); }
+    catch (cause) {
+      if (!isDuplicate(cause) || (cause as { keyPattern?: Record<string, number> }).keyPattern?.demoOwnerId !== 1) throw cause;
+      return create();
+    }
   }
 
   @Get(':id')
@@ -126,7 +166,7 @@ export class TenantsController {
   @Post(':id/branches')
   async createBranch(@Req() req: Request, @Param('id') rawId: string, @Body() body: unknown) {
     const tenantId = read(objectId, rawId);
-    const input = read(branchSchema, body);
+    const input = read(branchSetupSchema, body);
     const branchId = new Types.ObjectId();
     return withUniqueBookingSlug(useSuffix => transaction(async session => {
       const { userId } = await authenticate(req, { management: true, session });

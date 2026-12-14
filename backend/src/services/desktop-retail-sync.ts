@@ -1,20 +1,19 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import mongoose, { Types, type ClientSession } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import type { Scope } from '../middleware/business-access';
 import { logChange, recordEvent } from '../middleware/business-access';
-import { Bill, Branch, Customer, Membership, Order, Payment, Product, ProductVariant, Tenant, WarehouseItem, retailBranchModes } from '../models';
+import { Bill, Branch, Customer, Membership, Order, Payment, Product, ProductVariant, Tenant, WarehouseItem, retailBranchModes, tableBranchModes } from '../models';
 import { objectId } from '../validators/common';
 import { localDesktop } from './desktop-mode';
 import { requireBusinessAvailable } from './tenants';
 import { recordWarehouseMovement, warehouseSaleNote } from './warehouse';
+import { appendSale, enableSaleScopes, pendingSales, saleCursors, saleEntriesAfter, saleScopeActive, saleScopeId,
+  type SaleChannel, type SyncScope } from './desktop-sales-journal';
 
 const money = z.number().int().nonnegative().safe();
 const short = z.string().max(500);
-const scopeFields = { tenantId: objectId, branchId: objectId };
-export const syncScope = z.object(scopeFields).strict();
-export type SyncScope = z.infer<typeof syncScope>;
 const lot = z.object({ itemId: objectId, quantity: money.positive(), expiresOn: z.string().date().nullable().optional() }).strict();
 const line = z.object({
   id: objectId, productId: objectId, variantId: objectId, warehouseItemId: objectId.optional(),
@@ -42,51 +41,33 @@ export const retailSale = z.object({
 }, 'Tổng tiền giao dịch không khớp.');
 
 export type RetailSale = z.infer<typeof retailSale>;
-export const syncPosition = z.number().int().nonnegative().safe();
-export const syncPageSize = 8;
-type Entry = { _id: string; position: number; sale: RetailSale };
-type Sequence = { _id: string; position: number };
-type Cursor = { _id: string; pushed?: number; pulled?: number };
-
-const database = () => mongoose.connection.db!;
-const sequence = () => database().collection<Sequence>('DesktopRetailSequence');
-const salesLog = () => database().collection<Entry>('DesktopRetailSales');
-export const retailSyncCursors = () => database().collection<Cursor>('DesktopRetailCursor');
-const scopedId = (scope: SyncScope) => scope.tenantId + '/' + scope.branchId;
-const logId = (scope: SyncScope, position: number) => scopedId(scope) + '/' + String(position).padStart(16, '0');
+export { syncPageSize, syncPosition, syncScope, type SyncScope } from './desktop-sales-journal';
+export const retailCursorId = (scope: SyncScope) => saleScopeId(scope);
+export const retailSyncCursors = saleCursors;
+export const pendingRetailSales = pendingSales;
 
 export function bsonScope(scope: SyncScope): Scope {
   return { tenantId: new Types.ObjectId(scope.tenantId), branchId: new Types.ObjectId(scope.branchId) };
 }
 
-function syncScopeIds(scope: Scope): SyncScope {
+export function syncScopeIds(scope: Scope): SyncScope {
   return { tenantId: String(scope.tenantId), branchId: String(scope.branchId) };
 }
 
-export async function appendRetailSale(scope: SyncScope, sale: RetailSale, session: ClientSession) {
-  const counter = await sequence().findOneAndUpdate({ _id: scopedId(scope) }, { $inc: { position: 1 } },
-    { upsert: true, returnDocument: 'after', session });
-  const position = counter!.position;
-  await salesLog().insertOne({ _id: logId(scope, position), position, sale }, { session, ignoreUndefined: true });
+export function appendRetailSale(scope: SyncScope, sale: RetailSale, session: ClientSession) {
+  return appendSale(saleScopeId(scope), sale, session);
 }
 
-export async function retailSalesAfter(scope: SyncScope, after: number) {
-  const docs = await salesLog().find({ _id: { $gt: logId(scope, after), $lte: logId(scope, Number.MAX_SAFE_INTEGER) } })
-    .sort({ _id: 1 }).limit(syncPageSize).toArray();
-  return docs.map(({ position, sale }) => ({ position, sale }));
-}
-
-export async function pendingRetailSales() {
-  const heads = await sequence().find({}).toArray();
-  const cursors = new Map((await retailSyncCursors().find({}).toArray()).map(item => [item._id, item.pushed ?? 0]));
-  return heads.reduce((total, item) => total + Math.max(0, item.position - (cursors.get(item._id) ?? 0)), 0);
+export function retailSalesAfter(scope: SyncScope, after: number) {
+  return saleEntriesAfter<RetailSale>(saleScopeId(scope), after);
 }
 
 export async function recordRetailCheckout(scope: Scope, bill: InstanceType<typeof Bill>, payment: InstanceType<typeof Payment>, session: ClientSession) {
   if (!bill.retail || bill.tableSessionId || bill.status !== 'PAID' || bill.orderIds.length !== 1 ||
       payment.method !== 'CASH' || payment.amount !== bill.totalAmount) return;
   const ids = syncScopeIds(scope);
-  if (!localDesktop && !await sequence().findOne({ _id: scopedId(ids) }, { session })) return;
+  if (!localDesktop && !await saleScopeActive(saleScopeId(ids), session)) return;
+  if (localDesktop && await Tenant.exists({ _id: scope.tenantId, demoMode: { $ne: null } }).session(session)) return;
   const order = await Order.findOne({ ...scope, _id: bill.orderIds[0], status: 'COMPLETED', retail: true, source: 'POS', tableSessionId: null })
     .session(session).lean();
   if (!order?.createdAt || !bill.createdAt || !payment.paidAt) return;
@@ -108,27 +89,26 @@ export async function recordRetailCheckout(scope: Scope, bill: InstanceType<type
   if (parsed.success && payment.amount === parsed.data.totalAmount) await appendRetailSale(ids, parsed.data, session);
 }
 
-export async function activateRetailScopes(scopes: SyncScope[]) {
-  if (!scopes.length) return;
-  await sequence().bulkWrite(scopes.map(scope => ({ updateOne: {
-    filter: { _id: scopedId(scope) }, update: { $setOnInsert: { position: 0 } }, upsert: true,
-  } })));
+export function activateRetailScopes(scopes: SyncScope[]) {
+  return enableSaleScopes(scopes.map(scope => saleScopeId(scope)));
 }
 
-export async function ownedRetailScopes(ownerId: string) {
+const syncModes = { retail: retailBranchModes, restaurant: tableBranchModes };
+
+export async function ownedRetailScopes(ownerId: string, channel: SaleChannel = 'retail') {
   const memberships = await Membership.find({ userId: ownerId, role: 'OWNER', disabled: { $ne: true }, archivedAt: null }).select('tenantId').lean();
-  const stores = await Tenant.find({ _id: { $in: memberships.map(item => item.tenantId) }, locked: { $ne: true } }).select('_id').lean();
-  const branches = await Branch.find({ tenantId: { $in: stores.map(item => item._id) }, mode: { $in: retailBranchModes } })
+  const stores = await Tenant.find({ _id: { $in: memberships.map(item => item.tenantId) }, locked: { $ne: true }, demoMode: null }).select('_id').lean();
+  const branches = await Branch.find({ tenantId: { $in: stores.map(item => item._id) }, mode: { $in: syncModes[channel] } })
     .select('tenantId').lean();
   return branches.map(item => ({ tenantId: String(item.tenantId), branchId: String(item._id) }));
 }
 
-export async function authorizeRetailScope(ownerId: string, ids: SyncScope, session?: ClientSession, write = !!session) {
+export async function authorizeRetailScope(ownerId: string, ids: SyncScope, session?: ClientSession, write = !!session, channel: SaleChannel = 'retail') {
   const scope = bsonScope(ids);
   const membership = await Membership.findOne({ tenantId: scope.tenantId, userId: ownerId, role: 'OWNER',
     disabled: { $ne: true }, archivedAt: null }).select('_id').session(session ?? null).lean();
-  const tenant = membership && await Tenant.exists({ _id: scope.tenantId, locked: { $ne: true } }).session(session ?? null);
-  const branch = tenant && await Branch.exists({ _id: scope.branchId, tenantId: scope.tenantId, mode: { $in: retailBranchModes } })
+  const tenant = membership && await Tenant.exists({ _id: scope.tenantId, locked: { $ne: true }, demoMode: null }).session(session ?? null);
+  const branch = tenant && await Branch.exists({ _id: scope.branchId, tenantId: scope.tenantId, mode: { $in: syncModes[channel] } })
     .session(session ?? null);
   if (!membership || !tenant || !branch) throw new ForbiddenException('Tài khoản không có quyền đồng bộ chi nhánh này.');
   await requireBusinessAvailable(scope.tenantId, session, write);
@@ -205,5 +185,3 @@ export async function receiveRetailSale(scope: Scope, actorId: string, sale: Ret
   await recordEvent(scope, 'payment.completed', new Types.ObjectId(sale.paymentId), session);
   return true;
 }
-
-export const retailCursorId = scopedId;

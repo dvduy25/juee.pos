@@ -62,10 +62,11 @@ export function AuthScene({ title, description, interactive = false, size, step,
   return <main ref={scene} className={dark ? 'access-page dark' : 'access-page'} data-size={size}>
     <AccessWater scene={scene} interactive={interactive}/>
     <header className="access-header" data-fullscreen-header>
-      <a href={homeHref} className="access-brand" aria-label={t("JUEE POS, về trang giới thiệu")}>
+      <a href={homeHref} className="access-brand" aria-label={t(homeHref === '/dashboard' ?
+        "JUEE POS, về quầy bán hàng" : "JUEE POS, về trang giới thiệu")}>
         <AccessMark/> JUEE POS
       </a>
-      <div className="access-header-tools" data-fullscreen-actions>
+      <div className="access-header-tools" data-fullscreen-actions data-header-action={headerAction ? '' : undefined}>
         <LanguageSwitch/>
         <button className="plain access-theme-toggle" type="button" aria-label={t("Giao diện tối")} aria-pressed={dark}
           title={t(dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối")} onClick={toggleTheme}>

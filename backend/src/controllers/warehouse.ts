@@ -10,7 +10,7 @@ import { idempotent } from '../services/sales';
 import { csvDate, csvFile } from '../services/csv';
 import { latestWarehouseCount, recordWarehouseMovement, warehouseCorrectionNote, warehouseCountBasis, warehouseCountFilter,
   warehouseCountFilters, warehouseCountLots, warehouseExpiry, warehouseQuantity, warehouseRecipeNote } from '../services/warehouse';
-import { applyStockLotChanges, availableStock, stockLotChanges, stockLots } from '../services/stock-lots';
+import { applyStockLotChanges, availableStock, stockAlertFilters, stockLotChanges, stockLots } from '../services/stock-lots';
 import { facilityToday } from '../services/membership-plans';
 import { found, isDuplicate, localFilter } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
@@ -49,24 +49,13 @@ export class WarehouseController {
     const now = Date.now();
     const today = facilityToday(now);
     const soonUntil = facilityToday(now + 7 * 86400000);
-    const lots = { $ifNull: ['$lots', [{ expiresOn: { $ifNull: ['$expiresOn', null] }, quantity: '$onHand' }]] };
-    const available = { $sum: { $map: { input: lots, as: 'lot', in: { $cond: [{ $or: [
-      { $eq: [{ $ifNull: ['$$lot.expiresOn', null] }, null] }, { $gte: ['$$lot.expiresOn', today] },
-    ] }, '$$lot.quantity', 0] } } } };
-    const low = { $expr: { $and: [{ $gt: [available, 0] }, { $lte: [available, '$minimum'] }] } };
-    const empty = { $expr: { $eq: [available, 0] } };
-    const expires = (condition: object) => ({ $expr: { $gt: [{ $size: { $filter: { input: lots, as: 'lot', cond: { $and: [
-      { $gt: ['$$lot.quantity', 0] }, { $ne: [{ $ifNull: ['$$lot.expiresOn', null] }, null] }, condition,
-    ] } } } }, 0] } });
-    const soon = expires({ $and: [{ $gte: ['$$lot.expiresOn', today] }, { $lte: ['$$lot.expiresOn', soonUntil] }] });
-    const expired = expires({ $lt: ['$$lot.expiresOn', today] });
-    const filters = { LOW: low, EMPTY: empty, SOON: soon, EXPIRED: expired };
+    const filters = stockAlertFilters(today, soonUntil);
     const [items, total, lowStock, emptyStock, soonStock, expiredStock] = await Promise.all([
       WarehouseItem.find({ ...scope, ...(byCode ?? (search ? { $or: [{ name: search }, { code: search }, { barcode: search }, ...internalMatch] } : {})),
         ...(stock ? filters[stock] : {}) }).sort('name _id').skip((page - 1) * 50).limit(50).lean(),
-      WarehouseItem.countDocuments(scope), WarehouseItem.countDocuments({ ...scope, ...low }), WarehouseItem.countDocuments({ ...scope, ...empty }),
-      alerts ? WarehouseItem.countDocuments({ ...scope, ...soon }) : 0,
-      alerts ? WarehouseItem.countDocuments({ ...scope, ...expired }) : 0,
+      WarehouseItem.countDocuments(scope), WarehouseItem.countDocuments({ ...scope, ...filters.LOW }), WarehouseItem.countDocuments({ ...scope, ...filters.EMPTY }),
+      alerts ? WarehouseItem.countDocuments({ ...scope, ...filters.SOON }) : 0,
+      alerts ? WarehouseItem.countDocuments({ ...scope, ...filters.EXPIRED }) : 0,
     ]);
     return { items: items.map(item => ({ ...withWarehouseBarcode(item), lots: stockLots(item), available: availableStock(item, today) })),
       total, low: lowStock, empty: emptyStock, soon: soonStock, expired: expiredStock, today, soonUntil };

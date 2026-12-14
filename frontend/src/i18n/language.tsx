@@ -6,10 +6,12 @@ import { english } from './english';
 
 type Language = 'vi' | 'en';
 const storageKey = 'juee-language';
+const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
 const titles: Record<string, string> = {
   '/login': 'Đăng nhập',
   '/register': 'Đăng ký',
   '/register/google': 'Hoàn tất đăng ký Google',
+  '/register/zalo': 'Hoàn tất đăng ký Zalo',
   '/verify-email': 'Xác minh email',
   '/forgot-password': 'Quên mật khẩu',
   '/reset-password': 'Đặt lại mật khẩu',
@@ -91,7 +93,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, [language, pathname, t]);
 
-  return <LanguageContext.Provider value={{ language, setLanguage: selectLanguage, t, homeHref: language === 'en' ? '/en' : '/' }}>
+  return <LanguageContext.Provider value={{ language, setLanguage: selectLanguage, t,
+    homeHref: desktop ? '/dashboard' : language === 'en' ? '/en' : '/' }}>
     {children}
   </LanguageContext.Provider>;
 }

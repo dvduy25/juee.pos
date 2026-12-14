@@ -63,7 +63,8 @@ async function requestApi(path: string, method: string, data?: unknown, extraHea
     }
   }
   let response = await request();
-  const needsSession = /^\/tenants(\/|\?|$)/.test(path) || /^\/auth\/(me|sessions|change-password|set-initial-password|work-mode|branch-access)(\/|\?|$)/.test(path);
+  const needsSession = /^\/(tenants|desktop-backups)(\/|\?|$)/.test(path) ||
+    /^\/auth\/(me|sessions|change-password|set-initial-password|work-mode|branch-access)(\/|\?|$)/.test(path);
   if (response.status === 401 && needsSession && await restore()) response = await request();
   if (!response.ok) throw await responseError(response, inventoryAi);
   return response;

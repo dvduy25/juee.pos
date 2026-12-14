@@ -6,6 +6,7 @@ import type { ClientSession } from 'mongoose';
 import { objectId } from '../validators/common';
 import { PlatformGrant, User, UserSession } from '../models';
 import { canAdmin } from './policy';
+import { localDesktop } from '../services/desktop-mode';
 
 const jueeWeb = ['https://juee-pos-web.netlify.app', 'https://juee-pos-web.onrender.com'];
 
@@ -31,15 +32,28 @@ export function verifyOrigin(req: Request) {
 
 export type SessionSurface = 'customer' | 'admin';
 export const sessionIssuer = (surface: SessionSurface) => surface === 'admin' ? 'juee-pos-admin' : 'juee-pos';
-export const sessionSurfaceFilter = (surface: SessionSurface) => surface === 'admin' ? { surface } : { surface: { $in: ['customer' as const, null] } };
+export const sessionSurfaceFilter = (surface: SessionSurface) => surface === 'admin' ? { surface } : {
+  surface: { $in: ['customer' as const, null] }, ...(localDesktop && { desktopVerified: true }),
+};
 
 export function adminWebOrigin(env = process.env) {
-  return env.ADMIN_WEB_ORIGIN || (env.NODE_ENV === 'production' ? undefined : 'http://127.0.0.1:3002');
+  if (env.JUEE_ADMIN_LOCAL !== 'true') return;
+  return env.ADMIN_WEB_ORIGIN || 'http://127.0.0.1:3002';
 }
 
 export function verifyAdminOrigin(req: Request) {
   const origin = adminWebOrigin();
-  if (!origin || req.get('origin') !== origin) throw new ForbiddenException('Hãy đăng nhập từ địa chỉ quản trị.');
+  if (!origin || !localAdminOrigins(origin).includes(req.get('origin') ?? '')) {
+    throw new ForbiddenException('Hãy đăng nhập từ địa chỉ quản trị trên máy này.');
+  }
+}
+
+export function localAdminOrigins(origin: string) {
+  const url = URL.canParse(origin) ? new URL(origin) : undefined;
+  if (!url || url.origin !== origin || url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || !url.port) {
+    throw new Error('ADMIN_WEB_ORIGIN must use http://127.0.0.1 or http://localhost and a port');
+  }
+  return [`http://127.0.0.1:${url.port}`, `http://localhost:${url.port}`];
 }
 
 type AuthOptions = { management?: boolean; session?: ClientSession; surface?: SessionSurface };

@@ -22,6 +22,7 @@ type LayoutProps = WorkspaceLayoutProps & {
   workMode?: ReactNode;
   alertControl?: ReactNode;
   activityNotice?: ReactNode;
+  quickActions?: ReactNode;
   accountSecurityHref?: string;
 };
 

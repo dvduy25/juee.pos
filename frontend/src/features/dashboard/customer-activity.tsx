@@ -58,7 +58,7 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
   const [alert, setAlert] = useState<{ scope: string; events: Arrival[] }>();
 
   const unlockSound = useCallback(async (preview = false, allowCreate = true) => {
-    if (!preference.current || (!allowCreate && !audio.current)) return;
+    if ((!preview && !preference.current) || (!allowCreate && !audio.current)) return;
     try {
       const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Audio) throw new Error('Audio is unavailable');
@@ -67,7 +67,7 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
         setSoundReady(false);
         await context.resume();
       }
-      if (audio.current !== context || !preference.current) return;
+      if (audio.current !== context || (!preview && !preference.current)) return;
       if (context.state === 'running') {
         setSoundReady(true);
         setSoundError(false);
@@ -176,5 +176,5 @@ export function useCustomerActivity(root: string, view: View, enabled: boolean) 
       </div>;
     })}
   </div>;
-  return { control, notice, pendingBookings: query.data?.pendingBookings ?? 0 };
+  return { control, notice, preview: enabled ? () => void unlockSound(true) : undefined, pendingBookings: query.data?.pendingBookings ?? 0 };
 }

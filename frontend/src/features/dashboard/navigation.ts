@@ -1,4 +1,4 @@
-import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Clock3, Coffee, CreditCard, Dumbbell, History, IdCard, ImageIcon, Layers3, LayoutDashboard, LayoutGrid, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Waves } from 'lucide-react';
+import { BarChart3, BedDouble, Building2, CalendarDays, ChefHat, ClipboardList, Clock3, Coffee, CreditCard, Dumbbell, History, IdCard, ImageIcon, Layers3, LayoutDashboard, LayoutGrid, ListTodo, Package, ScanLine, Settings, ShoppingBag, ShoppingCart, Store, Tags, Ticket, Users, Utensils, Wallet, Waves } from 'lucide-react';
 import type { Branch, WorkspaceMode } from '@/types/business';
 import { usesMemberships, usesServiceCounter, usesTables } from '@/types/business';
 
@@ -13,6 +13,7 @@ export const roleNames: Record<string, string> = {
 
 export const navigation = {
   overview: { label: 'Tổng quan', icon: LayoutDashboard, roles: [] },
+  today: { label: 'Việc cần xử lý hôm nay', icon: ListTodo, roles: ['OWNER', 'MANAGER', 'CASHIER', 'WAITER', 'KITCHEN', 'INVENTORY'] },
   pos: { label: 'Quầy bán hàng', icon: ShoppingCart, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   takeaway: { label: 'Đơn mang về', icon: ShoppingBag, roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
   orders: { label: 'Đơn hàng', icon: ClipboardList, roles: ['OWNER', 'MANAGER', 'CASHIER', 'WAITER', 'ACCOUNTANT'] },
@@ -35,6 +36,7 @@ export const navigation = {
   company: { label: 'Quản lý doanh nghiệp', icon: Building2, roles: ['OWNER', 'MANAGER'] },
   'staff-attendance': { label: 'Chấm công', icon: Clock3, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   payments: { label: 'Thanh toán', icon: CreditCard, roles: ['OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT'] },
+  shifts: { label: 'Ca thu ngân', icon: Wallet, roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   reports: { label: 'Báo cáo', icon: BarChart3, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
   subscription: { label: 'Gói dịch vụ', icon: Settings, roles: ['OWNER', 'ACCOUNTANT'] },
 };
@@ -43,7 +45,7 @@ export type Section = keyof typeof navigation;
 type Group = { label: string; sections: Section[] };
 export const counterSections: Section[] = ['pos', 'orders', 'payments'];
 const serviceCounter: Group = { label: 'Bán hàng hóa', sections: ['pos', 'orders'] };
-const common: Group = { label: 'Quản lý', sections: ['staff-attendance', 'company'] };
+const common: Group = { label: 'Vận hành', sections: ['today', 'shifts', 'staff-attendance', 'company'] };
 const foodMenus: Group[] = [
   { label: 'Phục vụ', sections: ['overview', 'tables', 'table-bookings', 'pos', 'menu-photos', 'takeaway', 'kitchen', 'payments'] }, common,
 ];
@@ -86,6 +88,8 @@ export function dashboardHref(section: Section) {
   if (section === 'products' || section === 'categories' || section === 'ticket-types') return `/dashboard/company?tab=${section}`;
   return section === 'overview' ? '/dashboard' : `/dashboard/${section}`;
 }
+
+export const cloudBackupHref = '/dashboard/cloud-backup';
 
 export const managementTabs = ['reports', 'subscription', 'customers'] as const;
 export type ManagementTab = typeof managementTabs[number];

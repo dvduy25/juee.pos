@@ -131,8 +131,9 @@ export class PayrollController {
         throw new ConflictException('Bảng lương đã thay đổi hoặc đã được trả. Hãy tải lại trước khi xác nhận.');
       }
       const paidAt = new Date();
+      const shift = method === 'CASH' ? await cashierShift(scope, actorId, session) : null;
       const cashEntry = await CashEntry.insertOne({ ...scope, actorId: mongoId(actorId), note: `Trả lương · ${worker.name}`,
-        category: expenseLabels.STAFF, expenseKind: 'STAFF', direction: 'OUT', amount: preview.amount, method, occurredAt: paidAt }, { session });
+        category: expenseLabels.STAFF, expenseKind: 'STAFF', direction: 'OUT', amount: preview.amount, method, occurredAt: paidAt, shiftId: shift?._id }, { session });
       const lines = preview.lines.map(line => ({ ...line, attendanceIds: line.attendanceIds.map(mongoId) }));
       const payment = await StaffPayPayment.insertOne({ ...scope, membershipId: worker.id, staffName: worker.name, actorId: mongoId(actorId),
         cashEntryId: cashEntry._id, ...period, paidAt, method, amount: preview.amount, lines }, { session });
@@ -146,3 +147,4 @@ export class PayrollController {
     });
   }
 }
+import { cashierShift } from '../services/register-shifts';

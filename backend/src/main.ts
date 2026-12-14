@@ -6,15 +6,15 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import type { ExceptionFilter } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { AdminAuthController, AuthController } from './controllers/auth';
-import { adminWebOrigin, customerWebOrigins, signingSecret } from './middleware/auth';
+import { adminWebOrigin, customerWebOrigins, localAdminOrigins, signingSecret } from './middleware/auth';
 import { apiRateLimit, authLimitWindow } from './middleware/rate-limits';
 import { TenantsController } from './controllers/tenants';
 import { PlatformController } from './controllers/platform';
 import { publishedPlans } from './services/plans';
 import { syncServicePlans } from './services/service-plan-catalog';
-import { connectDatabase, ensureAccountIdentityIndexes, ensureRegistrationPhones, verifyProductionIndexes } from './config/db';
+import { connectDatabase, ensureAccountIdentityIndexes, ensureIndexes, ensureRegistrationPhones, verifyProductionIndexes } from './config/db';
 import { jsonTransform } from './utils/db';
 import { CatalogController, ProductImagesController } from './controllers/catalog';
 import { MenuPhotosController } from './controllers/menu-photos';
@@ -39,9 +39,11 @@ import { StaffDeviceController } from './controllers/staff-devices';
 import { PayrollController } from './controllers/payroll';
 import { accountMailConfigured } from './services/account-email';
 import { googleConfig } from './services/google-auth';
+import { zaloConfig } from './services/zalo-auth';
 import { subscriptionPaymentConfig } from './services/subscription-payments';
 import { ensureBookingAddresses } from './services/booking-address';
 import { DesktopCloudController } from './controllers/desktop-cloud';
+import { DesktopBackupsController } from './controllers/desktop-backups';
 
 @Catch(mongoose.mongo.MongoServerError, mongoose.Error.ValidationError, mongoose.Error.CastError)
 class DatabaseErrors implements ExceptionFilter {
@@ -82,10 +84,15 @@ class PublicPlansController {
   published() { return publishedPlans(); }
 }
 
-@Module({ providers: [StaffAutoCheckout], controllers: [HealthController, AuthController, AdminAuthController, DesktopCloudController, TenantsController, PlatformController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
+@Module({ providers: [StaffAutoCheckout], controllers: [HealthController, AuthController, DesktopCloudController, DesktopBackupsController, TenantsController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
 class AppModule {}
 
+@Module({ controllers: [HealthController, AdminAuthController, PlatformController] })
+class LocalAdminModule {}
+
 async function main() {
+  const adminOnly = process.argv.includes('--local-admin');
+  process.env.JUEE_ADMIN_LOCAL = String(adminOnly);
   signingSecret();
   if (process.env.ACCOUNT_IDENTITY_SECRET && process.env.ACCOUNT_IDENTITY_SECRET.length < 32) {
     throw new Error('ACCOUNT_IDENTITY_SECRET must be a random secret of at least 32 characters');
@@ -93,26 +100,25 @@ async function main() {
   if (process.env.DESKTOP_BACKUP_SECRET && process.env.DESKTOP_BACKUP_SECRET.length < 32) {
     throw new Error('DESKTOP_BACKUP_SECRET must be a random secret of at least 32 characters');
   }
-  const origin = process.env.WEB_ORIGIN;
+  const adminOrigin = adminWebOrigin();
+  const adminOrigins = adminOrigin ? localAdminOrigins(adminOrigin) : [];
+  const origin = adminOnly ? adminOrigin : process.env.WEB_ORIGIN;
   const web = origin && URL.canParse(origin) ? new URL(origin) : null;
   if (!web || web.origin !== origin || !['http:', 'https:'].includes(web.protocol)) throw new Error('Invalid WEB_ORIGIN');
-  if (process.env.NODE_ENV === 'production' && web.protocol !== 'https:') throw new Error('WEB_ORIGIN must use HTTPS in production');
-  const customerOrigins = customerWebOrigins();
-  const customerHostnames = customerOrigins.map(site => {
+  const desktop = process.env.JUEE_LOCAL_DESKTOP === 'true';
+  if (desktop && adminOnly) throw new Error('Run the admin API as a separate local process');
+  if (desktop && (web.protocol !== 'http:' || web.hostname !== '127.0.0.1' || !web.port ||
+      process.env.BIND_HOST !== '127.0.0.1' || process.env.SECONDARY_WEB_ORIGIN || process.env.PUBLIC_ORDER_ORIGIN)) {
+    throw new Error('The desktop API requires a loopback-only configuration');
+  }
+  if (process.env.NODE_ENV === 'production' && !desktop && !adminOnly && web.protocol !== 'https:') {
+    throw new Error('WEB_ORIGIN must use HTTPS in production');
+  }
+  const customerOrigins = adminOnly ? [] : customerWebOrigins();
+  for (const site of customerOrigins) {
     const url = URL.canParse(site) ? new URL(site) : null;
     if (!url || url.origin !== site || !['http:', 'https:'].includes(url.protocol) ||
-      (process.env.NODE_ENV === 'production' && url.protocol !== 'https:')) throw new Error('Invalid SECONDARY_WEB_ORIGIN');
-    return url.hostname;
-  });
-  const adminOrigin = adminWebOrigin();
-  if (adminOrigin) {
-    const admin = URL.canParse(adminOrigin) ? new URL(adminOrigin) : null;
-    if (!admin || admin.origin !== adminOrigin || !['http:', 'https:'].includes(admin.protocol) || customerOrigins.includes(adminOrigin)) {
-      throw new Error('ADMIN_WEB_ORIGIN must be a valid origin separate from customer origins');
-    }
-    if (process.env.NODE_ENV === 'production' && (admin.protocol !== 'https:' || customerHostnames.includes(admin.hostname))) {
-      throw new Error('ADMIN_WEB_ORIGIN must use HTTPS on a separate hostname in production');
-    }
+      (process.env.NODE_ENV === 'production' && !desktop && url.protocol !== 'https:')) throw new Error('Invalid SECONDARY_WEB_ORIGIN');
   }
   if ((process.env.SMTP_URL || process.env.MAIL_FROM) && !accountMailConfigured()) {
     throw new Error('Set SMTP_URL and MAIL_FROM to enable account email');
@@ -130,27 +136,43 @@ async function main() {
   if (publicOrigin && process.env.NODE_ENV === 'production' && !publicOrigin.startsWith('https://')) {
     throw new Error('PUBLIC_ORDER_ORIGIN must use HTTPS in production');
   }
-  const port = Number(process.env.PORT ?? 5000);
+  const port = Number(adminOnly ? process.env.ADMIN_API_PORT ?? 5001 : process.env.PORT ?? 5000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
-  const bindHost = process.env.BIND_HOST ?? '127.0.0.1';
-  const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+  const bindHost = adminOnly ? '127.0.0.1' : process.env.BIND_HOST ?? '127.0.0.1';
+  const localSocket = adminOnly ? undefined : process.env.JUEE_LOCAL_API_SOCKET;
+  if (localSocket && (!desktop || !/^\/[\w./-]+\.sock$/.test(localSocket) || localSocket.length > 100)) {
+    throw new Error('Invalid local API socket');
+  }
+  const proxyHops = adminOnly ? 0 : Number(process.env.TRUST_PROXY_HOPS ?? 0);
   if (!Number.isInteger(proxyHops) || proxyHops < 0) throw new Error('Invalid TRUST_PROXY_HOPS');
   await connectDatabase();
-  await ensureRegistrationPhones();
-  await ensureAccountIdentityIndexes();
-  await ensureBookingAddresses();
-  await Promise.all([BookingRequest.createIndexes(), BranchMenuPhoto.createIndexes(), BranchProductStock.createIndexes(),
-    IngredientShortage.createIndexes(), StaffAttendance.createIndexes(), RegistrationPhoneOtp.createIndexes()]);
-  if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
-  else if (googleConfig()) await verifyProductionIndexes(['User']);
-  if (subscriptionPayments) await verifyProductionIndexes(['SaaSCheckout', 'SaaSInvoice', 'IncomingTransfer']);
-  await syncServicePlans();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn', 'log'] });
+  if (!adminOnly) {
+    await ensureRegistrationPhones();
+    await ensureAccountIdentityIndexes();
+    await ensureBookingAddresses();
+    await Promise.all([BookingRequest.createIndexes(), BranchMenuPhoto.createIndexes(), BranchProductStock.createIndexes(),
+      IngredientShortage.createIndexes(), StaffAttendance.createIndexes(), RegistrationPhoneOtp.createIndexes()]);
+    if (desktop) await ensureIndexes();
+    else if (process.env.NODE_ENV === 'production') await verifyProductionIndexes();
+    else if (googleConfig() || zaloConfig()) await verifyProductionIndexes(['User']);
+    if (subscriptionPayments) await verifyProductionIndexes(['SaaSCheckout', 'SaaSInvoice', 'IncomingTransfer']);
+    await syncServicePlans();
+  }
+  const app = await NestFactory.create<NestExpressApplication>(adminOnly ? LocalAdminModule : AppModule, { logger: ['error', 'warn', 'log'] });
   if (proxyHops) app.set('trust proxy', proxyHops);
   app.useGlobalFilters(new DatabaseErrors());
   app.setGlobalPrefix('api/v1');
   app.set('json replacer', jsonTransform);
-  app.enableCors({ origin: adminOrigin ? [...customerOrigins, adminOrigin] : customerOrigins, credentials: true,
+  if (adminOnly) app.use((request: Request, response: Response, next: () => void) => {
+    const host = request.headers.host;
+    const requestOrigin = request.headers.origin;
+    const loopbackHost = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+    if (!loopbackHost || request.socket.remoteAddress !== '127.0.0.1') { response.status(404).end(); return; }
+    if (requestOrigin && !adminOrigins.includes(requestOrigin)) { response.status(403).end(); return; }
+    delete request.headers['x-forwarded-for'];
+    next();
+  });
+  app.enableCors({ origin: adminOnly ? adminOrigins : customerOrigins, credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'] });
   app.use(helmet());
   app.use('/api/v1', (_request: unknown, response: Response, next: () => void) => {
@@ -167,6 +189,8 @@ async function main() {
     skipSuccessfulRequests: true, message: 'Bạn đã thử đăng nhập quá nhiều lần.' }));
   app.use('/api/v1/auth/google', apiRateLimit({ windowMs: authWindow, limit: 40,
     message: 'Bạn đã thử đăng nhập Google quá nhiều lần.' }));
+  app.use('/api/v1/auth/zalo', apiRateLimit({ windowMs: authWindow, limit: 40,
+    message: 'Bạn đã thử đăng nhập Zalo quá nhiều lần.' }));
   app.use('/api/v1/admin-auth/login', apiRateLimit({ windowMs: authWindow, limit: 12, postOnly: true,
     skipSuccessfulRequests: true, message: 'Bạn đã thử đăng nhập quản trị quá nhiều lần.' }));
   app.use('/api/v1/auth/work-mode', apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
@@ -196,7 +220,8 @@ async function main() {
   }
   app.enableShutdownHooks();
   app.getHttpServer().once('close', () => void mongoose.disconnect());
-  await app.listen(port, bindHost);
+  if (localSocket) await app.listen(localSocket);
+  else await app.listen(port, bindHost);
 }
 
 void main().catch(async error => {

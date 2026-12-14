@@ -11,6 +11,8 @@ import { value, vietnamLocalTime } from '@/lib/format';
 import { AuthScene } from './auth-scene';
 
 const otpChannelLabels = { ZALO: 'Zalo', SMS: 'SMS' } as const;
+const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
+const accountWebsite = desktop ? 'https://juee-pos-web.onrender.com' : '';
 type OtpChannel = keyof typeof otpChannelLabels;
 type OtpOptions = { required: boolean; channels: OtpChannel[] };
 
@@ -24,38 +26,58 @@ const googleMessages: Record<string, string> = {
   unsupported_email: 'Hãy chọn tài khoản Gmail hoặc Google Workspace, hoặc đăng ký bằng số điện thoại.',
 };
 
-function GoogleAccess({ from }: { from: 'login' | 'register' }) {
+const zaloMessages: Record<string, string> = {
+  unavailable: 'Trang này chưa bật đăng nhập bằng Zalo.',
+  expired: 'Yêu cầu đăng nhập Zalo đã hết hạn. Vui lòng thử lại.',
+  cancelled: 'Bạn đã hủy đăng nhập bằng Zalo.',
+  failed: 'Chưa đăng nhập được bằng Zalo. Vui lòng thử lại.',
+  restricted: googleMessages.restricted,
+};
+const socialProviders = ['google', 'zalo'] as const;
+type SocialProvider = typeof socialProviders[number];
+const socialMessages = { google: googleMessages, zalo: zaloMessages };
+const socialLabels = {
+  google: { login: 'Tiếp tục với Google', register: 'Đăng ký bằng Google', finish: 'Hoàn tất đăng ký Google' },
+  zalo: { login: 'Tiếp tục với Zalo', register: 'Đăng ký bằng Zalo', finish: 'Hoàn tất đăng ký Zalo' },
+};
+
+function SocialAccess({ from }: { from: 'login' | 'register' }) {
   const { t } = useLanguage();
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState<SocialProvider[]>([]);
   const [next, setNext] = useState('');
-  const [status, setStatus] = useState('');
+  const [message, setMessage] = useState('');
   const [origin, setOrigin] = useState('');
 
   useEffect(() => {
     let mounted = true;
     const search = new URLSearchParams(window.location.search);
     const currentOrigin = window.location.origin;
-    setStatus(search.get('google') ?? '');
+    for (const provider of socialProviders) {
+      const status = search.get(provider);
+      if (status && Object.hasOwn(socialMessages[provider], status)) setMessage(socialMessages[provider][status]);
+    }
     setNext(search.get('next') ?? '');
     setOrigin(currentOrigin);
-    api<{ google: boolean }>(`/auth/providers?${new URLSearchParams({ origin: currentOrigin })}`)
-      .then(result => { if (mounted) setAvailable(result.google === true); })
+    api<Partial<Record<SocialProvider, boolean>>>(`/auth/providers?${new URLSearchParams({ origin: currentOrigin })}`)
+      .then(result => { if (mounted) setAvailable(socialProviders.filter(provider => result[provider] === true)); })
       .catch(() => {});
     return () => { mounted = false; };
   }, []);
 
-  if (!available && !Object.hasOwn(googleMessages, status)) return null;
+  if (!available.length && !message) return null;
   const registering = from === 'register';
   const params = new URLSearchParams({ from, origin, transition: 'access', ...(next && { next }) });
   const divider = <div className="access-divider"><span>{registering ? t("hoặc đăng ký bằng số điện thoại") : t("hoặc")}</span></div>;
   return <div className={registering ? 'access-provider access-provider-first' : 'access-provider'}>
-    {Object.hasOwn(googleMessages, status) && <p className="error access-feedback" role="alert">{t(googleMessages[status])}</p>}
-    {available && <>
+    {message && <p className="error access-feedback" role="alert">{t(message)}</p>}
+    {available.length > 0 && <>
       {!registering && divider}
-      <a className="access-google" href={'/api/v1/auth/google/start?' + params} referrerPolicy="no-referrer">
-        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="18" height="18" alt="" referrerPolicy="no-referrer"/>
-        {registering ? t("Đăng ký bằng Google") : t("Tiếp tục với Google")}
-      </a>
+      {available.map(provider => <a key={provider} className="access-social"
+        href={`/api/v1/auth/${provider}/start?${params}`} referrerPolicy="no-referrer">
+        {provider === 'google' && <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg"
+          width="18" height="18" alt="" referrerPolicy="no-referrer"/>}
+        {t(socialLabels[provider][from])}
+      </a>)}
       {registering && divider}
     </>}
   </div>;
@@ -223,14 +245,16 @@ export function CustomerLogin() {
   const { t } = useLanguage();
   const { run, error, pending, coolingDown } = useAuthSubmit();
   const { enter, entering } = useWorkspaceEntry();
-  const googleReturn = useRef(false);
+  const socialReturn = useRef(false);
   const busy = pending || entering;
 
   useEffect(() => {
-    if (googleReturn.current || new URLSearchParams(window.location.search).get('google') !== 'connected') return;
-    googleReturn.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const provider = socialProviders.find(item => params.get(item) === 'connected');
+    if (socialReturn.current || !provider) return;
+    socialReturn.current = true;
     void run(async () => {
-      if (!await restore()) throw new ApiError(401, googleMessages.failed);
+      if (!await restore()) throw new ApiError(401, socialMessages[provider].failed);
       await enter(loginDestination());
     });
   }, [enter, run]);
@@ -258,13 +282,13 @@ export function CustomerLogin() {
           autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="09xx xxx xxx" required/></label>
         <PasswordField name="password" label={t("Mật khẩu")}/>
         <div className="access-help">
-          <Link href="/forgot-password">{t("Quên mật khẩu?")}</Link>
-          <Link href="/verify-email">{t("Xác minh email")}</Link>
+          <Link href={accountWebsite + '/forgot-password'}>{t("Quên mật khẩu?")}</Link>
+          <Link href={accountWebsite + '/verify-email'}>{t("Xác minh email")}</Link>
         </div>
       </fieldset>
       <AccessSubmit pending={busy} coolingDown={coolingDown} label={t("Đăng nhập")} working={t("Đang đăng nhập…")}/>
     </form>
-    <GoogleAccess from="login"/>
+    {!desktop && <SocialAccess from="login"/>}
     <p className="access-footer">{t("Chưa có tài khoản?")} <Link href="/register">{t("Đăng ký")}</Link></p>
   </AuthScene>;
 }
@@ -306,7 +330,8 @@ export function CustomerRegister() {
   return <AuthScene interactive title={t("Tạo tài khoản")} description={t("Nhập số điện thoại, số CCCD và ngày cấp để đăng ký.")}>
     {created && <p className="success access-feedback" role="status">{t("Đã tạo tài khoản.")}</p>}
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
-    {!created && <GoogleAccess from="register"/>}
+    {desktop && <p className="access-note">{t("Cần Internet để tạo tài khoản JUEE POS trên cloud.")}</p>}
+    {!created && !desktop && <SocialAccess from="register"/>}
     {created ? <Link className="button access-submit" href="/login">{t("Đến trang đăng nhập")} <ArrowRight size={18} aria-hidden="true"/></Link> :
       <form className="access-form" method="post" onSubmit={submit}>
         <fieldset disabled={busy} aria-busy={busy}>
@@ -324,7 +349,7 @@ export function CustomerRegister() {
   </AuthScene>;
 }
 
-export function GoogleRegistration() {
+export function SocialRegistration({ provider }: { provider: SocialProvider }) {
   const { t } = useLanguage();
   const { run, pending, error, coolingDown } = useAuthSubmit();
   const { enter, entering } = useWorkspaceEntry();
@@ -336,14 +361,14 @@ export function GoogleRegistration() {
     const element = event.currentTarget;
     const identity = registrationIdentity(new FormData(element));
     void run(async () => {
-      const { destination } = await api<{ destination: string }>('/auth/google/register', 'POST', identity);
+      const { destination } = await api<{ destination: string }>(`/auth/${provider}/register`, 'POST', identity);
       element.reset();
-      if (!await restore()) throw new ApiError(401, googleMessages.failed);
+      if (!await restore()) throw new ApiError(401, socialMessages[provider].failed);
       await enter(destination);
     });
   }
 
-  return <AuthScene interactive title={t("Hoàn tất đăng ký Google")} description={t("Nhập số điện thoại, số CCCD và ngày cấp để đăng ký.")}>
+  return <AuthScene interactive title={t(socialLabels[provider].finish)} description={t("Nhập số điện thoại, số CCCD và ngày cấp để đăng ký.")}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
       <fieldset disabled={busy} aria-busy={busy}><RegistrationIdentityFields/></fieldset>

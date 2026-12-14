@@ -22,6 +22,6 @@
 }
 
 @media (max-width: 360px) {
-  .access-header:has(.access-logout) .access-header-tools { flex-wrap: wrap; justify-content: end; }
-  .access-header:has(.access-logout) .language-switch svg { display: none; }
+  .access-header-tools[data-header-action] { flex-wrap: wrap; justify-content: end; }
+  .access-header-tools[data-header-action] .language-switch svg { display: none; }
 }

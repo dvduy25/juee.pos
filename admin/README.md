@@ -1,25 +1,20 @@
 # JUEE POS Super Admin
 
-Ứng dụng quản trị dùng backend JUEE POS.
+Super Admin chạy trên máy quản trị. Giao diện ở cổng 3002 và API quản trị ở cổng 5001, đều lắng nghe trên `127.0.0.1`.
 
 ## Chạy trên máy
 
-Sao chép `.env.example` thành `.env.local` và đặt `API_ORIGIN` thành địa chỉ backend đang chạy. Backend cần cho phép `ADMIN_WEB_ORIGIN=http://127.0.0.1:3002`.
+Đặt `MONGODB_URI` và `JWT_SECRET` trong `backend/.env` trên máy quản trị. `MONGODB_URI` trỏ tới cơ sở dữ liệu JUEE POS bạn được cấp quyền quản lý. Có thể dùng cấu hình từ `admin/.env.example` cho `admin/.env.local` nếu cần đặt lại cổng API.
 
-```sh
-npm ci
-npm run dev
-```
+Từ thư mục gốc, chạy `npm run dev:admin` để mở cả API và giao diện. Lần đầu cài thư viện cho phần quản trị bằng `npm --prefix admin ci`.
 
 Mở [trang đăng nhập](http://127.0.0.1:3002/login). Dùng tài khoản quản trị đã được cấp quyền qua CLI và mã Authenticator.
 
-## Triển khai riêng
+Để chạy bản production trên máy, dựng bằng `npm run build:api` và `npm run build:admin`, rồi chạy `npm run start:admin`. Lệnh này dùng cổng API đã ghi trong bản dựng Admin.
 
-Trong thư mục này, dựng image với địa chỉ API thực tế.
+## Vận hành
 
-```sh
-docker build --build-arg API_ORIGIN=https://api.example.com -t juee-admin .
-docker run --rm -p 3002:3002 juee-admin
-```
-
-Đặt `ADMIN_WEB_ORIGIN=https://admin.example.com` ở backend và trỏ tên miền quản trị qua HTTPS đến cổng 3002. Tên miền quản trị cần khác tên miền web khách hàng.
+- **Tài khoản** cho phép tra cứu theo tên, email, số điện thoại hoặc mã. Mở chi tiết để xem chi nhánh, phiên còn hiệu lực và thu hồi từng phiên của khách.
+- **Chi nhánh** hiển thị trạng thái đặt trước, QR, vị trí, cấu hình thanh toán và lần thu hóa đơn POS gần nhất. **Doanh nghiệp** có bộ lọc cửa hàng thật và cửa hàng mẫu.
+- **Đối soát chuyển khoản** tập hợp các khoản thuê bao cần kiểm tra. Mỗi lần xác nhận đã kiểm tra có lý do, người thực hiện và thời điểm.
+- **Thông báo** hiển thị nội dung đã đăng và số doanh nghiệp nhận. **Nhật ký quản trị** cho phép lọc theo ngày, đối tượng hoặc người thực hiện và xem dữ liệu thay đổi.

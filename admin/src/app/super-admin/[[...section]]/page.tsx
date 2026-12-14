@@ -14,6 +14,7 @@ export default async function Page({ params, searchParams }: {
     const value = field(name);
     return value && /^[a-f0-9]{24}$/i.test(value) ? value : undefined;
   };
-  const filters = { status: field('status'), q: field('q')?.slice(0, 100), id: id('id'), tenantId: id('tenantId'), subscriptionId: id('subscriptionId') };
+  const filters = { status: field('status'), q: field('q')?.slice(0, 100), kind: field('kind'), id: id('id'), tenantId: id('tenantId'), subscriptionId: id('subscriptionId'),
+    targetId: id('targetId'), actorId: id('actorId') };
   return <Admin key={JSON.stringify([key, filters])} section={key} filters={filters}/>;
 }

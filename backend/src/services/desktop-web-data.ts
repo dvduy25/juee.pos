@@ -51,7 +51,7 @@ async function ownedStoreIds(ownerId: string, session?: ClientSession) {
     userId, role: 'OWNER', disabled: { $ne: true }, archivedAt: null,
   }, { session, projection: { tenantId: 1 } }).toArray();
   const stores = await db.collection('Tenant').find({
-    _id: { $in: memberships.map(item => item.tenantId) }, locked: { $ne: true },
+    _id: { $in: memberships.map(item => item.tenantId) }, locked: { $ne: true }, demoMode: null,
   }, { session, projection: { _id: 1 } }).toArray();
   return stores.map(item => item._id);
 }

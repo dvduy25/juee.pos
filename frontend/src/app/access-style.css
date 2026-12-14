@@ -14,7 +14,9 @@
   --access-water-depth: #aebbea;
   --access-water-base: #ece4f7;
   --access-wordmark: #3f276f;
-  min-height: 100dvh;
+  --access-control-border: #c9bfd1;
+  --access-control-background: #ffffffd1;
+  min-height: var(--viewport-height);
   position: relative;
   isolation: isolate;
   overflow: clip;
@@ -46,6 +48,8 @@
   --access-water-depth: #263771;
   --access-water-base: #141020;
   --access-wordmark: #e9dbff;
+  --access-control-border: #615471;
+  --access-control-background: #251e39d1;
 }
 .access-water { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .access-water-canvas {
@@ -53,6 +57,7 @@
   top: 0;
   left: 0;
   opacity: var(--access-water-opacity);
+  -webkit-mask-image: radial-gradient(circle, black 45%, transparent 70%);
   mask-image: radial-gradient(circle, black 45%, transparent 70%);
 }
 .access-emblem {
@@ -62,7 +67,7 @@
   aspect-ratio: 1;
   display: grid;
   place-items: center;
-  translate: -50% -50%;
+  transform: translate(-50%, -50%);
 }
 .access-mark {
   display: block;
@@ -95,8 +100,8 @@
 }
 .access-header :is(.desk-icon, .icon, .plain) {
   color: var(--ink);
-  border-color: color-mix(in srgb, var(--line) 84%, var(--ink));
-  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  border-color: var(--access-control-border);
+  background: var(--access-control-background);
 }
 .access-header .access-theme-toggle[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
 .access-header .access-logout { gap: 6px; min-height: 40px; white-space: nowrap; }
@@ -212,7 +217,7 @@
 .access-card .access-spinner { animation: access-spin 750ms linear infinite; }
 .access-provider { margin-top: 14px; }
 .access-provider-first { margin: 0 0 14px; }
-.access-card .access-provider-first a.access-google { margin: 0 0 13px; }
+.access-card .access-provider-first a.access-social { margin: 0 0 13px; }
 .access-divider {
   display: flex;
   align-items: center;
@@ -221,7 +226,7 @@
   font-size: 13px;
 }
 .access-divider::before, .access-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.access-card a.access-google {
+.access-card a.access-social {
   display: flex;
   min-height: 44px;
   margin-top: 10px;
@@ -236,8 +241,8 @@
   font-size: 14px;
   font-weight: 600;
 }
-.access-card a.access-google:hover { background: #f6f8fc; text-decoration: none; }
-.access-google img { flex: none; }
+.access-card a.access-social:hover { background: #f6f8fc; text-decoration: none; }
+.access-social img { flex: none; }
 .access-footer {
   display: flex;
   justify-content: center;
@@ -279,7 +284,7 @@
   to { transform: scale(1); }
 }
 @keyframes access-spin { to { transform: rotate(360deg); } }
-@media (651px <= width <= 880px) {
+@media (min-width: 651px) and (max-width: 880px) {
   .access-page:not([data-size]) .access-emblem { left: 80%; }
   .access-card:not([data-size]) { width: min(100%, clamp(330px, 52vw, 440px)); }
 }

@@ -13,6 +13,7 @@ import { idempotent } from '../services/sales';
 import { found, isDuplicate, localFilter } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { pageSchema } from '../validators/sales';
+import { cashierShift } from '../services/register-shifts';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const roomCode = z.string().trim().min(1).max(30).transform(value => value.toUpperCase());
@@ -519,7 +520,8 @@ export class HotelController {
       if ((expectedAmount !== undefined || variable) && expectedAmount !== quote.amount) {
         throw new ConflictException('Số tiền đã thay đổi. Hãy kiểm tra lại tổng tiền trước khi xác nhận trả phòng.');
       }
-      booking.set({ ...input, amount: quote.amount, status: 'CHECKED_OUT', paidAt: now, checkedOutAt: now, paidBy: actorId,
+      const shift = await cashierShift(scope, actorId, session);
+      booking.set({ ...input, amount: quote.amount, shiftId: shift?._id, status: 'CHECKED_OUT', paidAt: now, checkedOutAt: now, paidBy: actorId,
         billedHours: quote.billedHours, overdueHours: quote.overdueHours, overdueAmount: quote.overdueAmount,
         ...(needsRoomRate(booking) && { hourlyNextRate: quote.nextHourRate }) });
       await booking.save({ session });

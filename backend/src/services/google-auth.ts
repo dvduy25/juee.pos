@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { customerWebOrigins, signingSecret } from '../middleware/auth';
 import { accountEmail, label } from '../validators/common';
+import { socialDestination } from './social-auth';
 
 const authorizeEndpoint = 'https://accounts.google.com/o/oauth2/v2/auth';
 const tokenEndpoint = 'https://oauth2.googleapis.com/token';
@@ -55,19 +56,9 @@ export function googleConfig(env = process.env, origin: unknown = env.WEB_ORIGIN
 
 type Config = NonNullable<ReturnType<typeof googleConfig>>;
 
-export function googleDestination(value: string, origin: string) {
-  if (value.length <= 1500 && /^\/dashboard(?:[/?#]|$)/.test(value)) {
-    const target = new URL(value, origin);
-    if (target.origin === origin && /^\/dashboard(?:\/|$)/.test(target.pathname)) {
-      return target.pathname + target.search + target.hash;
-    }
-  }
-  return '/dashboard';
-}
-
 export function beginGoogle(config: Config, from: Flow['from'], next: string, accessTransition = false) {
   const flow: Flow = { state: random(), nonce: random(), verifier: random(), from,
-    next: googleDestination(next, config.origin), origin: config.origin, accessTransition: accessTransition || undefined };
+    next: socialDestination(next, config.origin), origin: config.origin, accessTransition: accessTransition || undefined };
   const cookie = jwt.sign(flow, signingSecret(), { issuer: stateIssuer, expiresIn: transactionLifetime, algorithm: 'HS256' });
   const url = new URL(authorizeEndpoint);
   url.search = new URLSearchParams({

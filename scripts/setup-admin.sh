@@ -44,4 +44,4 @@ unset password current_password
 printf '\nĐã cấp quyền Super Admin cho %s.\n' "$1"
 printf 'Trong ứng dụng Authenticator, chọn nhập khóa thiết lập và loại Theo thời gian.\n'
 printf 'Khóa thiết lập (chỉ lưu trong ứng dụng Authenticator): %s\n' "$secret"
-printf 'Mở http://localhost:3000/super-admin rồi nhập mã 6 số hiện tại trong ứng dụng.\n'
+printf 'Mở http://127.0.0.1:3002/login rồi nhập mã 6 số hiện tại trong ứng dụng.\n'

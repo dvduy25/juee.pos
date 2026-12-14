@@ -3,17 +3,21 @@
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, BedDouble, Coffee, Dumbbell, LoaderCircle, LogOut, Store, Ticket, Utensils } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BedDouble, CloudDownload, Coffee, Dumbbell, Layers3, LoaderCircle, LogOut, Store, Ticket, Utensils } from 'lucide-react';
+import Link from 'next/link';
 import { AuthScene } from '@/features/auth/auth-scene';
 import { api } from '@/services/api-client';
 import type { WorkspaceLayoutProps } from '@/components/workspace';
 import { branchNames } from './navigation';
 import { BranchLocationFields, readBranchLocation } from './branch-location';
+import { DesktopRecovery } from './desktop-recovery';
+import { cloudBackupHref } from './cloud-backups';
 
 const models = [
   { mode: 'RETAIL', name: 'Bán lẻ', Icon: Store, description: 'Bán tại quầy, quản lý sản phẩm và tồn kho.' },
   { mode: 'RESTAURANT', name: 'Nhà hàng', Icon: Utensils, description: 'Quản lý bàn, gọi món qua QR và chuyển món xuống bếp.' },
   { mode: 'CAFE', name: 'Quán nước', Icon: Coffee, description: 'Nhận đơn tại bàn, mang về và theo dõi pha chế.' },
+  { mode: 'HYBRID', name: 'Kết hợp', Icon: Layers3, description: 'Bán lẻ và phục vụ tại bàn trong cùng chi nhánh.' },
   { mode: 'MEMBERS', name: 'Hội viên', Icon: Dumbbell, description: 'Quản lý gói tập, thẻ bơi và lượt vào.' },
   { mode: 'HOTEL', name: branchNames.HOTEL, Icon: BedDouble, description: 'Quản lý phòng, đặt chỗ, nhận và trả phòng.' },
   { mode: 'TICKETS', name: branchNames.TICKETS, Icon: Ticket, description: 'Bán vé QR và soát vé vào cửa.' },
@@ -21,9 +25,18 @@ const models = [
 type Model = typeof models[number];
 const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
 
-export function StoreSetup({ onLogout, error, onCreate, onBack }: Pick<WorkspaceLayoutProps, 'onLogout' | 'error'> & {
-  onCreate: (id: string, branchId: string) => void; onBack?: () => void;
-}) {
+type StoreSetupProps = Pick<WorkspaceLayoutProps, 'onLogout' | 'error'> & {
+  onCreate: (id: string, branchId: string, demo?: boolean) => void; onBack?: () => void;
+};
+
+export function StoreSetup(props: StoreSetupProps) {
+  if (desktop && !props.onBack) {
+    return <DesktopRecovery onLogout={props.onLogout}><StoreSetupForm {...props}/></DesktopRecovery>;
+  }
+  return <StoreSetupForm {...props}/>;
+}
+
+function StoreSetupForm({ onLogout, error, onCreate, onBack }: StoreSetupProps) {
   const { t } = useLanguage();
   const [model, setModel] = useState<Model>();
   const lastChosen = useRef<Model['mode']>(undefined);
@@ -37,6 +50,8 @@ export function StoreSetup({ onLogout, error, onCreate, onBack }: Pick<Workspace
     headerAction={<button className="plain access-logout" type="button" onClick={onLogout}>
       <LogOut size={17} aria-hidden="true"/> {t("Đăng xuất")}</button>}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
+    {desktop && !onBack && <Link className="plain setup-back" href={cloudBackupHref}>
+      <CloudDownload size={17} aria-hidden="true"/> {t('Tải dữ liệu từ cloud')}</Link>}
     {model ? <StoreRegistration model={model} onBack={() => setModel(undefined)} onCreate={onCreate}/> : <>
       {onBack && <button type="button" className="plain setup-back" onClick={onBack}>
         <ArrowLeft size={17} aria-hidden="true"/> {t("Về cửa hàng")}</button>}
@@ -51,7 +66,7 @@ export function StoreSetup({ onLogout, error, onCreate, onBack }: Pick<Workspace
   </AuthScene>;
 }
 
-function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: () => void; onCreate: (id: string, branchId: string) => void }) {
+function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: () => void; onCreate: StoreSetupProps['onCreate'] }) {
   const { t } = useLanguage();
   const client = useQueryClient();
   const submitting = useRef(false);
@@ -60,6 +75,19 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
   const [error, setError] = useState('');
   const [facility, setFacility] = useState<'GYM' | 'POOL'>('GYM');
   const mode = model.mode === 'MEMBERS' ? facility : model.mode;
+
+  async function tryDemo() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setSaving(true); setError('');
+    try {
+      const store = await api<{ tenantId: string; branchId: string }>('/tenants/demo', 'POST', { mode });
+      await client.invalidateQueries({ queryKey: ['tenants'] });
+      onCreate(store.tenantId, store.branchId, true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Chưa mở được cửa hàng mẫu.');
+    } finally { submitting.current = false; setSaving(false); }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,16 +108,20 @@ function StoreRegistration({ model, onBack, onCreate }: { model: Model; onBack: 
 
   return <>
     <button type="button" className="plain setup-back" onClick={onBack} disabled={saving}><ArrowLeft size={17} aria-hidden="true"/> {t("Chọn mô hình khác")}</button>
+    {model.mode === 'MEMBERS' && <label className="access-field setup-facility">{t("Loại cơ sở")}
+      <select value={facility} disabled={saving} onChange={event => setFacility(event.target.value === 'POOL' ? 'POOL' : 'GYM')}>
+        <option value="GYM">{t(branchNames.GYM)}</option><option value="POOL">{t(branchNames.POOL)}</option>
+      </select></label>}
+    <div className="card setup-demo-option"><div><strong>{t('Dùng thử với cửa hàng mẫu')}</strong>
+      <p className="muted">{t('Có sẵn dữ liệu mẫu để thử các thao tác theo mô hình đã chọn.')}</p></div>
+      <button type="button" className="plain" disabled={saving} onClick={() => void tryDemo()}>{t('Mở cửa hàng mẫu')} <ArrowRight size={16} aria-hidden="true"/></button>
+    </div>
     <form className="access-form" onSubmit={submit}>
       <fieldset disabled={saving} aria-busy={saving}>
         <div className="columns">
           <label className="access-field">{t("Tên cửa hàng")}<input name="tenant" autoComplete="organization" required maxLength={120}/></label>
           <label className="access-field">{t("Tên chi nhánh")}<input name="branch" defaultValue={t("Chi nhánh chính")} required maxLength={120}/></label>
         </div>
-        {model.mode === 'MEMBERS' && <label className="access-field">{t("Loại cơ sở")}
-          <select value={facility} onChange={event => setFacility(event.target.value === 'POOL' ? 'POOL' : 'GYM')}>
-            <option value="GYM">{t(branchNames.GYM)}</option><option value="POOL">{t(branchNames.POOL)}</option>
-          </select></label>}
         <BranchLocationFields onLocating={setLocating} required={!desktop}/>
       </fieldset>
       {error && <p className="error" role="alert">{t(error)}</p>}

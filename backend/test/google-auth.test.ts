@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import jwt from 'jsonwebtoken';
-import { beginGoogle, exchangeGoogleCode, googleConfig, googleDestination, readGoogleFlow } from '../src/services/google-auth';
+import { beginGoogle, exchangeGoogleCode, googleConfig, readGoogleFlow } from '../src/services/google-auth';
+import { socialDestination } from '../src/services/social-auth';
 
 const origin = 'http://localhost:3000';
 const render = 'https://juee-pos-web.onrender.com';
@@ -17,9 +18,9 @@ test('Google authorization requires provider settings and returns only to the cu
   assert.equal(googleConfig(hosted, render)?.callback, render + '/api/v1/auth/google/callback');
   assert.equal(googleConfig(hosted, render + '.example'), undefined);
   assert.equal(googleConfig(hosted, [web, render]), undefined);
-  assert.equal(googleDestination('/dashboard/security?view=account#password', origin), '/dashboard/security?view=account#password');
+  assert.equal(socialDestination('/dashboard/security?view=account#password', origin), '/dashboard/security?view=account#password');
   for (const url of ['/dashboard/../login', '/admin', '//other.example/dashboard', 'https://other.example/dashboard']) {
-    assert.equal(googleDestination(url, origin), '/dashboard');
+    assert.equal(socialDestination(url, origin), '/dashboard');
   }
 });
 

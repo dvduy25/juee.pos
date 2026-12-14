@@ -11,6 +11,7 @@ import { hotelNoon } from '../src/services/hotel-stays';
 import { facilityToday, shiftDays } from '../src/services/membership-plans';
 import { verificationDigest, tokenDigest } from '../src/services/account-email';
 import { beginGoogleSignup, googleFlowCookie, googleSignupCookie, readGoogleFlow } from '../src/services/google-auth';
+import { beginZaloSignup, zaloCookie } from '../src/services/zalo-auth';
 import { suggestMenuItems, suggestRetailItems, suggestWarehouseItems } from '../src/services/inventory-ai-import';
 import { AccountToken, AdminAuditLog, AuditLog, Bill, Branch, BranchProductPrice, BuffetPackage, Category, DiningArea, DiningTable, FacilityMember, GuestSession, IdempotencyRecord, IncomingTransfer, KitchenTicket, MemberCredential, MemberPayment, MemberPlan, Membership, MemberVisit, Order, OutboxEvent, Payment, PaymentIntent, Plan, PlanVersion, PlatformGrant, Product, ProductVariant, Refund, SaaSInvoice, Subscription, TableSession, Tenant, UnavailableProduct, User, UserSession, WarehouseItem, WarehouseMovement } from '../src/models';
 import { AdmissionTicket, BusinessAiSettings, CashEntry, TaxDeclaration, DishRecipe, HotelBooking, HotelPackage, HotelRoom, MemberClass, PurchaseReceipt, StaffAttendance, StaffClockCredential, StaffClockDevice,
@@ -24,6 +25,8 @@ const secondaryOrigin = 'http://localhost:3001';
 const adminOrigin = 'http://127.0.0.1:3002';
 const port = process.env.TEST_API_PORT ?? '14000';
 const base = `http://127.0.0.1:${port}/api/v1`;
+const adminPort = process.env.TEST_ADMIN_API_PORT ?? String(Number(port) + 17);
+const adminBase = `http://127.0.0.1:${adminPort}/api/v1`;
 const password = 'juee-test-password-1';
 const newPassword = 'juee-test-password-2';
 const run = randomUUID();
@@ -57,10 +60,11 @@ async function request(path: string, method = 'GET', data?: unknown, accessToken
   }
   if (!firstRequestAt) firstRequestAt = Date.now();
   requestCount++;
-  return fetch(base + path, {
+  const adminRoute = /^\/(?:platform|admin-auth)(?:[/?]|$)/.test(path);
+  return fetch((adminRoute ? adminBase : base) + path, {
     method,
     signal: AbortSignal.timeout(5000),
-    headers: { Origin: origin, ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    headers: { Origin: path.startsWith('/platform') ? adminOrigin : origin, ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...extra },
     body: data instanceof FormData ? data : JSON.stringify(data),
   });
@@ -80,7 +84,8 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
   const env = { ...process.env, SEPAY_WEBHOOK_API_KEY: webhookKey, MONGODB_URI: databaseUrl, WEB_ORIGIN: origin, ADMIN_WEB_ORIGIN: adminOrigin, PUBLIC_ORDER_ORIGIN: '', PORT: port,
     SECONDARY_WEB_ORIGIN: secondaryOrigin,
     NODE_ENV: 'test', JWT_SECRET: randomBytes(32).toString('hex'), AI_KEY_ENCRYPTION_SECRET: randomBytes(32).toString('hex'), SMTP_URL: '', MAIL_FROM: '', BOOTSTRAP_ADMIN_EMAIL: '',
-    GOOGLE_CLIENT_ID: 'integration-client', GOOGLE_CLIENT_SECRET: 'integration-secret' };
+    GOOGLE_CLIENT_ID: 'integration-client', GOOGLE_CLIENT_SECRET: 'integration-secret',
+    ZALO_APP_ID: '1234', ZALO_APP_SECRET: 'integration-zalo', ZALO_WEB_ORIGIN: secondaryOrigin };
   process.env.MONGODB_URI = databaseUrl;
   process.env.JWT_SECRET = env.JWT_SECRET;
   const ownerEmail = `owner-${run}@example.com`;
@@ -99,6 +104,10 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
   }
   const server = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], { env, stdio: 'ignore' });
   const exited = once(server, 'exit');
+  const adminServer = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts', '--local-admin'], {
+    env: { ...env, ADMIN_API_PORT: adminPort }, stdio: 'ignore',
+  });
+  const adminExited = once(adminServer, 'exit');
 
   try {
     let health: Response | undefined;
@@ -109,6 +118,17 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
       await setTimeout(200);
     }
     assert.equal(health?.status, 200, 'API or database unavailable');
+    assert.equal((await fetch(base + '/platform/dashboard')).status, 404);
+    assert.equal((await fetch(base + '/admin-auth/login', { method: 'POST' })).status, 404);
+    assert.equal((await fetch(base + '/admin-auth/ready')).status, 404);
+    let adminHealth: Response | undefined;
+    for (let attempt = 0; attempt < 25 && adminServer.exitCode === null; attempt++) {
+      adminHealth = await fetch(adminBase + '/health').catch(() => undefined);
+      if (adminHealth?.ok) break;
+      await setTimeout(200);
+    }
+    assert.equal(adminHealth?.status, 200, 'Local admin API unavailable');
+    assert.equal((await fetch(adminBase + '/auth/me')).status, 404);
     const plans = await request('/plans');
     assert.equal(plans.status, 200);
     const offers: { code: string; monthlyVnd: string }[] = await plans.json();
@@ -176,6 +196,27 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.ok(googleAccount.emailVerifiedAt);
     assert.equal(googleAccount.passwordHash, undefined);
     assert.equal((await request('/auth/google/register', 'POST', googleIdentity, undefined, googleHeaders)).status, 409);
+
+    const zaloPending = beginZaloSignup({ subject: '1234:8580', name: 'Chủ cửa hàng Zalo', next: '/dashboard', origin: secondaryOrigin });
+    const zaloHeaders = { Origin: secondaryOrigin, Cookie: `${zaloCookie('signup').name}=${zaloPending.cookie}` };
+    const zaloIdentity = { phone: '0901234528', citizenId: '000000000028', issuedOn: '2025-05-01' };
+    assert.equal((await request('/auth/zalo/register', 'POST', zaloIdentity, undefined, { ...zaloHeaders, Origin: origin })).status, 401);
+    assert.equal((await request('/auth/zalo/register', 'POST', { ...zaloIdentity, phone: '0901234501' }, undefined, zaloHeaders)).status, 409);
+    const registeredZalo = await request('/auth/zalo/register', 'POST', zaloIdentity, undefined, zaloHeaders);
+    assert.equal(registeredZalo.status, 200);
+    const zaloAccount = await User.findOne({ zaloSubject: '1234:8580' });
+    assert.ok(zaloAccount);
+    userIds.push(zaloAccount.id);
+    assert.equal(zaloAccount.registrationPhone, '+84901234528');
+    assert.equal(zaloAccount.registrationPhoneVerifiedAt, undefined);
+    assert.equal(zaloAccount.email, undefined);
+    assert.equal((await request('/auth/zalo/register', 'POST', zaloIdentity, undefined, zaloHeaders)).status, 409);
+    const zaloRefresh = registeredZalo.headers.getSetCookie().find(cookie => cookie.startsWith('juee_refresh='));
+    assert.ok(zaloRefresh);
+    const zaloSession = await request('/auth/refresh', 'POST', undefined, undefined, { Origin: secondaryOrigin, Cookie: zaloRefresh.split(';')[0] });
+    assert.equal(zaloSession.status, 201);
+    const zaloToken = (await zaloSession.json()).accessToken;
+    assert.equal((await request('/auth/set-initial-password', 'POST', { password }, zaloToken, { Origin: secondaryOrigin })).status, 200);
 
     await User.updateOne({ _id: ownerId }, { $set: { emailVerificationRequired: true } });
     assert.equal((await request('/auth/login', 'POST', { email: ownerEmail, password })).status, 403);
@@ -2086,7 +2127,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.match(issuedCookie, /^juee_admin_refresh=[a-f0-9]{64};/);
     assert.match(issuedCookie, /Path=\/api\/v1\/admin-auth/);
     const admin = (await adminLogin.json()).accessToken;
-    assert.equal((await request('/admin-auth/me', 'GET', undefined, owner)).status, 401);
+    assert.equal((await request('/admin-auth/me', 'GET', undefined, owner, adminHeaders)).status, 401);
     assert.equal((await request('/auth/me', 'GET', undefined, admin)).status, 401);
     assert.equal((await request('/admin-auth/me', 'GET', undefined, admin, adminHeaders)).status, 200);
     const adminCookie = issuedCookie.split(';', 1)[0];
@@ -2261,7 +2302,8 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request('/auth/me', 'GET', undefined, current)).status, 401);
   } finally {
     if (server.exitCode === null && server.signalCode === null) server.kill();
-    await exited;
+    if (adminServer.exitCode === null && adminServer.signalCode === null) adminServer.kill();
+    await Promise.all([exited, adminExited]);
     try {
       const tenantFilter = { tenantId: { $in: tenantIds } };
       await Promise.all([

@@ -10,10 +10,11 @@ import { platformActor } from '../middleware/auth';
 import { found, isDuplicate, jsonValue, localFilter } from '../utils/db';
 import { accountPhone, label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
-import { AdminAuditLog, Branch, IncomingTransfer, Membership, Plan, PlanVersion, PlatformGrant, SaaSInvoice, Subscription, SystemNotification, Tenant, User, UserSession, branchModes } from '../models';
+import { AdminAuditLog, Branch, IncomingTransfer, Membership, Payment, Plan, PlanVersion, PlatformGrant, SaaSInvoice, Subscription, SystemNotification, Tenant, User, UserSession, branchModes } from '../models';
+import { shiftDays } from '../services/membership-plans';
 
-const userFields = 'name email phone registrationPhone locked createdAt emailVerifiedAt lastLoginAt';
-const tenantFields = 'name locked createdAt';
+const userFields = 'name email phone registrationPhone registrationPhoneVerifiedAt locked createdAt emailVerifiedAt lastLoginAt';
+const tenantFields = 'name locked createdAt demoMode';
 const reason = z.string().trim().min(3).max(500);
 const planRequest = z.object({ planVersionId: objectId, requestId: z.string().uuid().optional(), reason });
 const status = z.object({ locked: z.boolean(), reason }).strict();
@@ -29,6 +30,19 @@ const planSchema = z.object({
 }).strict();
 const take = 25;
 const skip = (value: number) => (value - 1) * take;
+const subscriptionTransfer = { checkoutId: { $type: 'objectId' as const } };
+const auditListFields = 'actorId targetId action reason createdAt';
+const auditFields = ['name', 'locked', 'status', 'startsAt', 'expiresAt', 'planId', 'planVersionId', 'requestedPlanVersionId',
+  'code', 'published', 'reference', 'amountVnd', 'title', 'recipients', 'count', 'revokedSessionId', 'reviewedAt', 'reviewedBy'] as const;
+
+function auditSnapshot(value: unknown) {
+  if (!value || typeof value !== 'object') return {};
+  const snapshot = value as Record<string, unknown>;
+  return Object.fromEntries(auditFields.flatMap(key => {
+    const item = snapshot[key];
+    return typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' || item === null ? [[key, item]] : [];
+  }));
+}
 
 async function audited<T>(
   actorId: string, action: string, explanation: string,
@@ -92,8 +106,9 @@ export class PlatformController {
   @Get('status')
   async systemStatus(@Req() req: Request) {
     await platformActor(req, 'platform.read');
+    const start = performance.now();
     const database = await mongoose.connection.db!.command({ ping: 1 }, { timeoutMS: 3000 }).then(() => 'up', () => 'down');
-    return { api: 'up', database, checkedAt: new Date() };
+    return { api: 'up', database, databaseMs: Math.round(performance.now() - start), checkedAt: new Date() };
   }
 
   @Get('developer')
@@ -108,12 +123,13 @@ export class PlatformController {
     const revenue = await this.revenue(req);
     const now = new Date();
     const pendingFilter = platformSubscriptionFilter('REQUESTED', now);
-    const [requests, expiring, expired, lockedUsers, lockedTenants, registrations] = await Promise.all([
+    const [requests, expiring, expired, lockedUsers, lockedTenants, registrations, transferReviews] = await Promise.all([
       Subscription.countDocuments(pendingFilter), Subscription.countDocuments(platformSubscriptionFilter('EXPIRING', now)),
       Subscription.countDocuments(platformSubscriptionFilter('EXPIRED', now)), User.countDocuments({ locked: true }),
-      Tenant.countDocuments({ locked: true }), User.find().select(userFields).sort('-createdAt -_id').limit(5).lean(),
+      Tenant.countDocuments({ locked: true, demoMode: null }), User.find().select(userFields).sort('-createdAt -_id').limit(5).lean(),
+      IncomingTransfer.countDocuments({ ...subscriptionTransfer, status: 'REVIEW', reviewedAt: null }),
     ]);
-    return { ...revenue, requests, expiring, expired, lockedUsers, lockedTenants, expiringDays: subscriptionExpiringDays,
+    return { ...revenue, requests, expiring, expired, lockedUsers, lockedTenants, transferReviews, expiringDays: subscriptionExpiringDays,
       registrations: registrations.map(({ registrationPhone, ...user }) => ({ ...user, phone: registrationPhone ?? user.phone })) };
   }
 
@@ -126,12 +142,14 @@ export class PlatformController {
     const month = vietnam.getUTCMonth();
     const day = vietnam.getUTCDate();
     const localStart = (m: number, d = 1) => new Date(Date.UTC(year, m, d) - 7 * 3600000);
+    const demos = await Tenant.find({ demoMode: { $ne: null } }).select('_id').lean();
+    const realBranches = { tenantId: { $nin: demos.map(item => item._id) } };
     const [users, tenants, branches, rawContracts, invoices, canceled, unlocked, allTime] = await Promise.all([
-      User.countDocuments(), Tenant.countDocuments(), Branch.countDocuments(),
-      Subscription.find(activeSubscriptionFilter(now)).lean(),
+      User.countDocuments(), Tenant.countDocuments({ demoMode: null }), Branch.countDocuments(realBranches),
+      Subscription.find({ ...activeSubscriptionFilter(now), ...realBranches }).lean(),
       SaaSInvoice.find({ paidAt: { $gte: localStart(0), $lte: now } }).select('paidAt amountVnd').setOptions({ useBigInt64: true }).lean(),
-      Subscription.countDocuments({ status: 'CANCELED' }),
-      Tenant.find({ locked: { $ne: true } }).select('_id').lean(),
+      Subscription.countDocuments({ ...realBranches, status: 'CANCELED' }),
+      Tenant.find({ locked: { $ne: true }, demoMode: null }).select('_id').lean(),
       SaaSInvoice.aggregate<{ total: { toString(): string } }>([
         { $match: { paidAt: { $type: 'date' } } }, { $group: { _id: null, total: { $sum: { $toDecimal: '$amountVnd' } } } },
       ]),
@@ -142,7 +160,7 @@ export class PlatformController {
       invoice.paidAt && invoice.paidAt >= from && invoice.paidAt <= now && invoice.paidAt < until ? total + invoice.amountVnd : total, 0n);
     const paid = contracts.filter(item => !item.simulated && (item.planVersion?.monthlyVnd ?? 0n) > 0n);
     const mrr = paid.reduce((total, item) => total + (item.planVersion?.monthlyVnd ?? 0n), 0n);
-    return { users, tenants, branches, active: contracts.length, paid: paid.length, canceled,
+    return { users, tenants, branches, demoStores: demos.length, active: contracts.length, paid: paid.length, canceled,
       free: contracts.filter(item => item.planVersion?.plan?.code === 'FREE').length,
       trial: contracts.filter(item => item.trial).length, totalCollected: allTime[0]?.total.toString() ?? '0',
       newThisMonth: contracts.filter(item => item.startsAt >= localStart(month)).length,
@@ -154,12 +172,17 @@ export class PlatformController {
   @Get('users')
   async users(@Req() req: Request, @Query() query: unknown) {
     await platformActor(req, 'platform.read');
-    const { page, q, status, email, id } = read(pageQuery.extend({ email: z.enum(['verified', 'unverified']).optional(), id: objectId.optional() }), query);
+    const { page, q, status, email, id, kind } = read(pageQuery.extend({ email: z.enum(['verified', 'unverified']).optional(), id: objectId.optional(),
+      kind: z.enum(['customer', 'admin']).optional() }), query);
     const search = localFilter(q);
     const phone = accountPhone.safeParse(q);
-    const where = { ...(id && { _id: id }), ...(status ? { locked: status === 'locked' ? true : { $ne: true } } : {}),
+    const matchId = objectId.safeParse(q);
+    const admins = kind ? (await PlatformGrant.find().select('userId').lean()).map(grant => grant.userId) : [];
+    const where = { ...(kind ? { _id: { ...(id && { $eq: id }), ...(kind === 'admin' ? { $in: admins } : { $nin: admins }) } } : id && { _id: id }),
+      ...(status ? { locked: status === 'locked' ? true : { $ne: true } } : {}),
       ...(email ? { email: { $type: 'string' as const }, emailVerifiedAt: email === 'verified' ? { $ne: null } : null } : {}),
-      ...(q ? { $or: [{ email: search }, { name: search }, { phone: search }, { registrationPhone: phone.success ? phone.data : search }] } : {}) };
+      ...(q ? { $or: [{ email: search }, { name: search }, { phone: search }, { registrationPhone: phone.success ? phone.data : search },
+        ...(matchId.success ? [{ _id: matchId.data }] : [])] } : {}) };
     const [users, total] = await Promise.all([
       User.find(where).select(userFields).sort('-createdAt -_id').skip(skip(page)).limit(take).lean(), User.countDocuments(where),
     ]);
@@ -176,18 +199,50 @@ export class PlatformController {
   async user(@Req() req: Request, @Param('id') rawId: string) {
     await platformActor(req, 'platform.read');
     const id = read(objectId, rawId);
-    const { registrationPhone, ...user } = found(await User.findById(id).select(userFields).lean());
+    const { registrationPhone, googleSubject, zaloSubject, ...user } = found(await User.findById(id).select(`${userFields} googleSubject zaloSubject`).lean());
     const [memberships, history, sessions, grant] = await Promise.all([
-      Membership.find({ userId: id }).lean(), AdminAuditLog.find({ targetId: id }).sort('-createdAt').limit(25).lean(),
+      Membership.find({ userId: id }).lean(), AdminAuditLog.find({ targetId: id }).select(auditListFields).sort('-createdAt').limit(25).lean(),
       UserSession.countDocuments({ userId: id, expiresAt: { $gt: new Date() } }), PlatformGrant.exists({ userId: id }),
     ]);
     const tenants = await Tenant.find({ _id: { $in: memberships.map(item => item.tenantId) } }).select('name').lean();
     const byId = new Map(tenants.map(item => [String(item._id), item]));
-    return { ...user, phone: registrationPhone ?? user.phone, sessions, platformAccount: !!grant, _count: { memberships: memberships.length },
+    return { ...user, phone: registrationPhone ?? user.phone, googleLinked: !!googleSubject, zaloLinked: !!zaloSubject,
+      sessions, platformAccount: !!grant, _count: { memberships: memberships.length },
       memberships: memberships.flatMap(item => {
         const tenant = byId.get(String(item.tenantId));
         return tenant ? [{ id: item._id.toString(), role: item.role, disabled: item.disabled, archivedAt: item.archivedAt, tenant }] : [];
       }), history };
+  }
+
+  @Get('users/:id/sessions')
+  async userSessions(@Req() req: Request, @Param('id') rawId: string, @Query() query: unknown) {
+    await platformActor(req, 'platform.read');
+    const id = read(objectId, rawId);
+    const { page } = read(z.object({ page: pageNumber }), query);
+    found(await User.exists({ _id: id }));
+    const where = { userId: id, expiresAt: { $gt: new Date() } };
+    const [sessions, total] = await Promise.all([
+      UserSession.find(where).select('surface createdAt updatedAt expiresAt staffMode.branchId selectedBranch.branchId')
+        .sort('-createdAt -_id').skip(skip(page)).limit(take).lean(), UserSession.countDocuments(where),
+    ]);
+    const branches = await Branch.find({ _id: { $in: sessions.flatMap(item => [item.staffMode?.branchId ?? item.selectedBranch?.branchId].filter(Boolean)) } })
+      .select('name').lean();
+    const byId = new Map(branches.map(branch => [String(branch._id), branch.name]));
+    return { items: sessions.map(({ staffMode, selectedBranch, ...item }) => ({ ...item, staff: !!staffMode,
+      branch: byId.get(String(staffMode?.branchId ?? selectedBranch?.branchId)) })), total, page, take };
+  }
+
+  @Post('users/:id/sessions/:sessionId/revoke')
+  async revokeSession(@Req() req: Request, @Param() route: { id: string; sessionId: string }, @Body() body: unknown) {
+    const actor = await platformActor(req, 'platform.write');
+    const { id, sessionId } = read(z.object({ id: objectId, sessionId: objectId }), route);
+    const { reason: explanation } = read(z.object({ reason }).strict(), body);
+    return audited(actor, 'USER_REVOKE_SESSION', explanation, async session => {
+      if (await PlatformGrant.exists({ userId: id }).session(session)) throw new ForbiddenException('Phiên quản trị được quản lý qua quy trình vận hành.');
+      const removed = await UserSession.deleteOne({ _id: sessionId, userId: id, surface: { $in: ['customer', null] }, expiresAt: { $gt: new Date() } }, { session });
+      if (!removed.deletedCount) found(null, 'Phiên đăng nhập đã hết hạn hoặc đã được thu hồi.');
+      return { id, after: { revokedSessionId: sessionId, count: removed.deletedCount } };
+    });
   }
 
   @Patch('users/:id/status')
@@ -220,8 +275,11 @@ export class PlatformController {
   @Get('tenants')
   async tenants(@Req() req: Request, @Query() query: unknown) {
     await platformActor(req, 'platform.read');
-    const { page, q, status, id } = read(pageQuery.extend({ id: objectId.optional() }), query);
-    const where = { ...(id && { _id: id }), ...(status ? { locked: status === 'locked' ? true : { $ne: true } } : {}), ...(q ? { name: localFilter(q) } : {}) };
+    const { page, q, status, id, kind } = read(pageQuery.extend({ id: objectId.optional(), kind: z.enum(['live', 'demo']).optional() }), query);
+    const matchId = objectId.safeParse(q);
+    const where = { ...(id && { _id: id }), ...(status ? { locked: status === 'locked' ? true : { $ne: true } } : {}),
+      ...(kind && { demoMode: kind === 'demo' ? { $ne: null } : null }),
+      ...(q ? { $or: [{ name: localFilter(q) }, ...(matchId.success ? [{ _id: matchId.data }] : [])] } : {}) };
     const [tenants, total] = await Promise.all([
       Tenant.find(where).select(tenantFields).sort('-createdAt -_id').skip(skip(page)).limit(take).lean(), Tenant.countDocuments(where),
     ]);
@@ -235,7 +293,7 @@ export class PlatformController {
     const [tenant] = await withTenantSummary([found(await Tenant.findById(id).select(tenantFields).lean())]);
     const [branches, owners, history, invoices] = await Promise.all([
       Branch.find({ tenantId: id }).select('name mode createdAt').lean(), Membership.find({ tenantId: id, role: 'OWNER' }).lean(),
-      AdminAuditLog.find({ targetId: { $in: [tenant._id, ...tenant.subscriptions.map(item => item._id)] } }).sort('-createdAt').limit(25).lean(),
+      AdminAuditLog.find({ targetId: { $in: [tenant._id, ...tenant.subscriptions.map(item => item._id)] } }).select(auditListFields).sort('-createdAt').limit(25).lean(),
       SaaSInvoice.find({ subscriptionId: { $in: tenant.subscriptions.map(item => item._id) } }).sort('-createdAt').limit(25).setOptions({ useBigInt64: true }).lean(),
     ]);
     const users = await User.find({ _id: { $in: owners.map(owner => owner.userId) } }).select('name email phone registrationPhone locked').lean();
@@ -247,7 +305,9 @@ export class PlatformController {
   async branches(@Req() req: Request, @Query() query: unknown) {
     await platformActor(req, 'platform.read');
     const input = read(z.object({ page: pageNumber, q: z.string().trim().max(100).optional(), tenantId: objectId.optional(), mode: z.enum(branchModes).optional() }), query);
-    const where = { ...(input.tenantId && { tenantId: input.tenantId }), ...(input.q && { name: localFilter(input.q) }), ...(input.mode && { mode: input.mode }) };
+    const matchId = objectId.safeParse(input.q);
+    const where = { ...(input.tenantId && { tenantId: input.tenantId }), ...(input.mode && { mode: input.mode }),
+      ...(input.q && { $or: [{ name: localFilter(input.q) }, ...(matchId.success ? [{ _id: matchId.data }] : [])] }) };
     const [items, total] = await Promise.all([
       Branch.find(where).select('name mode tenantId createdAt').sort('-createdAt -_id').skip(skip(input.page)).limit(take).lean(),
       Branch.countDocuments(where),
@@ -255,6 +315,21 @@ export class PlatformController {
     const tenants = await Tenant.find({ _id: { $in: items.map(item => item.tenantId) } }).select('name').lean();
     const names = new Map(tenants.map(item => [String(item._id), item.name]));
     return { items: items.map(item => ({ ...item, tenantName: names.get(String(item.tenantId)) })), total, page: input.page, take };
+  }
+
+  @Get('branches/:id')
+  async branch(@Req() req: Request, @Param('id') rawId: string) {
+    await platformActor(req, 'platform.read');
+    const branch = found(await Branch.findById(read(objectId, rawId))
+      .select('name createdAt tenantId mode location bankAccount vnpayMerchantId onlineBookingEnabled onlineBookingPaused tableQrOrdering tableQrRequiresApproval').lean());
+    const [tenant, payment] = await Promise.all([
+      Tenant.findById(branch.tenantId).select(tenantFields).lean(),
+      Payment.findOne({ tenantId: branch.tenantId, branchId: branch._id }).select('paidAt').sort('-paidAt').lean(),
+    ]);
+    return { _id: branch._id, name: branch.name, mode: branch.mode, createdAt: branch.createdAt, tenant, history: [],
+      branchSettings: { pinned: !!branch.location, bankConfigured: !!(branch.bankAccount?.bank && branch.bankAccount?.account),
+        vnpayConfigured: !!branch.vnpayMerchantId, booking: !branch.onlineBookingEnabled ? 'OFF' : branch.onlineBookingPaused ? 'PAUSED' : 'OPEN',
+        qr: branch.tableQrOrdering, qrApproval: branch.tableQrRequiresApproval !== false, paidAt: payment?.paidAt } };
   }
 
   @Patch('tenants/:id/status')
@@ -334,10 +409,10 @@ export class PlatformController {
     const [details] = await withPlans([contract]);
     const [tenant, history, invoices, transferReviews] = await Promise.all([
       Tenant.findById(contract.tenantId).select('name locked').lean(),
-      AdminAuditLog.find({ targetId: id }).sort('-createdAt -_id').limit(25).lean(),
+      AdminAuditLog.find({ targetId: id }).select(auditListFields).sort('-createdAt -_id').limit(25).lean(),
       SaaSInvoice.find({ subscriptionId: id }).sort('-createdAt -_id').limit(25).setOptions({ useBigInt64: true }).lean(),
       IncomingTransfer.find({ subscriptionId: id, status: 'REVIEW' })
-        .select('reference bankReference amount reviewReason createdAt').sort('-createdAt -_id').limit(25).lean(),
+        .select('reference bankReference amount reviewReason reviewNote reviewedAt createdAt').sort('-createdAt -_id').limit(25).lean(),
     ]);
     return { ...details, tenant, history, invoices, transferReviews };
   }
@@ -443,6 +518,55 @@ export class PlatformController {
     return { items: invoices.map(item => ({ ...item, subscription: byId.get(String(item.subscriptionId)) })), total, page: input.page, take };
   }
 
+  @Get('transfers')
+  async transfers(@Req() req: Request, @Query() query: unknown) {
+    await platformActor(req, 'platform.read');
+    const { page, status, q } = read(z.object({ page: pageNumber, status: z.enum(['pending', 'reviewed', 'matched']).default('pending'),
+      q: z.string().trim().max(100).optional() }), query);
+    const search = q ? localFilter(q) : undefined;
+    const filterStatus: 'MATCHED' | 'REVIEW' = status === 'matched' ? 'MATCHED' : 'REVIEW';
+    const where = { ...subscriptionTransfer, status: filterStatus,
+      ...(status === 'pending' ? { reviewedAt: null } : status === 'reviewed' ? { reviewedAt: { $type: 'date' as const } } : {}),
+      ...(search && { $or: [{ reference: search }, { bankReference: search }, { transactionId: search }] }) };
+    const [items, total] = await Promise.all([
+      IncomingTransfer.find(where).select('reference bankReference transactionId tenantId amount status createdAt reviewedAt reviewReason')
+        .sort('-createdAt -_id').skip(skip(page)).limit(take).lean(), IncomingTransfer.countDocuments(where),
+    ]);
+    const tenants = await Tenant.find({ _id: { $in: items.map(item => item.tenantId).filter(Boolean) } }).select('name demoMode').lean();
+    const byId = new Map(tenants.map(item => [String(item._id), item]));
+    return { items: items.map(item => ({ ...item, tenant: byId.get(String(item.tenantId)) })), total, page, take };
+  }
+
+  @Get('transfers/:id')
+  async transfer(@Req() req: Request, @Param('id') rawId: string) {
+    await platformActor(req, 'platform.read');
+    const item = found(await IncomingTransfer.findOne({ _id: read(objectId, rawId), ...subscriptionTransfer })
+      .select('reference bankReference transactionId tenantId subscriptionId amount status createdAt reviewedAt reviewedBy reviewReason reviewNote').lean());
+    const [tenant, reviewer, invoice] = await Promise.all([
+      item.tenantId ? Tenant.findById(item.tenantId).select('name demoMode').lean() : undefined,
+      item.reviewedBy ? User.findById(item.reviewedBy).select('name').lean() : undefined,
+      item.bankReference && item.subscriptionId ? SaaSInvoice.findOne({ subscriptionId: item.subscriptionId, reference: item.bankReference })
+        .select('reference amountVnd paidAt').setOptions({ useBigInt64: true }).lean() : undefined,
+    ]);
+    return { ...item, tenant, reviewer: reviewer?.name, invoices: invoice ? [invoice] : [], history: [] };
+  }
+
+  @Post('transfers/:id/review')
+  async reviewTransfer(@Req() req: Request, @Param('id') rawId: string, @Body() body: unknown) {
+    const actor = await platformActor(req, 'platform.write');
+    const id = read(objectId, rawId);
+    const { reason: reviewNote } = read(z.object({ reason }).strict(), body);
+    return audited(actor, 'SUBSCRIPTION_TRANSFER_REVIEW', reviewNote, async session => {
+      const item = found(await IncomingTransfer.findOne({ _id: id, ...subscriptionTransfer }).select('status reviewedAt').session(session).lean());
+      if (item.status !== 'REVIEW' || item.reviewedAt) throw new ConflictException('Khoản chuyển này đã được xử lý.');
+      const reviewedAt = new Date();
+      const after = await IncomingTransfer.updateOne({ _id: id, status: 'REVIEW', reviewedAt: null },
+        { $set: { reviewNote, reviewedAt, reviewedBy: actor } }, { session });
+      if (!after.modifiedCount) throw new ConflictException('Khoản chuyển này vừa được quản trị viên khác kiểm tra.');
+      return { id, before: { status: item.status }, after: { status: item.status, reviewedAt, reviewedBy: actor } };
+    });
+  }
+
   @Post('invoices')
   async invoice(@Req() req: Request, @Body() body: unknown) {
     const actor = await platformActor(req, 'platform.write');
@@ -467,6 +591,15 @@ export class PlatformController {
     return { items, total, page: input.page, take };
   }
 
+  @Get('notifications/:id')
+  async notification(@Req() req: Request, @Param('id') rawId: string) {
+    await platformActor(req, 'platform.read');
+    const event = found(await SystemNotification.findById(read(objectId, rawId)).lean());
+    const actor = await User.findById(event.actorId).select('name email').lean();
+    return { _id: event._id, title: event.title, kind: event.kind, body: event.body, actor, publishedAt: event.publishedAt,
+      recipients: event.tenantIds.length, history: [] };
+  }
+
   @Post('notifications')
   async notify(@Req() req: Request, @Body() body: unknown) {
     const actor = await platformActor(req, 'platform.write');
@@ -482,9 +615,10 @@ export class PlatformController {
       if (target.type === 'plan') {
         const versions = await PlanVersion.find({ planId: target.id }).session(session).select('_id').lean();
         const contracts = await Subscription.find({ status: 'ACTIVE', planVersionId: { $in: versions.map(item => item._id) } }).session(session).select('tenantId').lean();
-        tenantIds = contracts.map(item => item.tenantId);
+        const tenants = await Tenant.find({ _id: { $in: contracts.map(item => item.tenantId) }, demoMode: null }).session(session).select('_id').lean();
+        tenantIds = tenants.map(item => item._id);
       } else {
-        const tenants = await Tenant.find(target.type === 'tenant' ? { _id: target.id } : {}).session(session).select('_id').lean();
+        const tenants = await Tenant.find(target.type === 'tenant' ? { _id: target.id } : { demoMode: null }).session(session).select('_id').lean();
         tenantIds = tenants.map(item => item._id);
       }
       found(tenantIds[0], 'Không có doanh nghiệp nhận thông báo');
@@ -496,13 +630,28 @@ export class PlatformController {
   @Get('audit-logs')
   async logs(@Req() req: Request, @Query() query: unknown) {
     await platformActor(req, 'platform.read');
-    const input = read(z.object({ page: pageNumber, q: z.string().trim().max(100).optional(), targetId: objectId.optional() }), query);
-    const where = { ...(input.targetId && { targetId: input.targetId }), ...(input.q && { $or: [{ action: localFilter(input.q) }, { reason: localFilter(input.q) }] }) };
+    const input = read(z.object({ page: pageNumber, q: z.string().trim().max(100).optional(), targetId: objectId.optional(),
+      actorId: objectId.optional(), from: z.string().date().optional(), to: z.string().date().optional(),
+    }).refine(input => !input.from || !input.to || input.to >= input.from, 'Ngày kết thúc phải từ ngày bắt đầu.'), query);
+    const search = input.q ? localFilter(input.q) : undefined;
+    const matchId = objectId.safeParse(input.q);
+    const where = { ...(input.targetId && { targetId: input.targetId }), ...(input.actorId && { actorId: input.actorId }),
+      ...((input.from || input.to) && { createdAt: { ...(input.from && { $gte: new Date(input.from + 'T00:00:00+07:00') }),
+        ...(input.to && { $lt: new Date(shiftDays(input.to, 1) + 'T00:00:00+07:00') }) } }),
+      ...(search && { $or: [{ action: search }, { reason: search }, ...(matchId.success ? [{ targetId: matchId.data }, { actorId: matchId.data }] : [])] }) };
     const [items, total] = await Promise.all([
-      AdminAuditLog.find(where).select('actorId targetId action reason createdAt').sort('-createdAt -_id').skip(skip(input.page)).limit(take).lean(), AdminAuditLog.countDocuments(where),
+      AdminAuditLog.find(where).select(auditListFields).sort('-createdAt -_id').skip(skip(input.page)).limit(take).lean(), AdminAuditLog.countDocuments(where),
     ]);
     const users = await User.find({ _id: { $in: items.map(item => item.actorId) } }).select('name email').lean();
     const actors = new Map(users.map(user => [String(user._id), user]));
     return { items: items.map(item => ({ ...item, actor: actors.get(String(item.actorId)) })), total, page: input.page, take };
+  }
+
+  @Get('audit-logs/:id')
+  async log(@Req() req: Request, @Param('id') rawId: string) {
+    await platformActor(req, 'platform.read');
+    const { before, after, ...item } = found(await AdminAuditLog.findById(read(objectId, rawId)).lean());
+    const actor = await User.findById(item.actorId).select('name email').lean();
+    return { ...item, actor, auditBefore: auditSnapshot(before), auditAfter: auditSnapshot(after), history: [] };
   }
 }

@@ -3,11 +3,13 @@
 import { useLanguage } from '@/i18n/language';
 import { LanguageSwitch } from '@/components/language-switch';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { Layers3 } from 'lucide-react';
 import { FullscreenButton } from '@/components/fullscreen-button';
 
 export default function Pricing() {
   const { homeHref, t } = useLanguage();
+  if (process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true') redirect('/dashboard');
   return <div className="landing">
     <nav data-fullscreen-header>
       <a className="brand" href={homeHref}><Layers3/> JUEE POS</a>

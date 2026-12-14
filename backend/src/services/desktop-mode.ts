@@ -22,4 +22,7 @@ export type DesktopData = {
   lastBackup?: DesktopBackupManifest & { database: string };
   backupAttempt?: { database: string; sha256: string };
   automatic?: { database: string; cloudId: string; secret: string; lastError?: string };
+  retailSync?: { database: string; cloudId: string; secret: string; scopes: { tenantId: string; branchId: string }[];
+    restaurantScopes?: { tenantId: string; branchId: string }[];
+    error?: 'connection' | 'permission' | 'conflict'; detail?: string; syncedAt?: Date };
 };

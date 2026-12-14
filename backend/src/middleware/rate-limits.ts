@@ -15,6 +15,7 @@ export function apiRateLimit({ windowMs, limit, message, postOnly = false, skipS
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skipSuccessfulRequests,
+    ...(process.env.JUEE_LOCAL_API_SOCKET ? { keyGenerator: () => 'local-device' } : {}),
     skip: request => request.method === 'OPTIONS' || (postOnly && request.method !== 'POST'),
     message: { statusCode: 429, message },
   });

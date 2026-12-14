@@ -8,6 +8,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Shield } from 'lucide-react';
 import { maskAccountContact } from '@/lib/format';
 import { api, setToken } from '@/services/api-client';
+import { CloudBackups } from './cloud-backups';
+
+const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
 
 type Session = { id: string; current: boolean; createdAt: string | null; expiresAt: string };
 type CurrentAccount = { id: string; name: string; email?: string; phone?: string; hasPassword: boolean };
@@ -72,8 +75,9 @@ export function AccountSecurity() {
       {account.data && <div className="list-row"><div><small>{t("Tài khoản đang đăng nhập")}</small><strong>{account.data.name}</strong>
         <small>{maskAccountContact(account.data)}</small></div></div>}
       {error && <p className="error" role="alert">{t(error)}</p>}
-      {account.data && <form onSubmit={changePassword}>
-        {initialPassword ? <p className="muted">{t("Bạn có thể đặt mật khẩu trong vòng 5 phút sau khi")} <Link href={'/login?' + new URLSearchParams({ next: pathname })}>{t("đăng nhập bằng Google")}</Link>.</p> :
+      {desktop && <a className="plain" href="https://juee-pos-web.onrender.com/dashboard/security" target="_blank" rel="noreferrer">{t("Đổi mật khẩu trên website")}</a>}
+      {account.data && !desktop && <form onSubmit={changePassword}>
+        {initialPassword ? <p className="muted">{t("Bạn có thể đặt mật khẩu trong vòng 5 phút sau khi")} <Link href={'/login?' + new URLSearchParams({ next: pathname })}>{t("đăng nhập lại bằng tài khoản Google hoặc Zalo của bạn")}</Link>.</p> :
           <label>{t("Mật khẩu hiện tại")}<input name="currentPassword" type="password" autoComplete="current-password" minLength={12} maxLength={128} required/></label>}
         <label>{t("Mật khẩu mới")}<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label>
         <label>{t("Nhập lại mật khẩu")}<input name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label>
@@ -91,5 +95,6 @@ export function AccountSecurity() {
         </div><button className="plain" disabled={busy} onClick={() => void revoke(session)}>{session.current ? t("Đăng xuất") : t("Thu hồi")}</button>
       </div>)}
     </div>
+    {desktop && <CloudBackups/>}
   </section>;
 }

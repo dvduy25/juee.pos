@@ -19,6 +19,7 @@ import { found, isDuplicate, mongoId } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { amount, discountCode, pageSchema } from '../validators/sales';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
+import { cashierShift } from '../services/register-shifts';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const rate = z.number().int().min(0).max(10000);
@@ -244,7 +245,8 @@ export class FinanceController {
     return idempotent(scope, 'CASH_ENTRY', key, { actorId, input }, async session => {
       await access(req, route.tenantId, route.branchId, 'finance.manage', session);
       const category = input.expenseKind ? expenseLabels[input.expenseKind] : input.category;
-      const entry = await CashEntry.insertOne({ ...scope, actorId: mongoId(actorId), ...input, category }, { session });
+      const shift = input.method === 'CASH' ? await cashierShift(scope, actorId, session, input.occurredAt) : null;
+      const entry = await CashEntry.insertOne({ ...scope, actorId: mongoId(actorId), ...input, category, shiftId: shift?._id }, { session });
       await logChange(scope, actorId, 'CASH_ENTRY_CREATE', entry._id, session);
       return entry.toObject();
     });

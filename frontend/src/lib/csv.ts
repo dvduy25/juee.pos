@@ -1,4 +1,12 @@
+declare global {
+  interface Window { jueeNativeDownload?: (file: Blob, name: string) => void }
+}
+
 export function downloadFile(file: Blob, name: string) {
+  if (window.jueeNativeDownload) {
+    window.jueeNativeDownload(file, name);
+    return;
+  }
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;

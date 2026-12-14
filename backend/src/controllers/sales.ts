@@ -21,6 +21,7 @@ import { createVnpayIntent, vnpayCheckoutUrl } from '../services/vnpay';
 import { qrImage } from '../utils/qr';
 import type { ClientSession } from 'mongoose';
 import type { Scope } from '../middleware/business-access';
+import { cashierShift } from '../services/register-shifts';
 
 const paramsId = (value: string) => read(objectId, value);
 type Route = { tenantId: string; branchId: string; id: string };
@@ -454,7 +455,9 @@ export class SalesController {
       const fullRefund = bill.status === 'PAID' && input.amount === bill.paidAmount;
       const salesBeforeTax = bill.status === 'PAID' ? refundBeforeTax(input.amount, bill.totalAmount, bill.taxAmount ?? 0,
         bill.totalAmount - bill.paidAmount) : undefined;
-      const refund = new Refund({ ...scope, paymentId: id, actorId, amount: input.amount, reason: input.reason, salesBeforeTax });
+      const shift = await cashierShift(scope, actorId, session);
+      const refund = new Refund({ ...scope, paymentId: id, actorId, amount: input.amount, reason: input.reason, salesBeforeTax,
+        shiftId: shift?._id, method: payment.method });
       if (fullRefund || input.returnLines) {
         const orders = await Order.find({ ...scope, billId: bill._id, _id: { $in: bill.orderIds } }).session(session);
         if (fullRefund && input.returnLines) stockReturnPlan(orders.flatMap(order => order.items), input.returnLines);

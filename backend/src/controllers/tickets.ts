@@ -14,6 +14,7 @@ import { found, isDuplicate, localFilter, mongoId } from '../utils/db';
 import { qrImage } from '../utils/qr';
 import { label, objectId, read, vnd } from '../validators/common';
 import { pageSchema } from '../validators/sales';
+import { cashierShift } from '../services/register-shifts';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const dateTime = z.string().datetime({ offset: true }).transform(value => new Date(value)).nullable().optional();
@@ -136,8 +137,9 @@ export class TicketsController {
       if (await AdmissionTicket.exists({ ...scope, saleId: sale._id, usedAt: { $type: 'date' } }).session(session)) {
         throw new ConflictException('Chỉ hoàn lượt bán khi tất cả vé trong lượt bán đều chưa soát.');
       }
+      const shift = await cashierShift(scope, actorId, session);
       const refund = await TicketRefund.insertOne({ ...scope, saleId: sale._id, actorId, reason, method,
-        amount: sale.amount, quantity: sale.quantity, typeName: sale.typeName }, { session });
+        amount: sale.amount, quantity: sale.quantity, typeName: sale.typeName, shiftId: shift?._id }, { session });
       sale.refundedAt = refund.createdAt;
       await sale.save({ session });
       await logChange(scope, actorId, 'TICKET_REFUND', sale._id, session, { refundId: refund._id });
@@ -168,8 +170,9 @@ export class TicketsController {
         if (input.quantity > remaining) throw new ConflictException(`Loại vé này chỉ còn ${remaining} vé.`);
       }
       const ticketMode = input.ticketMode ?? 'SEPARATE';
+      const shift = await cashierShift(scope, actorId, session);
       const sale = await TicketSale.insertOne({ ...scope, ...input, ticketMode, typeName: type.name, unitPrice: price,
-        amount: price * input.quantity, paidAt: now, actorId }, { session });
+        amount: price * input.quantity, paidAt: now, actorId, shiftId: shift?._id }, { session });
       await AdmissionTicket.insertMany(ticketEntryQuantities(input.quantity, ticketMode).map(entryQuantity => ({ ...scope, saleId: sale._id, entryQuantity,
         typeName: type.name, admissionStartsAt: type.admissionStartsAt, admissionEndsAt: type.admissionEndsAt,
         code: `VE-${randomBytes(10).toString('hex').toUpperCase()}` })), { session });

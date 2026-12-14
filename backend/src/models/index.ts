@@ -21,13 +21,15 @@ export const memberKioskMethods = ['CARD', 'MEMBER_CODE'] as const;
 export type AccountTokenKind = 'VERIFY_EMAIL' | 'RESET_PASSWORD';
 
 const users = new Schema({
-  email: String, name: text, phone: String, registrationPhone: String, passwordHash: String, googleSubject: String,
+  email: String, name: text, phone: String, registrationPhone: String, passwordHash: String, googleSubject: String, zaloSubject: String,
   registrationIdDigest: { type: String, select: false }, citizenIdIssuedOn: { type: String, select: false }, registrationPhoneVerifiedAt: Date,
   emailVerifiedAt: Date, emailVerificationRequired: Boolean, lastLoginAt: Date, trialStartedAt: Date, tenantWriteToken: String,
   managedByTenantId: { type: Schema.Types.ObjectId, select: false },
   locked: { type: Boolean, default: false },
 }, { collection: 'User', timestamps: true });
 users.index({ googleSubject: 1 }, { unique: true, partialFilterExpression: { googleSubject: { $type: 'string' } } });
+export const zaloSubjectIndex = { unique: true, partialFilterExpression: { zaloSubject: { $type: 'string' } } };
+users.index({ zaloSubject: 1 }, zaloSubjectIndex);
 export const accountEmailIndex = { name: 'user_email_unique', unique: true, sparse: true };
 users.index({ email: 1 }, accountEmailIndex);
 export const registrationPhoneIndex = { unique: true, partialFilterExpression: { registrationPhone: { $type: 'string' } } };
@@ -60,7 +62,7 @@ export const UserSession = model('Session', new Schema({
   userId: { ...id, index: true }, refreshHash: { ...text, unique: true },
   expiresAt: { type: Date, required: true, expires: 0 }, mfa: { type: Boolean, default: false },
   surface: { type: String, enum: ['customer', 'admin'] },
-  googleAuthenticatedAt: Date,
+  googleAuthenticatedAt: Date, socialAuthenticatedAt: Date, desktopVerified: Boolean,
   staffMode: new Schema({ tenantId: id, branchId: id }, { _id: false }), modeVersion: String, workWriteToken: String,
   selectedBranch: new Schema({ tenantId: id, branchId: id }, { _id: false }),
 }, { collection: 'Session', timestamps: true }));
@@ -68,8 +70,10 @@ export const UserSession = model('Session', new Schema({
 const bookingSlugIndex = { unique: true, partialFilterExpression: { bookingSlug: { $type: 'string' } } };
 const tenants = new Schema({
   name: text, locked: { type: Boolean, default: false }, branchWriteToken: String, bookingSlug: String,
+  demoOwnerId: { type: Schema.Types.ObjectId, select: false }, demoMode: { type: String, enum: branchModes },
 }, { collection: 'Tenant', timestamps: true });
 tenants.index({ bookingSlug: 1 }, bookingSlugIndex);
+tenants.index({ demoOwnerId: 1, demoMode: 1 }, { unique: true, partialFilterExpression: { demoOwnerId: { $type: 'objectId' }, demoMode: { $type: 'string' } } });
 export const Tenant = model('Tenant', tenants);
 
 const branches = new Schema({
@@ -156,7 +160,7 @@ const purchaseLines = new Schema({ itemId: id, name: text, code: text, unit: tex
   subtotal: money, taxBps: money, taxAmount: money, expiresOn: String }, { _id: false });
 const purchases = new Schema({ tenantId: id, branchId: id, actorId: id, supplier: text, reference: String,
   lines: { type: [purchaseLines], required: true }, subtotal: money, taxAmount: money, totalAmount: money,
-  method: { ...text, enum: ['CASH', 'TRANSFER'] } }, { timestamps: true });
+  method: { ...text, enum: ['CASH', 'TRANSFER'] }, shiftId: Schema.Types.ObjectId }, { timestamps: true });
 purchases.index({ tenantId: 1, branchId: 1, createdAt: -1, _id: -1 });
 export const PurchaseReceipt = model('PurchaseReceipt', purchases);
 
@@ -170,7 +174,7 @@ export const RetailPromotion = model('RetailPromotion', promotions);
 
 export const expenseKinds = ['STAFF', 'RENT', 'UTILITIES', 'OTHER'] as const;
 const cashEntries = new Schema({ tenantId: id, branchId: id, actorId: id, note: text, category: text,
-  expenseKind: { type: String, enum: expenseKinds }, occurredAt: Date,
+  expenseKind: { type: String, enum: expenseKinds }, occurredAt: Date, shiftId: Schema.Types.ObjectId,
   direction: { ...text, enum: ['IN', 'OUT'] }, method: { ...text, enum: ['CASH', 'TRANSFER'] }, amount: money },
 { timestamps: true });
 cashEntries.index({ tenantId: 1, branchId: 1, createdAt: -1 });
@@ -203,7 +207,7 @@ facilityMembers.index({ tenantId: 1, branchId: 1, code: 1 }, { unique: true, par
 export const FacilityMember = model('FacilityMember', facilityMembers);
 
 const memberPayments = new Schema({
-  tenantId: id, branchId: id, memberId: id, memberName: text, planId: id, planName: text, actorId: id,
+  tenantId: id, branchId: id, memberId: id, memberName: text, planId: id, planName: text, actorId: id, shiftId: Schema.Types.ObjectId,
   amount: { ...money, min: 1 }, method: { ...text, enum: recordedPaymentMethods }, paidAt: { type: Date, required: true },
 }, { timestamps: true });
 memberPayments.index({ tenantId: 1, branchId: 1, paidAt: -1, _id: -1 });
@@ -266,6 +270,7 @@ const hotelBookings = new Schema({ tenantId: id, branchId: id, roomId: id, roomC
   hourlyNextRate: { ...money, required: false }, billedHours: Number, overdueHours: Number, overdueAmount: Number,
   closedReason: String,
   checkedInAt: Date, checkedOutAt: Date, paidAt: Date, paymentMethod: { type: String, enum: recordedPaymentMethods }, paidBy: Schema.Types.ObjectId,
+  shiftId: Schema.Types.ObjectId,
 }, { timestamps: true });
 hotelBookings.index({ tenantId: 1, branchId: 1, roomId: 1, status: 1, startsOn: 1, endsOn: 1 });
 hotelBookings.index({ tenantId: 1, branchId: 1, roomId: 1, status: 1, startsAt: 1, endsAt: 1 });
@@ -285,7 +290,7 @@ ticketTypes.index({ tenantId: 1, branchId: 1, name: 1 }, { unique: true });
 export const TicketType = model('TicketType', ticketTypes);
 
 const ticketSales = new Schema({ tenantId: id, branchId: id, typeId: id, typeName: text, unitPrice: money,
-  quantity: { ...money, min: 1, max: 50 }, amount: money, actorId: id,
+  quantity: { ...money, min: 1, max: 50 }, amount: money, actorId: id, shiftId: Schema.Types.ObjectId,
   ticketMode: { type: String, enum: ticketIssueModes },
   admissionRevision: { type: Number, select: false },
   buyerName: String, buyerPhone: String,
@@ -296,7 +301,7 @@ ticketSales.index({ tenantId: 1, branchId: 1, paidAt: -1, _id: -1 });
 ticketSales.index({ tenantId: 1, branchId: 1, typeId: 1 });
 export const TicketSale = model('TicketSale', ticketSales);
 
-const ticketRefunds = new Schema({ tenantId: id, branchId: id, saleId: id, actorId: id, typeName: text,
+const ticketRefunds = new Schema({ tenantId: id, branchId: id, saleId: id, actorId: id, typeName: text, shiftId: Schema.Types.ObjectId,
   quantity: { ...money, min: 1, max: 50 }, amount: money, reason: text,
   method: { ...text, enum: recordedPaymentMethods },
 }, { timestamps: true });
@@ -444,6 +449,7 @@ const platformAudit = new Schema({
 }, { collection: 'AdminAuditLog', timestamps: true });
 platformAudit.index({ targetId: 1, createdAt: -1 });
 platformAudit.index({ createdAt: -1 });
+platformAudit.index({ actorId: 1, createdAt: -1 });
 export const AdminAuditLog = model('AdminAuditLog', platformAudit);
 
 const notifications = new Schema({
@@ -558,6 +564,7 @@ export const Payment = model('Payment', payments);
 
 const returnedLine = new Schema({ lineId: id, warehouseItemId: id, quantity: money }, { _id: false });
 const refunds = new Schema({ ...branchKey, paymentId: id, actorId: id, amount: money, reason: text,
+  shiftId: Schema.Types.ObjectId, method: { type: String, enum: recordedPaymentMethods },
   salesBeforeTax: { ...money, required: false }, returnLines: { type: [returnedLine], default: undefined } }, { timestamps: true });
 refunds.index({ tenantId: 1, branchId: 1, createdAt: -1 });
 refunds.index({ tenantId: 1, branchId: 1, paymentId: 1, createdAt: 1 });
@@ -627,8 +634,11 @@ export const Register = model('Register', registers);
 const shifts = new Schema({
   ...branchKey, registerId: id, openedBy: id, closedBy: Schema.Types.ObjectId,
   openingCash: money, closingCash: Number, cashSales: Number, cashDifference: Number, closedAt: Date, status: text,
+  cashRefunds: Number, cashIn: Number, cashOut: Number, transfers: Number, expectedCash: Number,
+  confirmedBy: Schema.Types.ObjectId, confirmedAt: Date, confirmationNote: String,
 }, { timestamps: true });
 shifts.index({ tenantId: 1, branchId: 1, createdAt: -1 });
+shifts.index({ tenantId: 1, branchId: 1, openedBy: 1, status: 1 });
 export const Shift = model('Shift', shifts);
 
 const intents = new Schema({
@@ -649,10 +659,12 @@ const incomingTransfers = new Schema({
   status: { ...text, enum: ['MATCHED', 'REVIEW'] },
   tenantId: Schema.Types.ObjectId, branchId: Schema.Types.ObjectId, intentId: Schema.Types.ObjectId,
   subscriptionId: Schema.Types.ObjectId, checkoutId: Schema.Types.ObjectId, bankReference: String, reviewReason: String,
+  reviewedAt: Date, reviewedBy: Schema.Types.ObjectId, reviewNote: String,
 }, { timestamps: true });
 incomingTransfers.index({ provider: 1, transactionId: 1 }, { unique: true });
 incomingTransfers.index({ tenantId: 1, branchId: 1, status: 1, createdAt: -1 });
 incomingTransfers.index({ subscriptionId: 1, status: 1, createdAt: -1 }, { partialFilterExpression: { subscriptionId: { $type: 'objectId' } } });
+incomingTransfers.index({ status: 1, reviewedAt: 1, createdAt: -1 }, { partialFilterExpression: { checkoutId: { $type: 'objectId' } } });
 export const IncomingTransfer = model('IncomingTransfer', incomingTransfers);
 
 export const inventoryAiProviders = ['openai', 'gemini'] as const;

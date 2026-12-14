@@ -3,6 +3,7 @@
 import { MoneyInput } from '@/components/money-input';
 import { useLanguage } from '@/i18n/language';
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Plus } from 'lucide-react';
 import { BarcodeCamera } from '@/components/barcode-camera';
 import { BarcodeLabelButton, printableBarcode } from '@/components/barcode-label';
@@ -122,7 +123,10 @@ function WarehouseWorkspace({ purpose }: { purpose: 'count' | 'catalog' | 'gener
   const catalogOnly = purpose === 'catalog';
   const ingredient = usesTables(branch.mode) && branch.mode !== 'HYBRID';
   const [q, setQ] = useState('');
-  const [status, setStatus] = useState('');
+  const stockFilter = useSearchParams().get('stock') ?? '';
+  const initialStock = ['LOW', 'EMPTY', 'SOON', 'EXPIRED'].includes(stockFilter) ? stockFilter : '';
+  const [status, setStatus] = useState(initialStock);
+  useEffect(() => { setStatus(initialStock); setPage(1); }, [initialStock]);
   const [scanCode, setScanCode] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Selection>();

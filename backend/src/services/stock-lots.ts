@@ -57,3 +57,18 @@ export function issueStockLots(lots: readonly StockLot[], quantity: number, toda
   if (preferred > 0) available.unshift(...available.splice(preferred, 1));
   return sliceStockLots(available, 0, quantity);
 }
+
+export function stockAlertFilters(today: string, soonUntil: string) {
+  const lots = { $ifNull: ['$lots', [{ expiresOn: { $ifNull: ['$expiresOn', null] }, quantity: '$onHand' }]] };
+  const available = { $sum: { $map: { input: lots, as: 'lot', in: { $cond: [{ $or: [
+    { $eq: [{ $ifNull: ['$$lot.expiresOn', null] }, null] }, { $gte: ['$$lot.expiresOn', today] },
+  ] }, '$$lot.quantity', 0] } } } };
+  const low = { $expr: { $and: [{ $gt: [available, 0] }, { $lte: [available, '$minimum'] }] } };
+  const empty = { $expr: { $eq: [available, 0] } };
+  const expires = (condition: object) => ({ $expr: { $gt: [{ $size: { $filter: { input: lots, as: 'lot', cond: { $and: [
+    { $gt: ['$$lot.quantity', 0] }, { $ne: [{ $ifNull: ['$$lot.expiresOn', null] }, null] }, condition,
+  ] } } } }, 0] } });
+  const soon = expires({ $and: [{ $gte: ['$$lot.expiresOn', today] }, { $lte: ['$$lot.expiresOn', soonUntil] }] });
+  const expired = expires({ $lt: ['$$lot.expiresOn', today] });
+  return { LOW: low, EMPTY: empty, SOON: soon, EXPIRED: expired };
+}

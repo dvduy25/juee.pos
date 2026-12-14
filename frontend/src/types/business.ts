@@ -1,7 +1,7 @@
 import type { DisplayOrder } from './catalog';
 
 export type SubscriptionStatus = { status: string };
-export type Membership = { role: string; tenant: { id: string; name: string }; subscription?: SubscriptionStatus; canEditSharedCatalog?: boolean };
+export type Membership = { role: string; tenant: { id: string; name: string; demoMode?: Branch['mode'] }; subscription?: SubscriptionStatus; canEditSharedCatalog?: boolean };
 
 export function subscriptionActive(subscription?: SubscriptionStatus) {
   return subscription?.status === 'ACTIVE';

@@ -35,6 +35,7 @@ const permissions = {
   'bills.read': ['OWNER', 'MANAGER', 'CASHIER', 'ACCOUNTANT'],
   'bookings.manage': ['OWNER', 'MANAGER'],
   'bookings.serve': ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'],
+  'tasks.read': ['OWNER', 'MANAGER', 'WAITER', 'CASHIER', 'KITCHEN', 'INVENTORY'],
   'bookings.configure': ['OWNER'],
   'transfers.review': ['OWNER', 'MANAGER', 'ACCOUNTANT'],
   'payments.collect': ['OWNER', 'MANAGER', 'CASHIER'],
@@ -69,8 +70,8 @@ const permissions = {
 
 type Permission = keyof typeof permissions;
 const staffPermissions = new Set<Permission>([
-  'bookings.serve',
-  'catalog.read', 'orders.read', 'orders.create', 'orders.accept', 'bills.read', 'payments.collect', 'tables.serve', 'registers.read', 'kitchen.serve', 'members.read',
+  'bookings.serve', 'tasks.read',
+  'catalog.read', 'orders.read', 'orders.create', 'orders.accept', 'bills.read', 'payments.collect', 'tables.serve', 'registers.read', 'shifts.manage', 'kitchen.serve', 'members.read',
   'hotel.operate', 'tickets.operate', 'members.create', 'staff.clock', 'staff.face-clock', 'member-classes.read', 'member-classes.attendance',
 ]);
 export type Scope = { tenantId: Types.ObjectId; branchId: Types.ObjectId };

@@ -17,8 +17,13 @@ import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verif
 import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
 import { checkRegistrationOtp, consumeRegistrationOtp, registrationOtpChannels, registrationOtpOptions, sendRegistrationOtp } from '../services/registration-otp';
 import { requireBusinessAvailable, canSignIntoBusinessAccount, tenantMembership } from '../services/tenants';
-import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleDestination, googleFlowCookie, googleSignupCookie,
+import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleFlowCookie, googleSignupCookie,
   readGoogleFlow, readGoogleSignup } from '../services/google-auth';
+import { socialDestination } from '../services/social-auth';
+import { beginZalo, beginZaloSignup, exchangeZaloCode, readZaloFlow, readZaloSignup, zaloConfig, zaloCookie } from '../services/zalo-auth';
+import { desktopBindings, desktopCloudRequest, desktopCredentials, findDesktopCloudUser, openDesktopCloudAccount } from '../services/desktop-account';
+import { localDesktop } from '../services/desktop-mode';
+import { discardDesktopRecovery, offerDesktopRecovery } from '../services/desktop-recovery';
 
 const accountToken = z.string().regex(/^[a-f0-9]{64}$/);
 const signupConflict = 'Số điện thoại hoặc CCCD đã được đăng ký.';
@@ -32,7 +37,7 @@ const registrationIdentity = z.object({
 const authCookies = { customer: 'juee_refresh', admin: 'juee_admin_refresh' } as const;
 const sessionLifetimes = { customer: 14 * 86400 * 1000, admin: 8 * 3600 * 1000 };
 const cookieOptions = (surface: SessionSurface) => ({
-  httpOnly: true, secure: process.env.NODE_ENV === 'production',
+  httpOnly: true, secure: surface === 'customer' && process.env.NODE_ENV === 'production' && process.env.JUEE_LOCAL_DESKTOP !== 'true',
   sameSite: 'strict' as const, path: surface === 'admin' ? '/api/v1/admin-auth' : '/api/v1/auth',
 });
 
@@ -79,58 +84,76 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
   const phoneCredentials = z.object({ phone: accountPhone, password }).strict();
   const otp = z.string().regex(/^\d{6}$/);
   const input = admin ? read(credentials.extend({ otp }), body) : read(z.union([phoneCredentials, credentials]), body);
-  const user = await User.findOne('phone' in input ? { registrationPhone: input.phone } : { email: input.email });
-  if (!user?.passwordHash || user.locked || !await verify(user.passwordHash, input.password)) {
-    throw new UnauthorizedException('Thông tin đăng nhập không hợp lệ');
-  }
-  const grant = await PlatformGrant.findOne({ userId: user._id });
-  if (!admin && grant) throw new ForbiddenException('Hãy đăng nhập từ địa chỉ quản trị.');
-  const code = 'otp' in input && typeof input.otp === 'string' ? input.otp : undefined;
-  if (admin && (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !code || !authenticator.check(code, grant.totpSecret))) {
-    throw new UnauthorizedException('Thông tin đăng nhập hoặc mã xác thực không hợp lệ.');
-  }
-  if (user.emailVerificationRequired && !user.emailVerifiedAt) throw new ForbiddenException('Hãy xác minh email trước khi đăng nhập.');
-  const refresh = randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + sessionLifetimes[surface]);
-  const step = Math.floor(Date.now() / 30000);
-  const session = await transaction(async session => {
-    if (admin && grant) {
-      const used = await PlatformGrant.updateOne({ _id: grant._id, totpSecret: grant.totpSecret,
-        $or: [{ lastOtpStep: { $lt: step } }, { lastOtpStep: { $exists: false } }] }, { $set: { lastOtpStep: step } }, { session });
-      if (!used.matchedCount) throw new UnauthorizedException('Mã xác thực đã được dùng hoặc đã thay đổi.');
-    } else if (!await canSignIntoBusinessAccount(user._id, session)) {
-      throw new ForbiddenException('Cửa hàng chỉ cấp quyền đăng nhập cho chủ doanh nghiệp và quản lý.');
+  const cloud = !admin && localDesktop ? await openDesktopCloudAccount(read(desktopCredentials, body)) : undefined;
+  let recoveryOffered = false;
+  try {
+    const user = cloud ? await findDesktopCloudUser(cloud.account, input.password) :
+      await User.findOne('phone' in input ? { registrationPhone: input.phone } : { email: input.email });
+    if (!user?.passwordHash || user.locked || (!cloud && !await verify(user.passwordHash, input.password))) {
+      throw new UnauthorizedException('Thông tin đăng nhập không hợp lệ');
     }
-    const updated = await User.updateOne({ _id: user._id, locked: { $ne: true }, passwordHash: user.passwordHash },
-      { $set: { lastLoginAt: new Date() } }, { session });
-    if (!updated.matchedCount) throw new UnauthorizedException();
-    return UserSession.insertOne({ userId: user._id, refreshHash: digest(refresh), expiresAt, mfa: admin, surface }, { session });
-  });
-  return sessionResponse(res, session.id, refresh, expiresAt, undefined, surface);
+    const grant = await PlatformGrant.findOne({ userId: user._id });
+    if (!admin && grant) throw new ForbiddenException('Hãy đăng nhập từ địa chỉ quản trị.');
+    const code = 'otp' in input && typeof input.otp === 'string' ? input.otp : undefined;
+    if (admin && (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !code || !authenticator.check(code, grant.totpSecret))) {
+      throw new UnauthorizedException('Thông tin đăng nhập hoặc mã xác thực không hợp lệ.');
+    }
+    if (user.emailVerificationRequired && !user.emailVerifiedAt) throw new ForbiddenException('Hãy xác minh email trước khi đăng nhập.');
+    const refresh = randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + sessionLifetimes[surface]);
+    const step = Math.floor(Date.now() / 30000);
+    const session = await transaction(async session => {
+      if (admin && grant) {
+        const used = await PlatformGrant.updateOne({ _id: grant._id, totpSecret: grant.totpSecret,
+          $or: [{ lastOtpStep: { $lt: step } }, { lastOtpStep: { $exists: false } }] }, { $set: { lastOtpStep: step } }, { session });
+        if (!used.matchedCount) throw new UnauthorizedException('Mã xác thực đã được dùng hoặc đã thay đổi.');
+      } else if (!await canSignIntoBusinessAccount(user._id, session)) {
+        throw new ForbiddenException('Cửa hàng chỉ cấp quyền đăng nhập cho chủ doanh nghiệp và quản lý.');
+      }
+      const updated = await User.updateOne({ _id: user._id, locked: { $ne: true }, passwordHash: user.passwordHash },
+        { $set: { lastLoginAt: new Date() } }, { session });
+      if (!updated.matchedCount) throw new UnauthorizedException();
+      return UserSession.insertOne({ userId: user._id, refreshHash: digest(refresh), expiresAt, mfa: admin, surface,
+        desktopVerified: cloud ? true : undefined }, { session });
+    });
+    if (cloud) recoveryOffered = await offerDesktopRecovery(session.id, cloud).catch(() => false);
+    return sessionResponse(res, session.id, refresh, expiresAt, undefined, surface);
+  } finally {
+    if (!recoveryOffered) cloud?.close();
+  }
 }
 
-async function googleCustomer(profile: Pick<Awaited<ReturnType<typeof exchangeGoogleCode>>, 'subject' | 'email' | 'name'>,
+type SocialProfile = { subject: string; name: string } & ({ provider: 'google'; email: string } | { provider: 'zalo' });
+
+async function socialCustomer(profile: SocialProfile,
   identity?: ReturnType<typeof registrationDetails>, proof?: Awaited<ReturnType<typeof checkRegistrationOtp>>) {
   const refresh = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + sessionLifetimes.customer);
+  const subject = profile.provider === 'google' ? { googleSubject: profile.subject } : { zaloSubject: profile.subject };
   try {
     return await transaction(async session => {
-      let user = await User.findOne({ googleSubject: profile.subject }).select('+managedByTenantId').session(session);
-      if (identity && user) throw new ConflictException('Tài khoản Google này đã được đăng ký.');
+      let user = await User.findOne(subject).select('+managedByTenantId').session(session);
+      if (identity && user) throw new ConflictException(profile.provider === 'google' ?
+        'Tài khoản Google này đã được đăng ký.' : 'Tài khoản Zalo này đã được đăng ký.');
       if (!user) {
-        if (await User.exists({ email: profile.email }).session(session)) throw new ConflictException('Email này đã có tài khoản JUEE POS.');
+        if (profile.provider === 'google' && await User.exists({ email: profile.email }).session(session)) {
+          throw new ConflictException('Email này đã có tài khoản JUEE POS.');
+        }
         if (!identity) return undefined;
         const registrationPhoneVerifiedAt = await consumeRegistrationOtp(proof, session);
-        user = await User.insertOne({ email: profile.email, name: profile.name, googleSubject: profile.subject, ...identity,
-          registrationPhoneVerifiedAt, emailVerificationRequired: true, emailVerifiedAt: new Date() }, { session });
+        const emailDetails = profile.provider === 'google' ? {
+          email: profile.email, emailVerificationRequired: true, emailVerifiedAt: new Date(),
+        } : {};
+        user = await User.insertOne({ name: profile.name, ...subject, ...identity, ...emailDetails, registrationPhoneVerifiedAt }, { session });
       }
-      if (user.locked || !user.emailVerifiedAt || user.managedByTenantId || await PlatformGrant.exists({ userId: user.id }).session(session) ||
+      if (user.locked || ((profile.provider === 'google' || user.emailVerificationRequired) && !user.emailVerifiedAt) ||
+          user.managedByTenantId || await PlatformGrant.exists({ userId: user.id }).session(session) ||
           !await canSignIntoBusinessAccount(user._id, session)) throw new ForbiddenException();
       const authenticatedAt = new Date();
       const active = await User.updateOne({ _id: user.id, locked: { $ne: true } }, { $set: { lastLoginAt: authenticatedAt } }, { session });
       if (!active.matchedCount) throw new ForbiddenException();
       const loggedIn = await UserSession.insertOne({ userId: user._id, refreshHash: digest(refresh), expiresAt,
-        surface: 'customer', mfa: false, googleAuthenticatedAt: authenticatedAt }, { session });
+        surface: 'customer', mfa: false, socialAuthenticatedAt: authenticatedAt }, { session });
       return { sessionId: loggedIn.id, refresh, expiresAt };
     });
   } catch (cause) {
@@ -151,6 +174,11 @@ async function refreshSession(req: Request, res: Response, surface: SessionSurfa
   if (surface === 'admin' ? !canAdmin(previous.mfa, grant?.permissions ?? [], 'platform.read') : grant || !await canSignIntoBusinessAccount(previous.userId)) {
     throw new UnauthorizedException();
   }
+  // Android can terminate after the API returns a rotated cookie and before WebView persists it.
+  // Keep the cloud-verified session usable in the private local API until it expires or is revoked.
+  if (surface === 'customer' && localDesktop && process.env.JUEE_LOCAL_API_SOCKET && previous.desktopVerified) {
+    return sessionResponse(res, previous.id, token, previous.expiresAt, previous.modeVersion, surface);
+  }
   const refresh = randomBytes(32).toString('hex');
   const updated = await UserSession.findOneAndUpdate({ _id: previous._id, refreshHash }, { $set: { refreshHash: digest(refresh) } }, { returnDocument: 'after' });
   if (!updated) throw new UnauthorizedException();
@@ -165,6 +193,7 @@ async function logoutSession(req: Request, res: Response, surface: SessionSurfac
     try {
       const session = await authenticate(req, { surface });
       await UserSession.deleteOne({ _id: session.id });
+      if (localDesktop) discardDesktopRecovery(session.id);
     } catch (error) {
       if (!(error instanceof UnauthorizedException)) throw error;
     }
@@ -176,6 +205,11 @@ async function logoutSession(req: Request, res: Response, surface: SessionSurfac
 
 @Controller('admin-auth')
 export class AdminAuthController {
+  @Get('ready')
+  ready() {
+    return { service: 'juee-local-admin' };
+  }
+
   @Post('login')
   login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return loginSession(req, res, body, 'admin');
@@ -203,7 +237,7 @@ export class AdminAuthController {
 export class AuthController {
   @Get('providers')
   providers(@Query('origin') origin: unknown) {
-    return { google: !!googleConfig(process.env, origin) };
+    return { google: !!googleConfig(process.env, origin), zalo: !!zaloConfig(process.env, origin) };
   }
 
   @Get('google/start')
@@ -238,7 +272,7 @@ export class AuthController {
     try {
       const profile = await exchangeGoogleCode(config, flow, result.data.code);
       if (!profile.emailAuthoritative) return failure('unsupported_email');
-      const customer = await googleCustomer(profile);
+      const customer = await socialCustomer({ ...profile, provider: 'google' });
       if (!customer) {
         const signup = googleSignupCookie();
         const pending = beginGoogleSignup({ ...profile, next: flow.next, origin: config.origin });
@@ -246,7 +280,7 @@ export class AuthController {
         return res.redirect(303, '/register/google');
       }
       sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
-      const next = googleDestination(flow.next, config.origin);
+      const next = socialDestination(flow.next, config.origin);
       return res.redirect(303, flow.accessTransition ? '/login?' + new URLSearchParams({ google: 'connected', next }) : next);
     } catch (cause) {
       if (cause instanceof ConflictException) return failure('existing');
@@ -267,16 +301,82 @@ export class AuthController {
     }
     const input = read(registrationIdentity.strict(), body);
     const proof = await checkRegistrationOtp(input.phone, input.otp);
-    const customer = await googleCustomer(pending, registrationDetails(input), proof);
+    const customer = await socialCustomer({ ...pending, provider: 'google' }, registrationDetails(input), proof);
     if (!customer) throw new UnauthorizedException();
     res.clearCookie(cookie.name, cookie.options);
     sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
-    return { destination: googleDestination(pending.next, config.origin) };
+    return { destination: socialDestination(pending.next, config.origin) };
+  }
+
+  @Get('zalo/start')
+  startZalo(@Query('from') from: unknown, @Query('next') next: unknown, @Query('origin') origin: unknown,
+    @Query('transition') transition: unknown, @Res() res: Response) {
+    const entry = from === 'register' ? 'register' : 'login';
+    const config = zaloConfig(process.env, origin);
+    if (!config) return res.redirect(303, `/${entry}?zalo=unavailable`);
+    const flow = beginZalo(config, entry, typeof next === 'string' ? next : '', transition === 'access');
+    const cookie = zaloCookie('flow');
+    const signup = zaloCookie('signup');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.clearCookie(signup.name, signup.options);
+    res.cookie(cookie.name, flow.cookie, { ...cookie.options, maxAge: flow.maxAge });
+    return res.redirect(303, flow.url);
+  }
+
+  @Get('zalo/callback')
+  async finishZalo(@Req() req: Request, @Query() query: unknown, @Res() res: Response) {
+    const cookie = zaloCookie('flow');
+    const flow = readZaloFlow(namedCookie(req, cookie.name));
+    const config = zaloConfig(process.env, flow?.origin);
+    const failure = (status: string) => res.redirect(303, `/${flow?.from ?? 'login'}?zalo=${status}`);
+    res.set('Referrer-Policy', 'no-referrer');
+    if (!config) return failure('unavailable');
+    const result = z.object({ state: z.string().max(256), code: z.string().min(1).max(2048).optional(),
+      error: z.string().max(100).optional() }).safeParse(query);
+    if (!flow || flow.appId !== config.appId || !result.success || result.data.state !== flow.state) return failure('expired');
+    res.clearCookie(cookie.name, cookie.options);
+    if (result.data.error) return failure(result.data.error === 'access_denied' ? 'cancelled' : 'failed');
+    if (!result.data.code) return failure('failed');
+    try {
+      const profile = await exchangeZaloCode(config, flow, result.data.code);
+      const customer = await socialCustomer({ ...profile, provider: 'zalo' });
+      if (!customer) {
+        const signup = zaloCookie('signup');
+        const pending = beginZaloSignup({ ...profile, origin: config.origin, next: flow.next });
+        res.cookie(signup.name, pending.cookie, { ...signup.options, maxAge: pending.maxAge });
+        return res.redirect(303, '/register/zalo');
+      }
+      sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
+      const next = socialDestination(flow.next, config.origin);
+      return res.redirect(303, flow.accessTransition ? '/login?' + new URLSearchParams({ zalo: 'connected', next }) : next);
+    } catch (cause) {
+      if (cause instanceof ForbiddenException) return failure('restricted');
+      return failure('failed');
+    }
+  }
+
+  @Post('zalo/register')
+  @HttpCode(200)
+  async registerZalo(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    verifyOrigin(req);
+    const cookie = zaloCookie('signup');
+    const pending = readZaloSignup(namedCookie(req, cookie.name));
+    const config = zaloConfig(process.env, req.get('origin'));
+    if (!pending || !config || pending.origin !== config.origin || !pending.subject.startsWith(config.appId + ':')) {
+      throw new UnauthorizedException('Phiên đăng ký Zalo đã hết hạn. Hãy chọn lại tài khoản Zalo.');
+    }
+    const input = read(registrationIdentity.strict(), body);
+    const proof = await checkRegistrationOtp(input.phone, input.otp);
+    const customer = await socialCustomer({ ...pending, provider: 'zalo' }, registrationDetails(input), proof);
+    if (!customer) throw new UnauthorizedException();
+    res.clearCookie(cookie.name, cookie.options);
+    sessionResponse(res, customer.sessionId, customer.refresh, customer.expiresAt);
+    return { destination: socialDestination(pending.next, config.origin) };
   }
 
   @Get('registration-otp')
-  registrationOtp() {
-    return registrationOtpOptions();
+  async registrationOtp() {
+    return localDesktop ? (await desktopCloudRequest('/auth/registration-otp')).json() : registrationOtpOptions();
   }
 
   @Post('registration-otp')
@@ -284,6 +384,7 @@ export class AuthController {
   async requestRegistrationOtp(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     verifyOrigin(req);
     const { phone, channel } = read(z.object({ phone: accountPhone, channel: z.enum(registrationOtpChannels) }).strict(), body);
+    if (localDesktop) return (await desktopCloudRequest('/auth/registration-otp', { method: 'POST', data: { phone, channel } })).json();
     if (await User.exists({ registrationPhone: phone })) throw new ConflictException(signupConflict);
     const result = await sendRegistrationOtp(phone, channel);
     if (result.retryAfter) {
@@ -297,6 +398,12 @@ export class AuthController {
   async register(@Body() body: unknown, @Req() req: Request) {
     verifyOrigin(req);
     const input = read(registrationIdentity.extend({ password, name: label }).strict(), body);
+    if (localDesktop) {
+      if (await desktopBindings().findOne({ _id: 'owner' })) {
+        throw new ConflictException('Bản cài đã liên kết với tài khoản cloud. Hãy dùng tài khoản đó để đăng nhập.');
+      }
+      return (await desktopCloudRequest('/auth/register', { method: 'POST', data: input })).json();
+    }
     const identity = registrationDetails(input);
     if (await User.exists({ $or: [{ registrationPhone: identity.registrationPhone }, { registrationIdDigest: identity.registrationIdDigest }] })) {
       throw new ConflictException(signupConflict);
@@ -489,6 +596,7 @@ export class AuthController {
   @Post('change-password')
   @HttpCode(200)
   async changePassword(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    if (localDesktop) throw new ForbiddenException('Đổi mật khẩu tài khoản JUEE POS trên website.');
     verifyOrigin(req);
     const session = await authenticate(req, { management: true });
     const input = read(z.object({ accountId: objectId.optional(), currentPassword: password, password }).strict(), body);
@@ -514,13 +622,15 @@ export class AuthController {
     const input = read(z.object({ password }).strict(), body);
     const current = await authenticate(req, { management: true });
     const now = Date.now();
-    if (!current.googleAuthenticatedAt || +current.googleAuthenticatedAt > now || now - +current.googleAuthenticatedAt > 5 * 60 * 1000) {
-      throw new ForbiddenException('Hãy đăng nhập lại bằng Google rồi đặt mật khẩu trong vòng 5 phút.');
+    const authenticatedAt = current.socialAuthenticatedAt ?? current.googleAuthenticatedAt;
+    if (!authenticatedAt || +authenticatedAt > now || now - +authenticatedAt > 5 * 60 * 1000) {
+      throw new ForbiddenException('Hãy đăng nhập lại bằng Google hoặc Zalo rồi đặt mật khẩu trong vòng 5 phút.');
     }
     const passwordHash = await hash(input.password);
     await transaction(async session => {
       await authenticate(req, { management: true, session });
-      const updated = await User.updateOne({ _id: current.userId, googleSubject: { $type: 'string' }, locked: { $ne: true },
+      const updated = await User.updateOne({ _id: current.userId, locked: { $ne: true },
+        $or: [{ googleSubject: { $type: 'string' } }, { zaloSubject: { $type: 'string' } }],
         passwordHash: { $in: [null, ''] } }, { $set: { passwordHash } }, { session });
       if (!updated.matchedCount) throw new ConflictException('Tài khoản đã có mật khẩu. Hãy dùng chức năng đổi mật khẩu.');
       await AccountToken.deleteMany({ userId: current.userId, kind: 'RESET_PASSWORD' }, { session });

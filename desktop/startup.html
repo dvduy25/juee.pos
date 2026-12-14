@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<title>JUEE POS Offline</title>
+<style>
+  :root { color-scheme: light dark; font: 17px system-ui, sans-serif; }
+  body { display: grid; min-height: 100vh; margin: 0; place-items: center; background: #f5f2ff; color: #211738; }
+  main { width: min(420px, 80vw); text-align: center; }
+  img { display: inline-block; width: 72px; height: 72px; object-fit: contain; }
+  h1 { font-size: 26px; margin: 18px 0 10px; }
+  p { color: #5a4d70; line-height: 1.55; }
+  progress { width: 150px; accent-color: #6742c4; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #161020; color: #f5f2ff; }
+    p { color: #cbbfdf; }
+  }
+</style>
+<main>
+  <img src="mark.png" alt="">
+  <h1>JUEE POS Offline</h1>
+  <p id="status" role="status">Đang mở ứng dụng…</p>
+  <progress aria-label="Đang khởi động"></progress>
+</main>
+</html>

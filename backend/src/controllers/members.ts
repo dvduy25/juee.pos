@@ -14,12 +14,13 @@ import { transaction } from '../config/db';
 import { found, isDuplicate, localFilter, mongoId } from '../utils/db';
 import { label, objectId, read, vnd } from '../validators/common';
 import { amount, pageSchema } from '../validators/sales';
-import { facilityToday, memberAccessStates, memberAccessStatus, membershipStatusExpression, memberPlanDaysRemaining, nextMemberEnrollment, shiftDays } from '../services/membership-plans';
+import { expiringMemberships, facilityToday, memberAccessStates, memberAccessStatus, membershipStatusExpression, memberPlanDaysRemaining, nextMemberEnrollment, shiftDays } from '../services/membership-plans';
 import { isStayDate } from '../services/hotel-stays';
 import { idempotent } from '../services/sales';
 import { requireBusinessAvailable } from '../services/tenants';
 import { productImageLimits, readProductImage } from '../services/product-image';
 import { validateCategory } from '../services/categories';
+import { cashierShift } from '../services/register-shifts';
 
 const memberInput = z.object({ name: label, phone: z.string().trim().regex(/^\+?\d{7,15}$/, 'Số điện thoại không hợp lệ.') }).strict();
 const paymentInput = z.object({ method: z.enum(recordedPaymentMethods), expectedAmount: amount }).strict();
@@ -89,8 +90,9 @@ async function recordMemberPayment(scope: Scope, member: PaymentMember,
   enrollment: EnrollmentFee, payment: z.output<typeof paymentInput>,
   actorId: string, paidAt: Date, session: ClientSession) {
   if (enrollment.price !== payment.expectedAmount) throw new ConflictException('Giá gói vừa thay đổi. Hãy kiểm tra lại số tiền.');
+  const shift = await cashierShift(scope, actorId, session, paidAt);
   return MemberPayment.insertOne({ ...scope, memberId: member.id, memberName: member.name, planId: enrollment.planId,
-    planName: enrollment.planName, actorId, amount: payment.expectedAmount, method: payment.method, paidAt }, { session });
+    planName: enrollment.planName, actorId, amount: payment.expectedAmount, method: payment.method, paidAt, shiftId: shift?._id }, { session });
 }
 
 function collectEnrollmentFee(scope: Scope, member: PaymentMember, enrollment: EnrollmentFee,
@@ -369,14 +371,14 @@ export class MembersController {
   async list(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
     const { scope, branch } = await access(req, route.tenantId, route.branchId, 'members.read');
     requireFacility(branch.mode);
-    const { q, page, status } = read(z.object({ q: z.string().trim().max(120).optional(), page: pageSchema,
-      status: z.enum(memberAccessStates).optional() }), query);
+    const { q, page, status, expiring } = read(z.object({ q: z.string().trim().max(120).optional(), page: pageSchema,
+      status: z.enum(memberAccessStates).optional(), expiring: z.literal('1').optional() }), query);
     const filter = q && localFilter(q);
     const today = facilityToday();
     const statusExpression = membershipStatusExpression(today);
     const legacy = q?.match(/^HV-([A-F0-9]{24})$/i)?.[1];
     const [members, activeMembers, visitsToday] = await Promise.all([
-      FacilityMember.find({ ...scope, ...(status && { $expr: { $eq: [statusExpression, status] } }),
+      FacilityMember.find({ ...scope, ...(expiring ? expiringMemberships(today) : status && { $expr: { $eq: [statusExpression, status] } }),
         ...(filter ? { $or: [{ name: filter }, { phone: filter }, { code: q?.toUpperCase() },
         ...(legacy ? [{ _id: legacy, code: { $exists: false } }] : [])] } : {}) }).sort('name _id').skip((page - 1) * 50).limit(50).lean(),
       FacilityMember.countDocuments({ ...scope, active: true, $expr: { $eq: [statusExpression, 'ACTIVE'] } }),

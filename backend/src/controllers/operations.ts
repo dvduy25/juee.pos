@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Param, Patch, Post, Query, Req,
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, Param, Patch, Post, Query, Req,
   StreamableFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
@@ -12,10 +12,10 @@ import { scopedRoute } from '../routes/branch';
 import { found, isDuplicate, localFilter, mongoId } from '../utils/db';
 import { accountEmail, accountPassword, label, objectId, read, vnd } from '../validators/common';
 import { transaction } from '../config/db';
-import { AccountToken, AuditLog, Branch, Customer, HotelBooking, MemberClass, MemberPayment, Membership, Payment, PlatformGrant, Refund, Register,
+import { AccountToken, AuditLog, Branch, CashEntry, Customer, HotelBooking, MemberClass, MemberPayment, Membership, Payment, PlatformGrant, Refund, Register,
   Shift, StaffAttendance, StaffClockCredential, StaffDocument, StaffIdentity, StaffSchedule, TicketRefund, TicketSale, User, UserSession, roles,
   staffShiftKinds } from '../models';
-import { pageSchema } from '../validators/sales';
+import { amount, pageSchema } from '../validators/sales';
 import { reportPeriodQuery, selectedReportRange } from '../validators/reports';
 import { reportPeriods, revenueRange } from '../services/revenue';
 import { branchReport } from '../services/branch-report';
@@ -24,6 +24,8 @@ import { readStaffImages, saveStaffIdentity, staffAvatarImage, staffUploadFields
 import { facilityToday } from '../services/membership-plans';
 import { activeStaffPayRate, saveStaffPayRate } from '../services/payroll';
 import { profilePayRateInput, type ProfilePayRateInput } from '../validators/staff-pay-rate';
+import { cashierShift, shiftTotals } from '../services/register-shifts';
+import { idempotent } from '../services/sales';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const identifier = (value: string) => read(objectId, value);
@@ -397,8 +399,22 @@ export class OperationsController {
   @Get('shifts')
   async shifts(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {
     const { scope, membership, actorId } = await access(req, route.tenantId, route.branchId, 'shifts.manage');
-    const { page } = read(pageQuery, query);
-    return Shift.find({ ...scope, ...(membership.role === 'CASHIER' ? { openedBy: actorId } : {}) }).sort('-createdAt').skip((page - 1) * 50).limit(50).lean();
+    const { page, status } = read(pageQuery.extend({ status: z.enum(['OPEN', 'CLOSED']).optional() }), query);
+    const shifts = await Shift.find({ ...scope, ...(status && { status }), ...(membership.role === 'CASHIER' ? { openedBy: actorId } : {}) })
+      .sort('-createdAt -_id').skip((page - 1) * 50).limit(50).lean();
+    const people = await User.find({ _id: { $in: shifts.flatMap(shift => [shift.openedBy, shift.closedBy, shift.confirmedBy].filter(Boolean)) } })
+      .select('name').lean();
+    const names = new Map(people.map(person => [String(person._id), person.name]));
+    return shifts.map(shift => ({ ...shift, ownShift: String(shift.openedBy) === actorId, openedByName: names.get(String(shift.openedBy)),
+      closedByName: names.get(String(shift.closedBy)), confirmedByName: names.get(String(shift.confirmedBy)) }));
+  }
+
+  @Get('shifts/:id/summary')
+  async shiftSummary(@Req() req: Request, @Param() route: Route) {
+    const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'shifts.manage');
+    const shift = found(await Shift.findOne({ ...scope, _id: identifier(route.id), status: 'OPEN' }).lean());
+    if (membership.role === 'CASHIER' && String(shift.openedBy) !== actorId) throw new ForbiddenException();
+    return shiftTotals(scope, shift);
   }
 
   @Post('shifts')
@@ -407,6 +423,8 @@ export class OperationsController {
     return transaction(async session => {
       const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'shifts.manage', session);
       const register = found(await Register.findOne({ ...scope, _id: input.registerId }).session(session));
+      const current = await cashierShift(scope, actorId, session);
+      if (current) throw new ConflictException('Hãy chốt ca đang mở trước khi mở ca mới.');
       if (register.shiftId) throw new ConflictException('Quầy đã mở ca.');
       const shift = await Shift.insertOne({ ...scope, ...input, openedBy: actorId, status: 'OPEN' }, { session });
       register.shiftId = shift._id;
@@ -422,20 +440,48 @@ export class OperationsController {
     const { closingCash } = read(z.object({ closingCash: vnd }).strict(), body);
     return transaction(async session => {
       const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'shifts.manage', session);
-      const shift = found(await Shift.findOne({ ...scope, _id: id, status: 'OPEN' }).session(session));
+      const shift = found(await Shift.findOne({ ...scope, _id: id }).session(session));
       if (membership.role === 'CASHIER' && String(shift.openedBy) !== actorId) throw new ForbiddenException();
-      const [total] = await Payment.aggregate<{ amount: number }>([
-        { $match: { ...scope, shiftId: shift._id, method: 'CASH' } }, { $group: { _id: null, amount: { $sum: '$amount' } } },
-      ]).session(session);
-      shift.cashSales = total?.amount ?? 0;
-      shift.cashDifference = closingCash - shift.openingCash - shift.cashSales;
-      shift.closingCash = closingCash;
-      shift.closedBy = mongoId(actorId);
-      shift.closedAt = new Date();
-      shift.status = 'CLOSED';
+      if (shift.status === 'CLOSED' && shift.closingCash === closingCash) return shift.toObject();
+      if (shift.status !== 'OPEN') throw new ConflictException('Ca đã được chốt.');
+      const totals = await shiftTotals(scope, shift, session);
+      shift.set({ ...totals, cashDifference: closingCash - totals.expectedCash, closingCash,
+        closedBy: actorId, closedAt: new Date(), status: 'CLOSED' });
       await shift.save({ session });
       await Register.updateOne({ ...scope, _id: shift.registerId, shiftId: shift._id }, { $unset: { shiftId: 1 } }, { session });
       await logChange(scope, actorId, 'SHIFT_CLOSE', shift._id, session);
+      return shift.toObject();
+    });
+  }
+
+  @Post('shifts/:id/cash')
+  async shiftCash(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @Headers('idempotency-key') key?: string) {
+    const id = identifier(route.id);
+    const input = read(z.object({ direction: z.enum(['IN', 'OUT']), amount, note: label }).strict(), body);
+    const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'shifts.manage');
+    return idempotent(scope, 'SHIFT_CASH', key, { id, actorId, ...input }, async session => {
+      const { membership } = await access(req, route.tenantId, route.branchId, 'shifts.manage', session);
+      const shift = found(await Shift.findOne({ ...scope, _id: id, status: 'OPEN' }).session(session).lean());
+      if (membership.role === 'CASHIER' && String(shift.openedBy) !== actorId) throw new ForbiddenException();
+      const entry = await CashEntry.insertOne({ ...scope, ...input, actorId, shiftId: shift._id, method: 'CASH',
+        occurredAt: new Date(), category: 'Thu chi tại quầy' }, { session });
+      await logChange(scope, actorId, 'CASH_ENTRY_CREATE', entry._id, session, { shiftId: shift._id });
+      return entry.toObject();
+    });
+  }
+
+  @Post('shifts/:id/confirm')
+  async confirmShift(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    const id = identifier(route.id);
+    const { note } = read(z.object({ note: label }).strict(), body);
+    return transaction(async session => {
+      const { scope, actorId } = await access(req, route.tenantId, route.branchId, 'registers.manage', session);
+      const shift = found(await Shift.findOne({ ...scope, _id: id, status: 'CLOSED' }).session(session));
+      if (shift.confirmedAt) return shift.toObject();
+      if (!shift.cashDifference) throw new ConflictException('Ca đã khớp quỹ.');
+      shift.set({ confirmedBy: actorId, confirmedAt: new Date(), confirmationNote: note });
+      await shift.save({ session });
+      await logChange(scope, actorId, 'SHIFT_CONFIRM_DIFFERENCE', shift._id, session);
       return shift.toObject();
     });
   }

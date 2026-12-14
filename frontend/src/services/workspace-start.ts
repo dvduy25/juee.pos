@@ -4,7 +4,7 @@ import { api } from './api-client';
 
 export type BranchSelection = { tenantId: string; branchId: string };
 export type WorkspaceUser = {
-  name: string; email?: string; phone?: string; hasPassword?: boolean; staffMode?: BranchSelection; selectedBranch?: BranchSelection;
+  id: string; name: string; email?: string; phone?: string; hasPassword?: boolean; staffMode?: BranchSelection; selectedBranch?: BranchSelection;
 };
 
 export const workspaceTenants = (staffBranchId?: string) => queryOptions({
@@ -16,7 +16,8 @@ export const workspaceBranches = (tenantId: string | undefined, staffMode = fals
 });
 
 export function workspaceQueries() {
-  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const local = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
+  return new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: local ? 'always' : 'online' } } });
 }
 
 type PreparedWorkspace = { client: QueryClient; user: WorkspaceUser; expiresAt: number };

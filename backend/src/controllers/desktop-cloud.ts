@@ -22,6 +22,8 @@ import { read } from '../validators/common';
 import { appendRetailSale, authorizeRetailScope, receiveRetailSale, retailSale, retailSalesAfter, syncPosition, syncScope } from '../services/desktop-retail-sync';
 import { createRetailSyncGrant, requireRetailSyncGrant, retailSyncToken, revokeRetailSyncGrant } from '../services/desktop-sync-access';
 import { androidRetailBranches, androidRetailCatalog } from '../services/android-retail-catalog';
+import { receiveRestaurantSale, restaurantSale, type RestaurantSale } from '../services/desktop-restaurant-sync';
+import { appendSale, saleEntriesAfter, saleScopeId } from '../services/desktop-sales-journal';
 
 type CloudRequest = Request & { backupOwner: string; backupGrant?: string; retailGrant?: Awaited<ReturnType<typeof requireRetailSyncGrant>> };
 type BackupManifest = { size: number; sha256: string; savedAt: Date };
@@ -30,7 +32,8 @@ type BackupGrant = { _id: string; digest: string; passwordVersion: string };
 const signature = Buffer.from(cloudArchiveSignature);
 const tokenPattern = /^Bearer (juee_backup_([a-f0-9]{24})_[a-f0-9]{64})$/;
 const backupPaths = new Set(['GET key', 'GET manifest', 'POST snapshot', 'POST automatic/revoke']);
-const syncPaths = new Set(['POST sync/push', 'POST sync/pull', 'POST sync/revoke', 'POST sync/branches', 'POST sync/catalog']);
+const syncPaths = new Set(['POST sync/push', 'POST sync/pull', 'POST sync/revoke', 'POST sync/branches', 'POST sync/catalog',
+  'POST sync/restaurant/push', 'POST sync/restaurant/pull']);
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 function backups() {
@@ -124,8 +127,8 @@ export class DesktopCloudController {
 
   @Post('sync/grant')
   @HttpCode(200)
-  grantRetailSync(@Req() req: CloudRequest) {
-    return createRetailSyncGrant(req.backupOwner);
+  grantRetailSync(@Req() req: CloudRequest, @Body('restaurants') restaurants: unknown) {
+    return createRetailSyncGrant(req.backupOwner, restaurants === true);
   }
 
   @Post('sync/revoke')
@@ -157,6 +160,29 @@ export class DesktopCloudController {
     const input = read(z.object({ scope: syncScope, after: syncPosition }).strict(), body);
     await authorizeRetailScope(req.backupOwner, input.scope);
     return { entries: await retailSalesAfter(input.scope, input.after) };
+  }
+
+  @Post('sync/restaurant/push')
+  @HttpCode(200)
+  syncRestaurantSale(@Req() req: CloudRequest, @Body() body: unknown) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    const input = read(z.object({ scope: syncScope, sale: restaurantSale }).strict(), body);
+    return transaction(async session => {
+      const scope = await authorizeRetailScope(req.backupOwner, input.scope, session, true, 'restaurant');
+      if (await receiveRestaurantSale(scope, req.backupOwner, input.sale, session)) {
+        await appendSale(saleScopeId(input.scope, 'restaurant'), input.sale, session);
+      }
+      return { accepted: true };
+    });
+  }
+
+  @Post('sync/restaurant/pull')
+  @HttpCode(200)
+  async pullRestaurantSales(@Req() req: CloudRequest, @Body() body: unknown) {
+    if (!req.retailGrant) throw new UnauthorizedException();
+    const input = read(z.object({ scope: syncScope, after: syncPosition }).strict(), body);
+    await authorizeRetailScope(req.backupOwner, input.scope, undefined, false, 'restaurant');
+    return { entries: await saleEntriesAfter<RestaurantSale>(saleScopeId(input.scope, 'restaurant'), input.after) };
   }
 
   @Get('key')

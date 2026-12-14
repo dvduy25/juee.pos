@@ -17,6 +17,8 @@ import { recordWarehouseMovement, warehouseRecipeNote, warehouseSaleNote } from 
 import { applyStockLotChanges, availableStock, issueStockLots, sliceStockLots, stockLots, type StockLot } from './stock-lots';
 import { facilityToday } from './membership-plans';
 import { recordRetailCheckout } from './desktop-retail-sync';
+import { recordRestaurantCheckout } from './desktop-restaurant-sync';
+import { cashierShift } from './register-shifts';
 
 export async function idempotent<T>(scope: Scope, operation: string, rawKey: unknown, input: unknown, work: (session: ClientSession) => Promise<T>): Promise<T> {
   const key = readIdempotencyKey(rawKey);
@@ -354,10 +356,11 @@ export async function collect(scope: Scope, billId: string, actorId: string | un
   if (entry.provider !== 'VNPAY') await requireNoVnpayPayment(scope, bill._id, session);
   const { registerId, requireOwnShift, ...paymentFields } = entry;
   const register = registerId ? found(await Register.findOne({ ...scope, _id: registerId }).session(session).lean()) : null;
-  const shift = register?.shiftId ? await Shift.findOne({ ...scope, _id: register.shiftId, registerId, status: 'OPEN' }).session(session).lean() : null;
+  const shift = registerId ? (register?.shiftId ? await Shift.findOne({ ...scope, _id: register.shiftId, registerId, status: 'OPEN' }).session(session).lean() : null) :
+    await cashierShift(scope, actorId, session);
   if (registerId && !shift) throw new ConflictException('Quầy chưa có ca đang mở.');
   if (requireOwnShift && shift && String(shift.openedBy) !== actorId) throw new ForbiddenException('Hãy chọn ca của bạn.');
-  const payment = await Payment.insertOne({ ...scope, billId, actorId, ...paymentFields, registerId: register?._id, shiftId: shift?._id }, { session });
+  const payment = await Payment.insertOne({ ...scope, billId, actorId, ...paymentFields, registerId: shift?.registerId, shiftId: shift?._id }, { session });
   bill.paidAmount += entry.amount;
   if (bill.paidAmount === bill.totalAmount) {
     bill.status = 'PAID';
@@ -368,6 +371,7 @@ export async function collect(scope: Scope, billId: string, actorId: string | un
   await finishPaidTable(scope, bill, session);
   await logChange(scope, actorId, 'PAYMENT_COLLECT', payment._id, session);
   await recordEvent(scope, 'payment.completed', payment._id, session);
-  await recordRetailCheckout(scope, bill, payment, session);
+  if (bill.retail) await recordRetailCheckout(scope, bill, payment, session);
+  else if (payment.method === 'CASH') await recordRestaurantCheckout(scope, bill, session);
   return { bill: bill.toObject(), payment: payment.toObject() };
 }

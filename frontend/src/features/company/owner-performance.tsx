@@ -50,7 +50,7 @@ export function OwnerPerformance() {
     <div className="actions business-filters owner-performance-filters">
       <label>{t("Cửa hàng")}<select value={store} onChange={event => setStore(event.target.value)}>
         <option value="">{t("Tất cả cửa hàng của tôi")}</option>
-        {company?.businesses.filter(item => item.role === 'OWNER' && item.subscription?.status !== 'SUSPENDED' && item.subscription?.status !== 'CANCELED')
+        {company?.businesses.filter(item => item.role === 'OWNER' && !item.tenant.demoMode && item.subscription?.status !== 'SUSPENDED' && item.subscription?.status !== 'CANCELED')
           .map(item => <option key={item.tenant.id} value={item.tenant.id}>{item.tenant.name}</option>)}
       </select></label>
       <ReportPeriodFields period={period} on={on} setPeriod={setPeriod} setOn={setOn}/>

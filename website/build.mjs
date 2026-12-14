@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const integrated = process.argv.includes('--integrated');
+if (integrated && process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true') process.exit(0);
 const output = new URL(integrated ? '../frontend/public/juee-site/' : './dist/', import.meta.url);
 const app = integrated ? '' : new URL(process.env.APP_ORIGIN || 'http://localhost:3000');
 if (app && (!['http:', 'https:'].includes(app.protocol) || app.username || app.password || app.pathname !== '/' || app.search || app.hash)) {

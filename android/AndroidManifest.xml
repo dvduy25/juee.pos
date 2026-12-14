@@ -4,11 +4,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <application android:label="JUEE POS" android:icon="@mipmap/mark"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:extractNativeLibs="true" android:networkSecurityConfig="@xml/network_security"
         android:usesCleartextTraffic="false" android:allowBackup="false">
-        <activity android:name=".PosActivity" android:exported="true">
+        <activity android:name=".PosActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

@@ -5,10 +5,11 @@ import { LanguageSwitch } from '@/components/language-switch';
 import { Suspense, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { ChevronDown, Layers3, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
+import { ChevronDown, CloudUpload, Layers3, LogOut, Menu, Moon, Shield, Sun, X } from 'lucide-react';
 import { maskAccountContact } from '@/lib/format';
 import type { WorkspaceLayoutProps } from './workspace';
 import { FullscreenButton } from './fullscreen-button';
+import { cloudBackupHref } from '@/features/dashboard/cloud-backups';
 
 type FrameProps = Pick<WorkspaceLayoutProps, 'user' | 'dark' | 'onThemeChange' | 'onLogout' | 'error' | 'children'> & {
   theme: string;
@@ -19,6 +20,7 @@ type FrameProps = Pick<WorkspaceLayoutProps, 'user' | 'dark' | 'onThemeChange' |
   footer?: ReactNode;
   picker?: ReactNode;
   toolbar?: ReactNode;
+  quickActions?: ReactNode;
   workMode?: ReactNode;
   alertControl?: ReactNode;
   activityNotice?: ReactNode;
@@ -42,14 +44,14 @@ function DeskHeadingMotion({ content }: { content: RefObject<HTMLElement | null>
 }
 
 export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children, theme, brandHref, area, heading,
-  navigation, footer, picker, toolbar, workMode, alertControl, activityNotice, accountSecurityHref }: FrameProps) {
+  navigation, footer, picker, toolbar, quickActions, workMode, alertControl, activityNotice, accountSecurityHref }: FrameProps) {
   const { t } = useLanguage();
   const drawer = useRef<HTMLDialogElement>(null);
   const account = useRef<HTMLDetailsElement>(null);
   const content = useRef<HTMLElement>(null);
   const brand = <Link className="desk-brand" href={brandHref} onClick={() => drawer.current?.close()}>
     <span><Layers3 size={21} aria-hidden="true"/></span>
-    <div>JUEE POS<small>{area}</small></div>
+    <div><strong>JUEE POS</strong><small>{area}</small></div>
   </Link>;
   return <div className={`desk-frame${dark ? ' dark' : ''}`} data-theme={theme}>
     <aside className="desk-sidebar">
@@ -78,6 +80,9 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
               <div className="desk-profile-identity"><strong>{user.name}</strong><small>{maskAccountContact(user)}</small></div>
               {accountSecurityHref && <Link className="plain" href={accountSecurityHref} onClick={() => { if (account.current) account.current.open = false; }}>
                 <Shield size={16}/> {t("Bảo mật tài khoản")}</Link>}
+              {process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true' && !user.staffMode &&
+                <Link className="plain" href={cloudBackupHref} onClick={() => { if (account.current) account.current.open = false; }}>
+                  <CloudUpload size={16}/> {t('Sao lưu đám mây')}</Link>}
               <button className="plain" type="button" onClick={() => { if (account.current) account.current.open = false; onLogout(); }}>
                 <LogOut size={16}/> {t("Đổi tài khoản")}</button>
             </div>
@@ -85,16 +90,26 @@ export function DeskFrame({ user, dark, onThemeChange, onLogout, error, children
         </div>
       </header>
       {toolbar && <div className="desk-toolbar">{toolbar}</div>}
+      {quickActions}
       <main ref={content} className="desk-content">{error && <p className="error" role="alert">{t(error)}</p>}{children}</main>
       {activityNotice}
       <Suspense fallback={null}><DeskHeadingMotion content={content}/></Suspense>
     </div>
     <dialog className="desk-drawer" ref={drawer} aria-label={area}
-      onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+      onClick={event => {
+        const panel = event.currentTarget;
+        if (event.target !== panel) return;
+        const { left, right, top, bottom } = panel.getBoundingClientRect();
+        if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) panel.close();
+      }}>
       <header>{brand}<button type="button" className="desk-icon" aria-label={t("Đóng điều hướng")} onClick={() => drawer.current?.close()}><X size={21}/></button></header>
-      {picker && <div className="desk-drawer-picker" onChange={() => drawer.current?.close()}>{picker}</div>}
-      <nav aria-label={area} onClick={event => { if (event.target instanceof Element && event.target.closest('a')) drawer.current?.close(); }}>{navigation}</nav>
-      {footer}
+      <div className="desk-drawer-body" onClick={event => {
+        if (event.target instanceof Element && event.target.closest('a')) drawer.current?.close();
+      }}>
+        {picker && <div className="desk-drawer-picker" onChange={() => drawer.current?.close()}>{picker}</div>}
+        <nav aria-label={area}>{navigation}</nav>
+        {footer}
+      </div>
     </dialog>
   </div>;
 }

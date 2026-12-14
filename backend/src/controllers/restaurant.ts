@@ -76,7 +76,7 @@ async function serveKitchenItems(scope: Scope, filter: { _id: string } | { order
 async function tableContext(tenantId: string, token: string) {
   const table = found(await DiningTable.findOne({ tenantId: identifier(tenantId), qrToken: read(qrToken, token) }).lean());
   const scope = { tenantId: table.tenantId, branchId: table.branchId };
-  const tenant = found(await Tenant.findOne({ _id: table.tenantId, locked: { $ne: true } }).select('name').lean());
+  const tenant = found(await Tenant.findOne({ _id: table.tenantId, locked: { $ne: true } }).select('name demoMode').lean());
   const branch = found(await Branch.findOne({ _id: table.branchId, tenantId: table.tenantId })
     .select('name mode location tableQrOrdering').lean());
   await requireBusinessAvailable(scope.tenantId);
@@ -84,12 +84,12 @@ async function tableContext(tenantId: string, token: string) {
   return { table, tenant, branch, scope };
 }
 
-async function tableAtGuestPosition(route: { tenantId: string; token: string }, position: z.infer<typeof guestLocation>) {
+async function tableAtGuestPosition(route: { tenantId: string; token: string }, position?: z.infer<typeof guestLocation>) {
   const context = await tableContext(route.tenantId, route.token);
   if ((context.branch.tableQrOrdering ?? context.table.qrOrdering) === false) {
     throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
   }
-  requireGuestLocation(context.branch.location, position);
+  if (!context.tenant.demoMode) requireGuestLocation(context.branch.location, read(guestLocation, position));
   return context;
 }
 
@@ -120,7 +120,7 @@ async function authorizedGuest(rawAuthorization: string | undefined, session?: C
     ...(branch.tableQrOrdering === undefined ? { qrOrdering: { $ne: false } } : {}) }).session(session ?? null)) {
     throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
   }
-  return { guest, tableSession, scope, branch };
+  return { guest, tableSession, scope, branch, demo: !!tenant.demoMode };
 }
 
 @Controller(scopedRoute)
@@ -757,7 +757,7 @@ export class GuestController {
     const { table, tenant, branch, scope } = await tableContext(route.tenantId, route.token);
     const { page, categoryId, q, section } = read(z.object({ page: pageSchema, categoryId: objectId.optional(), q: z.string().trim().max(100).optional(),
       section: z.enum(['included', 'extra']).default('included') }), query);
-    const header = { tenant: tenant.name, branch: branch.name, mode: branch.mode, table: table.name, section };
+    const header = { tenant: tenant.name, branch: branch.name, mode: branch.mode, table: table.name, section, demo: !!tenant.demoMode };
     const qrOrdering = branch.tableQrOrdering ?? table.qrOrdering;
     if (qrOrdering === false) return { ...header, categories: [], products: [], orderState: 'DISABLED' };
     const service = table.sessionId ? await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', tableIds: table._id })
@@ -774,14 +774,14 @@ export class GuestController {
     })) }));
     return { ...header, categories, products: menu,
       buffet: !!service?.buffet, buffetName: service?.buffet?.packageName,
-      orderState: !branch.location ? 'UNCONFIGURED' : service?.checkoutBillId ? 'PAYMENT' :
+      orderState: !branch.location && !tenant.demoMode ? 'UNCONFIGURED' : service?.checkoutBillId ? 'PAYMENT' :
         service ? 'READY' : table.reserved ? 'RESERVED' : qrOrdering === true ? 'READY' : 'WAITING',
       serviceId: service?._id.toString() };
   }
 
   @Post('location/:tenantId/:token')
   async checkLocation(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
-    const { position } = read(z.object({ position: guestLocation }).strict(), body);
+    const { position } = read(z.object({ position: guestLocation.optional() }).strict(), body);
     await tableAtGuestPosition(route, position);
     return { ok: true };
   }
@@ -789,7 +789,7 @@ export class GuestController {
   @Post('name-check/:tenantId/:token')
   @Header('Cache-Control', 'no-store')
   async checkName(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
-    const { name, position } = read(z.object({ name: guestName, position: guestLocation }).strict(), body);
+    const { name, position } = read(z.object({ name: guestName, position: guestLocation.optional() }).strict(), body);
     const { table, scope } = await tableAtGuestPosition(route, position);
     const service = table.sessionId && await TableSession.findOne({ ...scope, _id: table.sessionId, status: 'OPEN', tableIds: table._id })
       .select('qrGuestNameKey').lean();
@@ -801,8 +801,8 @@ export class GuestController {
 
   @Post('sessions/:tenantId/:token')
   async join(@Param() route: { tenantId: string; token: string }, @Body() body: unknown) {
-    const { name, position } = read(z.object({ name: guestName, position: guestLocation }).strict(), body);
-    const { table: original, scope } = await tableAtGuestPosition(route, position);
+    const { name, position } = read(z.object({ name: guestName, position: guestLocation.optional() }).strict(), body);
+    const { table: original, scope, tenant } = await tableAtGuestPosition(route, position);
     return transaction(async session => {
       await requireBusinessAvailable(scope.tenantId, session, true);
       if (!(await Tenant.updateOne({ _id: scope.tenantId, locked: { $ne: true } }, { $set: { branchWriteToken: randomUUID() } }, { session })).matchedCount) {
@@ -810,7 +810,7 @@ export class GuestController {
       }
       const currentBranch = found(await Branch.findOne({ tenantId: scope.tenantId, _id: scope.branchId }).session(session).lean());
       assertRestaurantMode(currentBranch.mode);
-      requireGuestLocation(currentBranch.location, position);
+      if (!tenant.demoMode) requireGuestLocation(currentBranch.location, read(guestLocation, position));
       const table = found(await DiningTable.findOne({ ...scope, _id: original._id }).session(session));
       const qrOrdering = currentBranch.tableQrOrdering ?? table.qrOrdering;
       if (qrOrdering === false) throw new UnauthorizedException('Bàn đã tắt thực đơn QR.');
@@ -840,12 +840,12 @@ export class GuestController {
 
   @Post('orders')
   async order(@Headers('authorization') authorization: string | undefined, @Headers('idempotency-key') key: string | undefined, @Body() body: unknown) {
-    const { items, position } = read(z.object({ items: z.array(lineSchema).min(1).max(50), position: guestLocation }).strict(), body);
-    const { guest, scope, branch } = await authorizedGuest(authorization, undefined, true);
-    requireGuestLocation(branch.location, position);
+    const { items, position } = read(z.object({ items: z.array(lineSchema).min(1).max(50), position: guestLocation.optional() }).strict(), body);
+    const { guest, scope, branch, demo } = await authorizedGuest(authorization, undefined, true);
+    if (!demo) requireGuestLocation(branch.location, read(guestLocation, position));
     return idempotent(scope, 'GUEST_ORDER', key, { guestId: String(guest._id), items }, async session => {
-      const { guest, tableSession, branch } = await authorizedGuest(authorization, session, true);
-      requireGuestLocation(branch.location, position);
+      const { guest, tableSession, branch, demo } = await authorizedGuest(authorization, session, true);
+      if (!demo) requireGuestLocation(branch.location, read(guestLocation, position));
       if (tableSession.checkoutBillId) throw new ConflictException('Bàn đã chốt hóa đơn. Hãy mở lượt mới để gọi món.');
       if (!guest.nameKey) throw new UnauthorizedException(missingGuestName);
       const table = found(await DiningTable.findOne({ ...scope, _id: { $in: tableSession.tableIds }, sessionId: tableSession._id })

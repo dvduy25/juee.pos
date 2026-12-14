@@ -2,7 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Building2, Check, LogOut } from 'lucide-react';
+import { ArrowRight, Building2, Check, CloudDownload, LogOut } from 'lucide-react';
+import Link from 'next/link';
 import { State } from '@/components/business-ui';
 import type { BranchSelection } from '@/components/workspace';
 import { AuthScene } from '@/features/auth/auth-scene';
@@ -11,8 +12,11 @@ import { api, ApiError } from '@/services/api-client';
 import { workspaceBranches } from '@/services/workspace-start';
 import type { Membership } from '@/types/business';
 import { branchIcons, branchNames, roleNames } from './navigation';
+import { cloudBackupHref } from './cloud-backups';
 
-export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selectedBranch, onLogout, onSelected, onSwitch, onPasswordRequired }: {
+const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
+
+export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selectedBranch, onLogout, onSelected, onSwitch, onPasswordRequired, onCreate }: {
   businesses: Membership[];
   accountLabel: string;
   error: string;
@@ -22,6 +26,7 @@ export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selec
   onSelected: (scope: BranchSelection) => void;
   onSwitch?: (scope: BranchSelection) => void;
   onPasswordRequired: (scope: BranchSelection) => void;
+  onCreate?: () => void;
 }) {
   const { t } = useLanguage();
   const [businessId, setBusinessId] = useState(selectedBranch?.tenantId ?? businesses[0].tenant.id);
@@ -61,6 +66,8 @@ export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selec
       <LogOut size={17} aria-hidden="true"/> {t("Đăng xuất")}</button>}
     titleAside={<p className="access-account"><small>{t("Tài khoản đang đăng nhập")}</small><bdi>{accountLabel}</bdi></p>}>
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
+    {desktop && <Link className="plain setup-back" href={cloudBackupHref}>
+      <CloudDownload size={17} aria-hidden="true"/> {t('Sao lưu đám mây')}</Link>}
     <div className="branch-selection">
       <section className="card branch-selection-businesses" aria-labelledby="branch-selection-businesses">
         <h2 id="branch-selection-businesses">{t("Cửa hàng")}</h2>
@@ -79,6 +86,7 @@ export function ChooseBranch({ businesses, accountLabel, error, fromLogin, selec
           </select>
           <small>{t(roleNames[business.role])}</small>
         </div>
+        {onCreate && <button type="button" className="plain" disabled={!!pendingBranch} onClick={onCreate}>{t('Tạo cửa hàng hoặc dùng mẫu')}</button>}
       </section>
       <section className="card branch-selection-destinations" aria-labelledby="branch-selection-branches">
         <header><h2 id="branch-selection-branches">{t("Chi nhánh")}</h2><p aria-live="polite">{business.tenant.name}</p></header>

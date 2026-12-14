@@ -20,7 +20,7 @@ export async function ownerPerformance(userId: string, range: ReturnType<typeof 
     ...(tenantId && { tenantId }) });
   if (!ids.length) throw new ForbiddenException('Chỉ chủ doanh nghiệp được xem báo cáo tổng hợp.');
   const [tenants, suspended] = await Promise.all([
-    Tenant.find({ _id: { $in: ids }, locked: { $ne: true } }).select('name').collation({ locale: 'vi' }).sort('name _id').lean(),
+    Tenant.find({ _id: { $in: ids }, locked: { $ne: true }, demoMode: null }).select('name').collation({ locale: 'vi' }).sort('name _id').lean(),
     Subscription.distinct('tenantId', { tenantId: { $in: ids }, status: { $in: ['SUSPENDED', 'CANCELED'] } }),
   ]);
   const unavailable = new Set(suspended.map(String));

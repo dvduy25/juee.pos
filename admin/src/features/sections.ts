@@ -7,6 +7,7 @@ export const sections = [
   { key: 'subscriptions', title: 'Thuê bao', group: 'Thuê bao & tài chính' },
   { key: 'revenue', title: 'Doanh thu', group: 'Thuê bao & tài chính' },
   { key: 'invoices', title: 'Thu tiền thuê bao', group: 'Thuê bao & tài chính' },
+  { key: 'transfers', title: 'Đối soát chuyển khoản', group: 'Thuê bao & tài chính' },
   { key: 'notifications', title: 'Thông báo', group: 'Hệ thống' },
   { key: 'audit-logs', title: 'Nhật ký quản trị', group: 'Hệ thống' },
   { key: 'status', title: 'Trạng thái hệ thống', group: 'Hệ thống' },

@@ -4,7 +4,7 @@
 |---|---|---|
 | API | `backend/` | `https://api.example.com` |
 | Web app | `frontend/` | `https://app.example.com` |
-| Super Admin | `admin/` | `https://admin.example.com` |
+| Super Admin | `admin/` | `http://127.0.0.1:3002` trên máy quản trị |
 | Website giới thiệu | `website/` | `https://www.example.com` |
 
 Các tên miền trên là ví dụ. Thay bằng địa chỉ của bạn khi triển khai.
@@ -12,8 +12,6 @@ Các tên miền trên là ví dụ. Thay bằng địa chỉ của bạn khi tr
 ## 1. API và MongoDB
 
 Dùng thư mục gốc làm ngữ cảnh dựng image. API dùng MongoDB replica set. Cấu hình môi trường dựa trên `backend/.env.example`, gồm `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET` và `WEB_ORIGIN`. Đặt `WEB_ORIGIN` là tên miền của **web app**, và dùng cùng địa chỉ HTTPS cho `PUBLIC_ORDER_ORIGIN` nếu khách quét QR từ điện thoại. Cấu hình `SMTP_URL` và `MAIL_FROM` nếu dùng xác minh hoặc khôi phục qua email.
-
-Đặt `ADMIN_WEB_ORIGIN=https://admin.example.com` nếu triển khai Super Admin. Tên miền này phải khác tên miền khách hàng trong production. Thiếu biến này thì API từ chối đăng nhập và làm mới phiên quản trị trong production.
 
 ```sh
 docker build -f backend/Dockerfile -t juee-api .
@@ -29,9 +27,19 @@ Nếu nền tảng triển khai trực tiếp từ mã nguồn, đặt thư mụ
 
 ## 2. Web app quản lý
 
+API lưu bản sao desktop đã mã hóa trong MongoDB. Đặt `DESKTOP_BACKUP_SECRET` riêng và ổn định trước khi nhận bản sao đầu tiên, hoặc giữ ổn định `JWT_SECRET` nếu dùng giá trị mặc định. Khi tham số bảo mật này đổi, bản sao đã mã hóa bằng khóa trước đó sẽ cần khóa cũ để khôi phục.
+
 Đặt `API_ORIGIN` tại **bước build**. Next.js dùng địa chỉ này để chuyển tiếp các yêu cầu từ `/api/v1` đến API. Với cùng một máy chạy Docker, dùng địa chỉ API mà container web app truy cập được.
 
 Trên Netlify, trình duyệt gửi yêu cầu đọc chứng từ AI trực tiếp đến API khi `API_ORIGIN` là địa chỉ HTTPS. Đặt `WEB_ORIGIN` tại API bằng địa chỉ khách hàng chính. Cặp `https://juee-pos-web.netlify.app` và `https://juee-pos-web.onrender.com` được chấp nhận cùng nhau khi một trong hai là địa chỉ chính. Với địa chỉ khác, đặt `SECONDARY_WEB_ORIGIN` bằng tên miền web thứ hai, gồm giao thức và không có dấu gạch chéo ở cuối. Email tài khoản dùng `WEB_ORIGIN`. Google quay về địa chỉ web nơi người dùng bắt đầu đăng ký. Thêm `/api/v1/auth/google/callback` của từng địa chỉ sử dụng Google vào danh sách **Authorized redirect URIs** của OAuth Client.
+
+### Đăng nhập bằng Zalo
+
+Tạo và cấu hình ứng dụng Social API trong [Zalo for Developers](https://developers.zalo.me/). Trong mục **Đăng nhập** của ứng dụng, đặt callback là địa chỉ web khách hàng cùng đường dẫn `/api/v1/auth/zalo/callback`. Ví dụ trên Render dùng `https://juee-pos-web.onrender.com/api/v1/auth/zalo/callback`. Bật quyền lấy tên hồ sơ và hoàn tất các bước duyệt ứng dụng do Zalo yêu cầu. [Hướng dẫn OAuth của Zalo](https://docs.zaloplatforms.com/docs/Social/social-api/tham-khao/user-access-token-v4)
+
+Đặt `ZALO_APP_ID` và `ZALO_APP_SECRET` tại dịch vụ **API**. Nếu callback thuộc địa chỉ web thứ hai, đặt `ZALO_WEB_ORIGIN` bằng đúng địa chỉ web đó. Giữ nguyên App ID sau khi khách đã đăng ký vì tài khoản được gắn với định danh Zalo của ứng dụng này. Nút đăng nhập hiện ở địa chỉ web có callback đã cấu hình.
+
+Lần đầu dùng Zalo, khách điền số điện thoại, số CCCD và ngày cấp. Đăng nhập Zalo xác thực tài khoản Zalo. Khi `REGISTRATION_OTP_REQUIRED=true`, luồng đăng ký cũng cần mã OTP để xác minh số điện thoại. Khách có thể đặt mật khẩu trong **Bảo mật tài khoản** để xác nhận khi vào chi nhánh.
 
 ### OTP đăng ký bằng Zalo hoặc SMS
 
@@ -40,7 +48,7 @@ Thêm `ESMS_API_KEY` và `ESMS_SECRET_KEY` vào biến môi trường của **d�
 - **SMS.** Điền `ESMS_SMS_BRANDNAME` và `ESMS_SMS_OTP_TEMPLATE` theo mẫu đã được duyệt cho thương hiệu. Trong nội dung mẫu, dùng `{otp}` tại vị trí mã. [Tài liệu SMS OTP của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-sms-otp-cskh)
 - **Zalo.** Điền `ESMS_ZALO_OA_ID` và `ESMS_ZALO_OTP_TEMPLATE_ID` theo OA đã xác thực và mẫu tin xác minh có một biến mã. Nếu mẫu dùng tên biến khác `otp`, điền tên đó vào `ESMS_ZALO_OTP_FIELD`. [Tài liệu gửi qua Zalo của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-zalo)
 
-Đặt `REGISTRATION_OTP_REQUIRED=true` khi ít nhất một kênh đã sẵn sàng. Trang đăng ký thường và trang hoàn tất đăng ký Google sẽ hiện các kênh được cấu hình. Kiểm tra nhận mã trên thiết bị thật bằng số thử nghiệm của bạn sau khi bật. Mã hết hạn sau 5 phút, tối đa 5 lần nhập. Mỗi số có thể yêu cầu tối đa 5 mã trong một giờ và cần đợi 60 giây giữa hai lần gửi.
+Đặt `REGISTRATION_OTP_REQUIRED=true` khi ít nhất một kênh đã sẵn sàng. Các trang đăng ký sẽ hiện các kênh được cấu hình. Kiểm tra nhận mã trên thiết bị thật bằng số thử nghiệm của bạn sau khi bật. Mã hết hạn sau 5 phút, tối đa 5 lần nhập. Mỗi số có thể yêu cầu tối đa 5 mã trong một giờ và cần đợi 60 giây giữa hai lần gửi.
 
 ```sh
 docker build -f frontend/Dockerfile \
@@ -52,14 +60,7 @@ Nếu dựng trực tiếp trên nền tảng Node.js, chọn thư mục gốc, 
 
 ## 3. Super Admin
 
-`admin/` có mã nguồn, cấu hình Next.js và lockfile riêng. Đặt `API_ORIGIN` khi dựng ứng dụng và cấu hình proxy để tên miền quản trị trỏ tới cổng 3002. Trang đăng nhập dùng `https://admin.example.com/login`.
-
-```sh
-docker build --build-arg API_ORIGIN=https://api.example.com -t juee-admin admin
-docker run --rm -p 3002:3002 juee-admin
-```
-
-Với nền tảng Node.js, đặt thư mục làm việc là `admin`. Chạy `npm ci && npm run build` để dựng và `npm run start` để phục vụ. Dùng tài khoản quản trị riêng và đăng nhập lại với mã Authenticator sau khi chuyển từ bản cũ.
+Chạy API và giao diện quản trị trên máy bằng `npm run dev:admin`. Đăng nhập bằng tài khoản quản trị và mã Authenticator. [Hướng dẫn chạy Super Admin](../admin/README.md)
 
 ## 4. Website giới thiệu
 

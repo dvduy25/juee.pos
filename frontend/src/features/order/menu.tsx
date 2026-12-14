@@ -17,7 +17,7 @@ import { currentPosition, watchLocation, type DevicePosition } from '@/lib/locat
 import { foodVariantLabel, type Category, type Product } from '@/types/catalog';
 import type { Buffet, BuffetSection } from '@/types/business';
 
-type Menu = { tenant: string; branch: string; mode?: string; table: string; categories: Category[]; products: Product[]; buffet?: boolean; buffetName?: string;
+type Menu = { tenant: string; branch: string; mode?: string; table: string; categories: Category[]; products: Product[]; buffet?: boolean; buffetName?: string; demo?: boolean;
   section: BuffetSection; orderState: 'DISABLED' | 'UNCONFIGURED' | 'WAITING' | 'RESERVED' | 'PAYMENT' | 'READY'; serviceId?: string };
 type CartLine = { variantId: string; name: string; options: string; unitPrice: number; quantity: number; modifierIds: string[]; note: string; included: boolean };
 type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: string;
@@ -178,7 +178,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   }, [sessionKey]);
 
   useEffect(() => {
-    if (!locationAllowed || !canCheckLocation) return;
+    if (!locationAllowed || !canCheckLocation || menu?.demo) return;
     let current = true;
     let checking = false;
     let nextCheck = 0;
@@ -196,7 +196,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       }).finally(() => { checking = false; });
     }, cause => rejectLocation(cause.message));
     return () => { current = false; stop(); };
-  }, [canCheckLocation, locationAllowed, locationPath]);
+  }, [canCheckLocation, locationAllowed, locationPath, menu?.demo]);
   useEffect(() => {
     let current = true;
     let inFlight = false;
@@ -250,6 +250,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   }, [session, sessionKey]);
 
   async function freshPosition() {
+    if (menu?.demo) return;
     try { return await currentPosition(); }
     catch (cause) {
       setLocationAllowed(false);
@@ -298,7 +299,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     setNameError(message);
   }
 
-  async function connect(position: DevicePosition, name: string) {
+  async function connect(position: DevicePosition | undefined, name: string) {
     const next = { ...await api<Session>(`/guest/sessions/${tenantId}/${tableToken}`, 'POST', { position, name }), name };
     if (session?.serviceId !== next.serviceId) {
       setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
@@ -418,7 +419,9 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     });
   }
 
-  return <main className="landing guest-order-page" data-theme={menu?.mode === 'CAFE' ? 'CAFE' : 'RESTAURANT'}><div className="guest-content">
+  const showCartBar = canCheckLocation && locationAllowed && nameAccepted && portions > 0 && !cartOpen;
+  return <main className="landing guest-order-page" data-theme={menu?.mode === 'CAFE' ? 'CAFE' : 'RESTAURANT'}>
+    <div className="guest-content" data-cart-bar={showCartBar ? '' : undefined}>
     <header className="guest-header"><div className="guest-top" data-fullscreen-header>
       <div className="guest-venue"><span className="guest-venue-icon">{menu?.mode === 'CAFE' ? <Coffee size={22} aria-hidden="true"/> : <Utensils size={22} aria-hidden="true"/>}</span>
         <div><strong>{menu?.tenant ?? 'JUEE POS'}</strong>{menu && <small>{menu.branch}</small>}</div></div>
@@ -445,10 +448,11 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
     {!menu && menuPending && <div className="skeleton" role="status" aria-label={t("Đang tải thực đơn")}/>}
     {canCheckLocation && !locationAllowed && <section className="card guest-name-card" aria-labelledby="guest-location-title">
       <span className="guest-venue-icon"><MapPin size={22} aria-hidden="true"/></span>
-      <h2 id="guest-location-title">{t('Xác nhận vị trí tại cửa hàng')}</h2>
-      <p className="muted">{t('Bạn cần ở trong khu vực cửa hàng để nhập tên và gọi món.')}</p>
+      <h2 id="guest-location-title">{t(menu?.demo ? 'Thực đơn dùng thử' : 'Xác nhận vị trí tại cửa hàng')}</h2>
+      <p className="muted">{t(menu?.demo ? 'Bạn có thể gửi món vào bàn mẫu để thử quy trình phục vụ.' : 'Bạn cần ở trong khu vực cửa hàng để nhập tên và gọi món.')}</p>
       {locationError && <p className="error" role="alert">{t(locationError)}</p>}
-      <button className="button" type="button" disabled={busy} onClick={() => void verifyLocation()}>{t(busy ? 'Đang lấy vị trí…' : 'Xác nhận vị trí')}</button>
+      <button className="button" type="button" disabled={busy} onClick={() => void verifyLocation()}>{t(menu?.demo ?
+        busy ? 'Đang xử lý…' : 'Vào bàn mẫu' : busy ? 'Đang lấy vị trí…' : 'Xác nhận vị trí')}</button>
     </section>}
     {menu && canCheckLocation && locationAllowed && !nameAccepted && <section className="card guest-name-card" aria-labelledby="guest-name-title">
       <span className="guest-venue-icon"><UserRound size={22} aria-hidden="true"/></span>
@@ -536,7 +540,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
           {payment?.error && <p className="error" role="alert">{payment.error}</p>}
         </div>}
     </dialog>}
-    {canCheckLocation && locationAllowed && nameAccepted && !!portions && !cartOpen && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
+    {showCartBar && <button className="button guest-cart-bar" type="button" aria-haspopup="dialog"
       aria-label={t("Mở giỏ hàng · {0} phần", portions)} onClick={() => setCartOpen(true)}>
       <span className="guest-cart-bar-icon"><ShoppingBag size={20} aria-hidden="true"/></span>
       <span className="guest-cart-bar-copy"><strong>{t("Giỏ hàng")}</strong><small>{t("{0} phần", portions)}</small></span>

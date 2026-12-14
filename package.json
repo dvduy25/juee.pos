@@ -13,7 +13,8 @@
     "build": "npm run build --workspaces --if-present && npm run build:admin",
     "dev:api": "npm run dev -w @juee/api",
     "dev:web": "npm run dev -w @juee/web",
-    "dev:admin": "npm --prefix admin run dev",
+    "dev:admin": "node scripts/run-local-admin.mjs dev",
+    "dev:admin:api": "npm run dev -w @juee/api -- --local-admin",
     "test": "npm test -w @juee/api",
     "test:integration": "npm run test:integration -w @juee/api",
     "db:indexes": "npm run indexes -w @juee/api",
@@ -25,10 +26,12 @@
     "build:web": "npm run build -w @juee/web",
     "build:admin": "npm --prefix admin run build",
     "build:site": "npm --prefix website run build",
+    "package:desktop": "node desktop/package.mjs mac win",
     "dev:site": "npm --prefix website run dev",
     "start:api": "npm run start -w @juee/api",
     "start:web": "npm run start -w @juee/web",
-    "start:admin": "npm --prefix admin run start"
+    "start:admin": "node scripts/run-local-admin.mjs start",
+    "start:admin:api": "npm run start -w @juee/api -- --local-admin"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

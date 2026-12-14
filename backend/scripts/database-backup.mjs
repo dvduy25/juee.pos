@@ -16,6 +16,12 @@ const tagBytes = 16;
 const dataOffset = signature.length + nonceBytes;
 const reserved = new Set(['admin', 'config', 'local']);
 const restoreLock = '__juee_restore_lock';
+const desktopBackup = process.env.BACKUP_DESKTOP_DATA === 'true';
+const desktopPrivateCollections = new Set([
+  'Session', 'AccountToken', 'PlatformGrant', 'RegistrationPhoneOtp', 'guestsessions',
+  'staffclockdevices', 'vnpaymerchants', 'businessaisettings', 'DesktopCloudBackup', 'DesktopCloudGrant',
+  'DesktopCloudArchive.files', 'DesktopCloudArchive.chunks',
+]);
 
 class BackupError extends Error {}
 
@@ -45,7 +51,8 @@ const encode = row => BSON.EJSON.stringify(row, { relaxed: false }) + '\n';
 
 async function* snapshot(client, database) {
   const db = client.db(database);
-  const collections = (await db.listCollections({ type: 'collection' }).toArray()).filter(item => !item.name.startsWith('system.'));
+  const collections = (await db.listCollections({ type: 'collection' }).toArray())
+    .filter(item => !item.name.startsWith('system.') && (!desktopBackup || !desktopPrivateCollections.has(item.name)));
   if (!collections.length) throw new BackupError('Không có bộ sưu tập nào trong cơ sở dữ liệu nguồn.');
   if (collections.some(item => item.name === restoreLock)) throw new BackupError('Cơ sở dữ liệu nguồn chưa khôi phục xong.');
   const session = client.startSession({ snapshot: true });
@@ -57,7 +64,9 @@ async function* snapshot(client, database) {
         .map(({ ns, v, ...index }) => index);
       yield encode({ type: 'collection', name, options, indexes });
       let count = 0;
-      for await (const document of collection.find({}, { session, promoteValues: false })) {
+      const projectWithout = name === 'User' ? 'passwordHash' : name === 'Branch' ? 'vnpayMerchantId' : undefined;
+      const projection = desktopBackup && projectWithout ? { [projectWithout]: 0 } : undefined;
+      for await (const document of collection.find({}, { session, promoteValues: false, projection })) {
         yield encode({ type: 'document', document });
         count++;
       }

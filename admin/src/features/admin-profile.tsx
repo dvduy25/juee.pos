@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Building2, ClipboardList, CreditCard, UserRound } from 'lucide-react';
 import { branchNames, roleNames, auditLabels, dateTime, labels, vnd, type Profile, type Row } from './admin-data';
+import { UserSessions } from './support-profiles';
 
 export function ContractBadge({ row }: { row: Row }) {
   const status = row.effectiveStatus ?? row.status;
@@ -28,15 +29,17 @@ function ContractInfo({ contract }: { contract: Row }) {
   </>;
 }
 
-export function AdminProfile({ section, profile }: { section: string; profile: Profile }) {
+export function AdminProfile({ section, profile, revokeSession }: { section: string; profile: Profile; revokeSession?: (id: string) => void }) {
   const isUser = section === 'users';
   const isTenant = section === 'tenants';
   const contract = isTenant ? profile.subscriptions?.[0] : section === 'subscriptions' ? profile : undefined;
   return <div className="platform-profile">
     {isUser && <>
       <dl className="platform-facts">
-        <div><dt>Email</dt><dd>{profile.email}<small>{profile.emailVerifiedAt ? `Đã xác minh ${dateTime(profile.emailVerifiedAt)}` : 'Chưa xác minh'}</small></dd></div>
-        <div><dt>Điện thoại</dt><dd>{profile.phone ?? '—'}</dd></div>
+        <div><dt>Mã tài khoản</dt><dd><code>{profile.id}</code></dd></div>
+        <div><dt>Email</dt><dd>{profile.email ?? '—'}{profile.email && <small>{profile.emailVerifiedAt ? `Đã xác minh ${dateTime(profile.emailVerifiedAt)}` : 'Chưa xác minh'}</small>}</dd></div>
+        <div><dt>Điện thoại</dt><dd>{profile.phone ?? '—'}{profile.registrationPhoneVerifiedAt && <small>Đã xác minh {dateTime(profile.registrationPhoneVerifiedAt)}</small>}</dd></div>
+        {(profile.googleLinked || profile.zaloLinked) && <div><dt>Tài khoản liên kết</dt><dd>{[profile.googleLinked && 'Google', profile.zaloLinked && 'Zalo'].filter(Boolean).join(' · ')}</dd></div>}
         <div><dt>Trạng thái tài khoản</dt><dd>{profile.locked ? 'Đã khóa' : 'Hoạt động'}{profile.platformAccount && <small>Quản trị nền tảng</small>}</dd></div>
         <div><dt>Đăng ký</dt><dd>{dateTime(profile.createdAt)}</dd></div>
         <div><dt>Đăng nhập gần nhất</dt><dd>{dateTime(profile.lastLoginAt)}</dd></div>
@@ -49,10 +52,11 @@ export function AdminProfile({ section, profile }: { section: string; profile: P
           <span>{roleNames[member.role ?? ''] ?? member.role}{member.archivedAt ? ' · Đã lưu trữ' : member.disabled ? ' · Đã khóa' : ''}</span>
         </div>)}
       </section>
+      <UserSessions userId={profile.id} revoke={profile.platformAccount ? undefined : revokeSession}/>
     </>}
     {isTenant && <>
       <dl className="platform-facts">
-        <div><dt>Trạng thái doanh nghiệp</dt><dd>{profile.locked ? 'Đã khóa' : 'Hoạt động'}</dd></div>
+        <div><dt>Trạng thái doanh nghiệp</dt><dd>{profile.locked ? 'Đã khóa' : 'Hoạt động'}{profile.demoMode && <small>Cửa hàng mẫu</small>}</dd></div>
         <div><dt>Ngày đăng ký</dt><dd>{dateTime(profile.createdAt)}</dd></div>
         <div><dt>Chi nhánh</dt><dd>{profile._count?.branches ?? 0}</dd></div>
         <div><dt>Thành viên</dt><dd>{profile._count?.memberships ?? 0}</dd></div>
@@ -86,6 +90,7 @@ export function AdminProfile({ section, profile }: { section: string; profile: P
         <div><strong>{transfer.bankReference ?? transfer.reference}</strong>
           <small>{transfer.reference} · {dateTime(transfer.createdAt)}</small>
           <small>{transfer.reviewReason}</small>
+          {transfer.reviewedAt && <small>Đã kiểm tra {dateTime(transfer.reviewedAt)} · {transfer.reviewNote}</small>}
         </div>
         <strong>{vnd.format(transfer.amount)}</strong>
       </div>)}
@@ -104,6 +109,7 @@ export function AdminProfile({ section, profile }: { section: string; profile: P
         <div><strong>{auditLabels[item.action] ?? item.action}</strong><small>{item.reason}</small></div>
         <time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time>
       </div>)}
+      <Link className="platform-link" href={`/super-admin/audit-logs?targetId=${profile.id}`}>Xem toàn bộ nhật ký đối tượng</Link>
     </section>
   </div>;
 }
