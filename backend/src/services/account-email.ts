@@ -65,7 +65,7 @@ async function issueAccountMail(user: MailRecipient, kind: AccountTokenKind, dig
   try {
     await AccountToken.updateOne({ userId: user.id, kind, ...cooldown }, { $set: {
       digest, expiresAt, issuedAt, attempts: 0, ...(admin && { recipientEmail: user.email }),
-    } }, { upsert: true, runValidators: true });
+    }, ...(admin && { $unset: { recoveryStep: 1, recoveryGrantProof: 1 } }) }, { upsert: true, runValidators: true });
   } catch (error) {
     if (limitResends && isDuplicate(error)) return false;
     throw error;

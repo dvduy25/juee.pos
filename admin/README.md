@@ -14,7 +14,7 @@ Mở [trang đăng nhập](http://127.0.0.1:3002/login). Dùng tài khoản qu�
 
 ### Quên mật khẩu
 
-Để gửi thư khôi phục, cấu hình `SMTP_URL` và `MAIL_FROM` trong `backend/.env` trên máy quản trị. Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email quản trị. Nhập mã OTP sáu chữ số gửi qua email trong vòng 10 phút, mã Authenticator hiện tại và mật khẩu mới. Sau khi đặt lại, các phiên cũ được thu hồi. Dùng mã Authenticator ở lượt tiếp theo để đăng nhập bằng mật khẩu mới.
+Để gửi thư khôi phục, cấu hình `SMTP_URL` và `MAIL_FROM` trong `backend/.env` trên máy quản trị. Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email quản trị. Xác minh mã OTP sáu chữ số gửi qua email trong vòng 10 phút. Trang sẽ lần lượt mở bước xác minh Authenticator rồi đến bước đặt mật khẩu mới. Sau khi đặt lại, các phiên cũ được thu hồi. Dùng mã Authenticator ở lượt tiếp theo để đăng nhập bằng mật khẩu mới.
 
 ### Đăng nhập bằng passkey
 

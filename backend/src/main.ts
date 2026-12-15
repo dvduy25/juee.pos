@@ -9,6 +9,7 @@ import type { ExceptionFilter } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AdminAuthController, AuthController } from './controllers/auth';
 import { AdminPasskeysController } from './controllers/admin-passkeys';
+import { AdminPasswordRecoveryController } from './controllers/admin-password-recovery';
 import { adminWebOrigin, customerWebOrigins, localAdminOrigins, signingSecret } from './middleware/auth';
 import { apiRateLimit, authLimitWindow } from './middleware/rate-limits';
 import { TenantsController } from './controllers/tenants';
@@ -88,7 +89,7 @@ class PublicPlansController {
 @Module({ providers: [StaffAutoCheckout], controllers: [HealthController, AuthController, DesktopCloudController, DesktopBackupsController, TenantsController, PublicPlansController, CatalogController, ProductImagesController, MenuPhotosController, SalesController, RestaurantController, GuestController, OperationsController, StaffWorkController, StaffDeviceController, PayrollController, WarehouseController, FinanceController, InventoryAiController, TaxDeclarationsController, MembersController, MemberKioskController, HotelController, TicketsController, BookingRequestsController, PublicBookingsController, RealtimeController, PaymentWebhookController, VnpayController, VnpaySettingsController] })
 class AppModule {}
 
-@Module({ controllers: [HealthController, AdminAuthController, AdminPasskeysController, PlatformController] })
+@Module({ controllers: [HealthController, AdminAuthController, AdminPasskeysController, AdminPasswordRecoveryController, PlatformController] })
 class LocalAdminModule {}
 
 async function main() {
@@ -195,8 +196,8 @@ async function main() {
   app.use('/api/v1/admin-auth/login', apiRateLimit({ windowMs: authWindow, limit: 12, postOnly: true,
     skipSuccessfulRequests: true, message: 'Bạn đã thử đăng nhập quản trị quá nhiều lần.' }));
   if (adminOnly) {
-    for (const route of ['forgot-password', 'reset-password']) {
-      app.use(`/api/v1/admin-auth/${route}`, apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
+    for (const route of ['forgot-password', 'reset-password', 'reset-password/verify-email', 'reset-password/verify-authenticator']) {
+      app.use(new RegExp(`^/api/v1/admin-auth/${route}/?$`, 'i'), apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
         message: 'Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu Super Admin.' }));
     }
     app.use('/api/v1/admin-auth/passkeys', apiRateLimit({ windowMs: authWindow, limit: 24, postOnly: true,

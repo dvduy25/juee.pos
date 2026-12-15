@@ -1,10 +1,10 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Logger,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus,
   Param, Post, Query, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { hash, verify } from 'argon2';
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import type { ClientSession, Types } from 'mongoose';
 import { authenticator } from 'otplib';
@@ -12,10 +12,10 @@ import { z } from 'zod';
 import { found, isDuplicate } from '../utils/db';
 import { accountEmail as email, accountPassword as password, accountPhone, label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
-import { AccountToken, AdminAuditLog, Branch, PlatformGrant, User, UserSession, adminResetOtpKind } from '../models';
+import { AccountToken, Branch, PlatformGrant, User, UserSession } from '../models';
 import { canAdmin, canManageBranches } from '../middleware/policy';
 import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verifyAdminOrigin, verifyOrigin, type SessionSurface } from '../middleware/auth';
-import { adminResetOtpDigest, notifyAdminPasswordChanged, requestAccountLink, requestAdminPasswordCode, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
+import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
 import { checkRegistrationOtp, consumeRegistrationOtp, registrationOtpChannels, registrationOtpOptions, sendRegistrationOtp } from '../services/registration-otp';
 import { requireBusinessAvailable, canSignIntoBusinessAccount, tenantMembership } from '../services/tenants';
 import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleFlowCookie, googleSignupCookie,
@@ -212,8 +212,6 @@ async function logoutSession(req: Request, res: Response, surface: SessionSurfac
 
 @Controller('admin-auth')
 export class AdminAuthController {
-  private readonly logger = new Logger('AdminAuth');
-
   @Get('ready')
   ready() {
     return { service: 'juee-local-admin' };
@@ -222,60 +220,6 @@ export class AdminAuthController {
   @Post('login')
   login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return loginSession(req, res, body, 'admin');
-  }
-
-  @Post('forgot-password')
-  @HttpCode(202)
-  forgotPassword(@Req() req: Request, @Body() body: unknown) {
-    verifyAdminOrigin(req);
-    requireAccountMail();
-    const input = read(z.object({ email }).strict(), body);
-    void this.sendPasswordCode(input.email).catch(() => this.logger.warn('Không xử lý được yêu cầu khôi phục mật khẩu Super Admin'));
-    return { ok: true };
-  }
-
-  private async sendPasswordCode(address: string) {
-    const user = await User.findOne({ email: address, locked: { $ne: true } }).select('email');
-    if (user?.email && await PlatformGrant.exists({ userId: user._id, permissions: { $all: adminReadPermissions } })) {
-      await requestAdminPasswordCode({ id: user.id, email: user.email });
-    }
-  }
-
-  @Post('reset-password')
-  @HttpCode(200)
-  async resetPassword(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
-    verifyAdminOrigin(req);
-    const input = read(z.object({ email, code: z.string().regex(/^\d{6}$/, 'Mã OTP email phải có 6 chữ số.'), otp: authenticatorCode,
-      password: z.string().min(16, 'Mật khẩu Super Admin cần có ít nhất 16 ký tự.').max(128),
-    }).strict(), body);
-    const invalidCode = () => new BadRequestException('Mã OTP email không đúng hoặc đã hết hạn. Bạn có thể yêu cầu mã mới.');
-    const user = await User.findOne({ email: input.email, locked: { $ne: true } }).select('_id').lean();
-    if (!user) throw invalidCode();
-    const token = await AccountToken.findOneAndUpdate({ kind: adminResetOtpKind, userId: user._id, recipientEmail: input.email,
-      expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { returnDocument: 'after' }).lean();
-    if (!token || !/^[a-f0-9]{64}$/.test(token.digest) ||
-      !timingSafeEqual(Buffer.from(token.digest, 'hex'), Buffer.from(adminResetOtpDigest(input.email, input.code), 'hex'))) throw invalidCode();
-    const grant = await PlatformGrant.findOne({ userId: token.userId }).select('permissions totpSecret').lean();
-    const otpTime = Date.now();
-    if (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !authenticator.clone({ epoch: otpTime }).check(input.otp, grant.totpSecret)) {
-      throw new UnauthorizedException('Mã Authenticator không hợp lệ hoặc đã hết hạn.');
-    }
-
-    const passwordHash = await hash(input.password);
-    await transaction(async session => {
-      const consumed = await AccountToken.deleteOne({ _id: token._id, digest: token.digest, expiresAt: { $gt: new Date() } }, { session });
-      if (!consumed.deletedCount) throw invalidCode();
-      await consumeAdminOtp(grant, Math.floor(otpTime / 30_000), session);
-      const changed = await User.updateOne({ _id: token.userId, email: input.email, locked: { $ne: true } }, { $set: { passwordHash } }, { session });
-      if (!changed.matchedCount) throw invalidCode();
-      await UserSession.deleteMany({ userId: token.userId }, { session });
-      await AccountToken.deleteMany({ userId: token.userId, kind: 'RESET_PASSWORD' }, { session });
-      await AdminAuditLog.insertOne({ actorId: token.userId, targetId: token.userId, action: 'ADMIN_RESET_PASSWORD',
-        reason: 'Khôi phục mật khẩu bằng OTP email và Authenticator' }, { session });
-    });
-    res.clearCookie(authCookies.admin, cookieOptions('admin'));
-    void notifyAdminPasswordChanged(input.email);
-    return { ok: true };
   }
 
   @Post('refresh')

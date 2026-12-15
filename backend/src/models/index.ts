@@ -44,6 +44,7 @@ const accountTokens = new Schema({
   userId: id, kind: { ...text, enum: accountTokenKinds },
   digest: { ...text, unique: true }, expiresAt: { type: Date, required: true, expires: 0 },
   issuedAt: Date, attempts: { type: Number, default: 0 }, recipientEmail: String,
+  recoveryStep: { type: String, enum: ['AUTHENTICATOR', 'PASSWORD'] }, recoveryGrantProof: String,
 }, { collection: 'AccountToken' });
 accountTokens.index({ userId: 1, kind: 1 }, { unique: true });
 export const AccountToken = model('AccountToken', accountTokens);
