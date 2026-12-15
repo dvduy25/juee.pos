@@ -25,9 +25,9 @@ test('local admin reviews subscription transfers and revokes individual customer
   } });
   const exited = once(server, 'exit');
   const password = 'test-only-admin-password';
-  async function call(path: string, expected: number, token?: string, body?: unknown) {
+  async function call(path: string, expected: number, token?: string, body?: unknown, requestOrigin = origin) {
     const response = await fetch(api + path, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(5000),
-      headers: { Origin: origin, 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) }, body: JSON.stringify(body) });
+      headers: { Origin: requestOrigin, 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) }, body: JSON.stringify(body) });
     const text = await response.text();
     assert.equal(response.status, expected, text);
     return JSON.parse(text);
@@ -48,6 +48,12 @@ test('local admin reviews subscription transfers and revokes individual customer
     assert.deepEqual(await call('/admin-auth/ready', 200), { service: 'juee-local-admin' });
     const writer = await admin(true);
     const reader = await admin(false);
+    await call('/admin-auth/passkeys/register/options', 401, undefined, {}, 'http://localhost:3002');
+    await call('/admin-auth/passkeys/login/options', 403, undefined, {});
+    const passkeyOptions = await call('/admin-auth/passkeys/login/options', 201, undefined, {}, 'http://localhost:3002');
+    assert.equal(passkeyOptions.rpId, 'localhost');
+    assert.equal(passkeyOptions.userVerification, 'required');
+    assert.deepEqual(await call('/admin-auth/passkeys', 200, writer), []);
     assert.equal((await call('/admin-auth/me', 200, reader)).platformWrite, false);
     const tenant = await db.collection('Tenant').insertOne({ name: 'Cửa hàng thử nghiệm' });
     const demo = await db.collection('Tenant').insertOne({ name: 'Dữ liệu mẫu', demoMode: 'RESTAURANT' });

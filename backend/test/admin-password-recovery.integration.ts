@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { test } from 'node:test';
@@ -46,7 +46,7 @@ async function waitUntil(check: () => boolean | Promise<boolean>, message: strin
   assert.fail(message);
 }
 
-test('local admin recovers by email and Authenticator with single-use links and revoked sessions', { timeout: 70_000 }, async () => {
+test('local admin recovers with a single-use email OTP, Authenticator and revoked sessions', { timeout: 75_000 }, async () => {
   assert.ok(process.env.TEST_DATABASE_URL, 'Use an isolated MongoDB replica set with a database ending in _test.');
   const uri = new URL(process.env.TEST_DATABASE_URL);
   assert.match(uri.pathname, /^\/[a-z0-9_-]+_test$/i);
@@ -63,8 +63,9 @@ test('local admin recovers by email and Authenticator with single-use links and 
   await once(smtp, 'listening');
   const address = smtp.address();
   assert.ok(address && typeof address !== 'string');
+  const signingKey = randomBytes(32).toString('hex');
   const server = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts', '--local-admin'], { stdio: 'ignore', env: {
-    ...process.env, NODE_ENV: 'test', JWT_SECRET: randomBytes(32).toString('hex'), MONGODB_URI: uri.href,
+    ...process.env, NODE_ENV: 'test', JWT_SECRET: signingKey, MONGODB_URI: uri.href,
     JUEE_LOCAL_DESKTOP: 'false', ADMIN_WEB_ORIGIN: origin, ADMIN_API_PORT: port,
     SMTP_URL: `smtp://127.0.0.1:${address.port}`, MAIL_FROM: 'no-reply@example.test',
   } });
@@ -74,6 +75,14 @@ test('local admin recovers by email and Authenticator with single-use links and 
   const newPassword = 'test-only-recovered-password';
   const secret = authenticator.generateSecret(20);
   const tokenCollection = db.collection('AccountToken');
+  const otpKind = 'RESET_ADMIN_PASSWORD_OTP';
+  function codeFromMail(mail: string) {
+    const text = mail.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, value) => String.fromCharCode(parseInt(value, 16)));
+    const match = /\bOTP: (\d{6})\r?\n/.exec(text);
+    assert.ok(match, 'The recovery email must include a six-digit OTP');
+    assert.ok(!text.includes('/reset-password#token='));
+    return match[1];
+  }
   async function post(route: string, body: unknown, status: number, requestOrigin = origin) {
     const response = await fetch(base + '/admin-auth/' + route, { method: 'POST', signal: AbortSignal.timeout(5000),
       headers: { Origin: requestOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -99,30 +108,40 @@ test('local admin recovers by email and Authenticator with single-use links and 
     await waitUntil(() => messages.length > 0, 'The admin recovery email was not received');
     await post('forgot-password', { email }, 202);
     assert.match(messages[0], /To: admin@example\.test/);
-    const message = messages[0].replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, value) => String.fromCharCode(parseInt(value, 16)));
-    const recoveryLink = new URL(message.match(/http:\/\/[^\s]+\/reset-password#token=[a-f0-9]{64}/)![0]);
-    assert.equal(recoveryLink.origin, origin);
-    const token = new URLSearchParams(recoveryLink.hash.slice(1)).get('token')!;
-    const digest = createHash('sha256').update(token).digest('hex');
-    const stored = await tokenCollection.findOne({ kind: 'RESET_ADMIN_PASSWORD', digest });
-    assert.deepEqual(stored?.userId, userId);
-    assert.equal(stored?.recipientEmail, email);
-    assert.equal(+stored?.expiresAt - +stored?.issuedAt, 30 * 60_000);
+    const code = codeFromMail(messages[0]);
+    const digest = createHmac('sha256', signingKey).update(`admin-reset-otp:${email}:${code}`).digest('hex');
+    const stored = await tokenCollection.findOne({ kind: otpKind, digest });
+    assert.ok(stored);
+    assert.deepEqual(stored.userId, userId);
+    assert.equal(stored.recipientEmail, email);
+    assert.equal(+stored.expiresAt - +stored.issuedAt, 10 * 60_000);
     assert.equal(await tokenCollection.countDocuments(), 1);
 
-    const customerToken = randomBytes(32).toString('hex');
-    await tokenCollection.insertOne({ userId, kind: 'RESET_PASSWORD', digest: createHash('sha256').update(customerToken).digest('hex'),
+    const legacyToken = randomBytes(32).toString('hex');
+    await tokenCollection.insertOne({ userId, kind: 'RESET_PASSWORD', digest: createHash('sha256').update(legacyToken).digest('hex'),
       expiresAt: new Date(Date.now() + 60_000), attempts: 0 });
-    await post('reset-password', { token: customerToken, password: newPassword, otp: authenticator.generate(secret) }, 400);
     const nearExpiry = Date.now() % 30_000;
     if (nearExpiry > 26_000) await delay(30_100 - nearExpiry);
     const otp = authenticator.generate(secret);
     const invalidOtp = String((Number(otp) + 1) % 1_000_000).padStart(6, '0');
-    await post('reset-password', { token, password: newPassword, otp: invalidOtp }, 401);
-    assert.equal((await tokenCollection.findOne({ digest }))?.attempts, 1);
+    const invalidCode = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+    await post('reset-password', { token: legacyToken, password: newPassword, otp }, 400);
+    await tokenCollection.updateOne({ digest }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await post('reset-password', { email, code, password: newPassword, otp }, 400);
+    await tokenCollection.updateOne({ digest }, { $set: { expiresAt: stored.expiresAt } });
+    await post('reset-password', { email, code, password: newPassword, otp: invalidOtp }, 401);
+    for (let attempts = 0; attempts < 4; attempts++) {
+      await post('reset-password', { email, code: invalidCode, password: newPassword, otp }, 400);
+    }
+    assert.equal((await tokenCollection.findOne({ digest }))?.attempts, 5);
+    await post('reset-password', { email, code, password: newPassword, otp }, 400);
     assert.equal(messages.length, 1);
-    await post('reset-password', { token, password: newPassword, otp }, 200);
-    await post('reset-password', { token, password: newPassword, otp }, 400);
+    await tokenCollection.updateOne({ digest }, { $set: { issuedAt: new Date(Date.now() - 61_000) } });
+    await post('forgot-password', { email }, 202);
+    await waitUntil(() => messages.length === 2, 'The replacement email OTP was not received');
+    const nextCode = codeFromMail(messages[1]);
+    await post('reset-password', { email, code: nextCode, password: newPassword, otp: authenticator.generate(secret) }, 200);
+    await post('reset-password', { email, code: nextCode, password: newPassword, otp: authenticator.generate(secret) }, 400);
     assert.equal(await db.collection('Session').countDocuments({ userId }), 0);
     assert.equal(await tokenCollection.countDocuments({ userId }), 0);
     assert.equal(await db.collection('AdminAuditLog').countDocuments({ actorId: userId, action: 'ADMIN_RESET_PASSWORD' }), 1);
@@ -131,9 +150,9 @@ test('local admin recovers by email and Authenticator with single-use links and 
     assert.equal(await verify(changed?.passwordHash, password), false);
     const changedGrant = await db.collection('PlatformGrant').findOne({ _id: grant.insertedId });
     assert.equal(changedGrant?.totpSecret, secret);
-    await waitUntil(() => messages.length === 2, 'The password change notification was not received');
-    assert.match(messages[1], /To: admin@example\.test/);
-    assert.ok(!messages[1].includes(newPassword));
+    await waitUntil(() => messages.length === 3, 'The password change notification was not received');
+    assert.match(messages[2], /To: admin@example\.test/);
+    assert.ok(!messages[2].includes(newPassword));
 
     await delay(Math.max(0, (changedGrant?.lastOtpStep + 1) * 30_000 + 50 - Date.now()));
     await post('login', { email, password, otp: authenticator.generate(secret) }, 401);

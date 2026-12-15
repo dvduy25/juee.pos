@@ -1,8 +1,8 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import { AccountToken, type AccountTokenKind } from '../models';
+import { AccountToken, adminResetOtpKind, type AccountTokenKind } from '../models';
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import nodemailer from 'nodemailer';
-import { adminWebOrigin } from '../middleware/auth';
+import { signingSecret } from '../middleware/auth';
 import { isDuplicate } from '../utils/db';
 
 const logger = new Logger('AccountEmail');
@@ -19,21 +19,48 @@ export function verificationDigest(email: string, code: string) {
   return createHmac('sha256', process.env.JWT_SECRET!).update(`verify-email:${email}:${code}`).digest('hex');
 }
 
+export function adminResetOtpDigest(email: string, code: string) {
+  return createHmac('sha256', signingSecret()).update(`admin-reset-otp:${email}:${code}`).digest('hex');
+}
+
 export function requireAccountMail() {
   if (!accountMailConfigured()) throw new ServiceUnavailableException('Dịch vụ email chưa được cấu hình.');
 }
 
-export async function requestAccountLink(user: { id: string; email: string }, kind: AccountTokenKind) {
+type MailRecipient = { id: string; email: string };
+type MailText = { subject: string; text: string };
+
+export async function requestAccountLink(user: MailRecipient, kind: 'VERIFY_EMAIL' | 'RESET_PASSWORD') {
   requireAccountMail();
   const verify = kind === 'VERIFY_EMAIL';
-  const admin = kind === 'RESET_ADMIN_PASSWORD';
-  const origin = admin ? adminWebOrigin() : process.env.WEB_ORIGIN;
-  const url = new URL(verify ? '/verify-email' : '/reset-password', origin);
+  const url = new URL(verify ? '/verify-email' : '/reset-password', process.env.WEB_ORIGIN);
   const token = verify ? String(randomInt(100000, 1000000)) : randomBytes(32).toString('hex');
   const digest = verify ? verificationDigest(user.email, token) : tokenDigest(token);
+  url.hash = new URLSearchParams(verify ? { email: user.email } : { token }).toString();
+  const mail = verify ? {
+    subject: 'Xác minh email JUEE POS',
+    text: `Mã xác minh JUEE POS của bạn là ${token}. Mã có hiệu lực trong 10 phút.\n\n${url}`,
+  } : {
+    subject: 'Đặt lại mật khẩu JUEE POS',
+    text: `Dùng liên kết sau trong vòng 30 phút để đặt lại mật khẩu.\n\n${url}`,
+  };
+  return issueAccountMail(user, kind, digest, mail);
+}
+
+export async function requestAdminPasswordCode(user: MailRecipient) {
+  requireAccountMail();
+  const code = String(randomInt(1_000_000)).padStart(6, '0');
+  return issueAccountMail(user, adminResetOtpKind, adminResetOtpDigest(user.email, code), {
+    subject: 'Mã OTP đặt lại mật khẩu Super Admin JUEE POS',
+    text: `Mã OTP: ${code}\n\nNhập mã này trong vòng 10 phút trên trang Super Admin ở máy quản trị. Bạn cũng cần mã từ ứng dụng Authenticator.`,
+  });
+}
+
+async function issueAccountMail(user: MailRecipient, kind: AccountTokenKind, digest: string, mail: MailText) {
+  const admin = kind === adminResetOtpKind;
+  const limitResends = kind !== 'RESET_PASSWORD';
   const issuedAt = new Date();
-  const expiresAt = new Date(+issuedAt + (verify ? 10 : 30) * 60000);
-  const limitResends = verify || admin;
+  const expiresAt = new Date(+issuedAt + (limitResends ? 10 : 30) * 60_000);
   const cooldown = limitResends ? { $or: [{ issuedAt: null }, { issuedAt: { $lte: new Date(+issuedAt - 60000) } }] } : {};
   try {
     await AccountToken.updateOne({ userId: user.id, kind, ...cooldown }, { $set: {
@@ -44,17 +71,6 @@ export async function requestAccountLink(user: { id: string; email: string }, ki
     throw error;
   }
 
-  url.hash = new URLSearchParams(verify ? { email: user.email } : { token }).toString();
-  const mail = verify ? {
-    subject: 'Xác minh email JUEE POS',
-    text: `Mã xác minh JUEE POS của bạn là ${token}. Mã có hiệu lực trong 10 phút.\n\n${url}`,
-  } : admin ? {
-    subject: 'Đặt lại mật khẩu Super Admin JUEE POS',
-    text: `Mở liên kết sau trên máy đang chạy Super Admin trong vòng 30 phút. Bạn cần mã Authenticator để đặt mật khẩu mới.\n\n${url}`,
-  } : {
-    subject: 'Đặt lại mật khẩu JUEE POS',
-    text: `Dùng liên kết sau trong vòng 30 phút để đặt lại mật khẩu.\n\n${url}`,
-  };
   try {
     await sendAccountMail(user.email, mail, admin);
     return true;
@@ -77,7 +93,7 @@ export async function notifyAdminPasswordChanged(email: string) {
   }
 }
 
-async function sendAccountMail(to: string, message: { subject: string; text: string }, admin: boolean) {
+async function sendAccountMail(to: string, message: MailText, admin: boolean) {
   const smtp = new URL(process.env.SMTP_URL!);
   const secure = smtp.protocol === 'smtps:';
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(smtp.hostname);

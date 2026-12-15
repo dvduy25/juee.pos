@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Layers3 } from 'lucide-react';
+import { Layers3, ScanFace } from 'lucide-react';
+import { browserSupportsWebAuthn, startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdminLayout, type AdminUser } from './admin-layout';
 import { api, ApiError, restore, setToken } from '@/services/api-client';
@@ -21,25 +22,44 @@ export function AdminLogin() {
     return () => window.clearTimeout(timer);
   }, [retryAt]);
 
-  async function login(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function login(action: () => Promise<{ accessToken: string }>) {
     if (submitting.current || retryAt > Date.now()) return;
-    const form = new FormData(event.currentTarget);
     submitting.current = true;
     setPending(true);
     setError('');
     try {
-      const session = await api<{ accessToken: string }>('/admin-auth/login', 'POST', {
-        email: form.get('email'), password: form.get('password'), otp: form.get('otp'),
-      });
+      const session = await action();
       setToken(session.accessToken);
-      router.replace('/super-admin');
+      const settings = new URLSearchParams(window.location.search).get('next') === 'security';
+      router.replace(settings ? '/super-admin/security' : '/super-admin');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Chưa đăng nhập được.');
+      setError(cause instanceof DOMException && cause.name === 'NotAllowedError' ? 'Xác minh thiết bị đã bị hủy hoặc chưa có passkey phù hợp.' :
+        cause instanceof Error ? cause.message : 'Chưa đăng nhập được.');
       if (cause instanceof ApiError && cause.retryAfterSeconds) setRetryAt(Date.now() + cause.retryAfterSeconds * 1000);
       setPending(false);
       submitting.current = false;
     }
+  }
+
+  function loginWithPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void login(() => api('/admin-auth/login', 'POST', { email: form.get('email'), password: form.get('password'), otp: form.get('otp') }));
+  }
+
+  function loginWithPasskey() {
+    const address = new URL(window.location.href);
+    if (address.hostname !== 'localhost') {
+      address.hostname = 'localhost';
+      window.location.assign(address.href);
+      return;
+    }
+    void login(async () => {
+      if (!browserSupportsWebAuthn()) throw new Error('Trình duyệt này chưa hỗ trợ passkey.');
+      const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>('/admin-auth/passkeys/login/options', 'POST');
+      const proof = await startAuthentication({ optionsJSON });
+      return api('/admin-auth/passkeys/login', 'POST', proof);
+    });
   }
 
   return <main className="admin-auth">
@@ -47,12 +67,16 @@ export function AdminLogin() {
       <div className="admin-brand"><Layers3 size={25} aria-hidden="true"/> JUEE POS</div>
       <h1 id="admin-login-title">Đăng nhập Super Admin</h1>
       {error && <p className="error" role="alert">{error}</p>}
-      <form onSubmit={login}>
+      <form onSubmit={loginWithPassword}>
         <label>Email quản trị<input type="email" name="email" autoComplete="username" required/></label>
         <label>Mật khẩu<input type="password" name="password" autoComplete="current-password" required minLength={12} maxLength={128}/></label>
         <label>Mã từ ứng dụng Authenticator<input name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
         <button className="button" disabled={pending || retryAt > 0}>{pending ? 'Đang đăng nhập…' : retryAt ? 'Vui lòng chờ…' : 'Đăng nhập'}</button>
       </form>
+      <button className="plain admin-passkey-login" type="button" disabled={pending || retryAt > 0} onClick={loginWithPasskey}>
+        <ScanFace size={17} aria-hidden="true"/> Đăng nhập bằng passkey
+      </button>
+      <small className="admin-passkey-hint">Dùng Face ID, Windows Hello hoặc cách mở khóa thiết bị đã đăng ký.</small>
       <div className="admin-auth-links"><Link className="platform-link" href="/reset-password">Quên mật khẩu?</Link></div>
     </section>
   </main>;

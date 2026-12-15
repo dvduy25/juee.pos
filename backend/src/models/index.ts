@@ -18,7 +18,8 @@ export const retailBranchModes: readonly BranchMode[] = ['RETAIL', 'HYBRID', ...
 export const memberCredentialMethods = ['CARD', 'FINGERPRINT', 'FACE'] as const;
 export const memberCheckInMethods = ['MEMBER_CODE', ...memberCredentialMethods] as const;
 export const memberKioskMethods = ['CARD', 'MEMBER_CODE'] as const;
-const accountTokenKinds = ['VERIFY_EMAIL', 'RESET_PASSWORD', 'RESET_ADMIN_PASSWORD'] as const;
+export const adminResetOtpKind = 'RESET_ADMIN_PASSWORD_OTP';
+const accountTokenKinds = ['VERIFY_EMAIL', 'RESET_PASSWORD', adminResetOtpKind] as const;
 export type AccountTokenKind = typeof accountTokenKinds[number];
 
 const users = new Schema({
@@ -54,15 +55,22 @@ export const RegistrationPhoneOtp = model('RegistrationPhoneOtp', new Schema({
   purgeAt: { type: Date, required: true, expires: 0 },
 }, { collection: 'RegistrationPhoneOtp' }));
 
+const platformPasskey = new Schema({
+  id: text, publicKey: text, counter: { type: Number, required: true, min: 0 },
+  createdAt: { type: Date, required: true }, lastUsedAt: Date,
+}, { _id: false });
+
 export const PlatformGrant = model('PlatformGrant', new Schema({
   userId: { ...id, unique: true }, permissions: [String], totpSecret: text,
   lastOtpStep: { type: Number, default: 0 },
+  passkeys: { type: [platformPasskey], default: undefined, select: false },
 }, { collection: 'PlatformGrant' }));
 
 export const UserSession = model('Session', new Schema({
   userId: { ...id, index: true }, refreshHash: { ...text, unique: true },
   expiresAt: { type: Date, required: true, expires: 0 }, mfa: { type: Boolean, default: false },
   surface: { type: String, enum: ['customer', 'admin'] },
+  adminPasskeyId: String,
   googleAuthenticatedAt: Date, socialAuthenticatedAt: Date, desktopVerified: Boolean,
   staffMode: new Schema({ tenantId: id, branchId: id }, { _id: false }), modeVersion: String, workWriteToken: String,
   selectedBranch: new Schema({ tenantId: id, branchId: id }, { _id: false }),

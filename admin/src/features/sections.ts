@@ -10,6 +10,7 @@ export const sections = [
   { key: 'transfers', title: 'Đối soát chuyển khoản', group: 'Thuê bao & tài chính' },
   { key: 'notifications', title: 'Thông báo', group: 'Hệ thống' },
   { key: 'audit-logs', title: 'Nhật ký quản trị', group: 'Hệ thống' },
+  { key: 'security', title: 'Bảo mật đăng nhập', group: 'Hệ thống' },
   { key: 'status', title: 'Trạng thái hệ thống', group: 'Hệ thống' },
   { key: 'developer', title: 'Nhà phát triển', group: 'Hệ thống' },
 ] as const;

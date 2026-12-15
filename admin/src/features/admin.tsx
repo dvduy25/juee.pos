@@ -10,6 +10,7 @@ import { api } from '@/services/api-client';
 import { BusinessDialog } from '@/components/business-dialog';
 import { AdminWriteContext } from './admin-layout';
 import { AdminProfile, ContractBadge } from './admin-profile';
+import { AdminPasskeySettings } from './admin-passkey-settings';
 import { SupportProfile } from './support-profiles';
 import { branchNames, auditLabels, contractStates, date, dateTime, editableStates, labels, notificationLabels, number, transferStates, vnd, type AdminAction, type AdminFilters, type Profile, type Row } from './admin-data';
 import { sections } from './sections';
@@ -18,6 +19,7 @@ export function Admin({ section, filters }: { section: string; filters: AdminFil
   if (section === 'dashboard' || section === 'revenue') return <Revenue section={section}/>;
   if (section === 'status') return <SystemStatus/>;
   if (section === 'developer') return <DeveloperConsole/>;
+  if (section === 'security') return <AdminPasskeySettings/>;
   return <Directory section={section} initial={filters}/>;
 }
 

@@ -3,13 +3,13 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, useRef, type ReactNode } from 'react';
-import { Activity, Banknote, Bell, Building2, ClipboardList, Code2, CreditCard, Database, Layers3, LayoutDashboard, LogOut, Menu, Receipt, Store, Users, X } from 'lucide-react';
+import { Activity, Banknote, Bell, Building2, ClipboardList, Code2, CreditCard, Database, Layers3, LayoutDashboard, LogOut, Menu, Receipt, ShieldCheck, Store, Users, X } from 'lucide-react';
 import { adminHref, sections } from './sections';
 
 const icons = {
   dashboard: LayoutDashboard, users: Users, tenants: Building2, branches: Store, plans: Layers3,
   subscriptions: CreditCard, revenue: Activity, invoices: Banknote, notifications: Bell, 'audit-logs': ClipboardList,
-  status: Database, developer: Code2, transfers: Receipt,
+  status: Database, developer: Code2, transfers: Receipt, security: ShieldCheck,
 };
 
 export type AdminUser = { name: string; email: string; platformWrite: boolean };

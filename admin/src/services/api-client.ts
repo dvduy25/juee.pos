@@ -38,6 +38,9 @@ async function responseError(response: Response) {
   }
   const message = Array.isArray(result?.message) ? result.message.join(', ') :
     typeof result?.message === 'string' ? result.message : '';
+  if (response.status === 404 && /^Cannot (?:GET|POST|DELETE) \/api\/v1\/admin-auth\//.test(message)) {
+    return new ApiError(404, 'API Super Admin đang chạy bản cũ. Hãy khởi động lại Super Admin để dùng tính năng này.');
+  }
   if (response.status === 413 && message === 'File too large') return new ApiError(413, 'Tệp ảnh vượt quá 4 MB.');
   if (response.status === 429) {
     const header = response.headers.get('Retry-After');
@@ -61,7 +64,8 @@ async function requestApi(path: string, method: string, data?: unknown, extraHea
     body: multipart ? data : JSON.stringify(data),
   });
   let response = await request();
-  const needsSession = /^\/platform(\/|\?|$)/.test(path) || path === '/admin-auth/me';
+  const passkeySettings = /^\/admin-auth\/passkeys(?:$|\/(?!login(?:\/|$)))/.test(path);
+  const needsSession = /^\/platform(\/|\?|$)/.test(path) || path === '/admin-auth/me' || passkeySettings;
   if (response.status === 401 && needsSession && await restore()) response = await request();
   if (!response.ok) throw await responseError(response);
   return response;

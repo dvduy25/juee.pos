@@ -14,7 +14,11 @@ Mở [trang đăng nhập](http://127.0.0.1:3002/login). Dùng tài khoản qu�
 
 ### Quên mật khẩu
 
-Để gửi thư khôi phục, cấu hình `SMTP_URL` và `MAIL_FROM` trong `backend/.env` trên máy quản trị. Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email quản trị. Mở liên kết nhận được trong vòng 30 phút trên máy đang chạy Super Admin, rồi nhập mã Authenticator và mật khẩu mới. Sau khi đặt lại, các phiên cũ được thu hồi. Dùng mã Authenticator ở lượt tiếp theo để đăng nhập.
+Để gửi thư khôi phục, cấu hình `SMTP_URL` và `MAIL_FROM` trong `backend/.env` trên máy quản trị. Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email quản trị. Nhập mã OTP sáu chữ số gửi qua email trong vòng 10 phút, mã Authenticator hiện tại và mật khẩu mới. Sau khi đặt lại, các phiên cũ được thu hồi. Dùng mã Authenticator ở lượt tiếp theo để đăng nhập bằng mật khẩu mới.
+
+### Đăng nhập bằng passkey
+
+Đăng nhập tại [Super Admin trên localhost](http://localhost:3002/login), vào **Bảo mật đăng nhập** và chọn **Thêm passkey**. Sau khi thiết bị xác minh, nhập mã Authenticator ở lượt tiếp theo để lưu passkey. Từ lần sau, chọn **Đăng nhập bằng passkey**. Trình duyệt có thể dùng Face ID trên iPhone qua mã QR hoặc Windows Hello trên thiết bị tương thích. Mục **Bảo mật đăng nhập** cho phép thu hồi passkey và các phiên đã đăng nhập bằng passkey đó.
 
 ## Vận hành
 

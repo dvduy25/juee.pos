@@ -124,6 +124,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     for (const recoveryRoute of ['forgot-password', 'reset-password']) {
       assert.equal((await fetch(base + `/admin-auth/${recoveryRoute}`, { method: 'POST' })).status, 404);
     }
+    assert.equal((await fetch(base + '/admin-auth/passkeys/login/options', { method: 'POST' })).status, 404);
     let adminHealth: Response | undefined;
     for (let attempt = 0; attempt < 25 && adminServer.exitCode === null; attempt++) {
       adminHealth = await fetch(adminBase + '/health').catch(() => undefined);
