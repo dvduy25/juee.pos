@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Layers3 } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
+import { VerificationCodeInput } from '@/components/verification-code-input';
 import { api, setToken } from '@/services/api-client';
 
 const steps = {
@@ -86,10 +87,8 @@ export function AdminPasswordRecovery() {
       {step !== 'done' && <form key={step} onSubmit={submit}>
         {step === 'email' && <label>Email quản trị<input type="email" name="email" autoComplete="username" maxLength={254}
           value={email} onChange={event => setEmail(event.target.value)} required/></label>}
-        {step === 'code' && <label>Mã OTP gửi qua email<input name="code" autoComplete="one-time-code" inputMode="numeric"
-          pattern="[0-9]{6}" maxLength={6} required autoFocus/></label>}
-        {step === 'authenticator' && <label>Mã từ ứng dụng Authenticator<input name="otp" autoComplete="one-time-code" inputMode="numeric"
-          pattern="[0-9]{6}" maxLength={6} required autoFocus/></label>}
+        {step === 'code' && <VerificationCodeInput name="code" label="Mã OTP gửi qua email" autoFocus/>}
+        {step === 'authenticator' && <VerificationCodeInput name="otp" label="Mã từ ứng dụng Authenticator" autoFocus/>}
         {step === 'password' && <>
           <label>Mật khẩu mới<input type="password" name="password" autoComplete="new-password" required minLength={16} maxLength={128} autoFocus/></label>
           <label>Nhập lại mật khẩu mới<input type="password" name="confirmation" autoComplete="new-password" required minLength={16} maxLength={128}/></label>

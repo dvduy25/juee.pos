@@ -79,6 +79,15 @@ label.check { display: flex; align-items: center; }
 .admin-login h1 { margin: 13px 0 19px; }
 .admin-auth-links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; }
 .admin-auth-feedback { margin-bottom: 13px; padding: 8px 11px; border-radius: 8px; background: var(--tint); }
+.admin-code-field { margin: 0; padding: 0; border: 0; min-width: 0; }
+.admin-code-field legend { padding: 0; margin-bottom: 6px; font-weight: 630; }
+.admin-code-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(4px, 1.8vw, 10px); }
+.admin-code-digit {
+  min-width: 0; height: clamp(42px, 12vw, 54px); padding: 0; text-align: center;
+  font-size: clamp(1.25rem, 4.5vw, 1.75rem); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.admin-code-digit:valid { background: var(--tint); }
+.admin-code-digit:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .admin-passkey-login { width: 100%; margin-top: 9px; }
 .admin-passkey-hint { margin-top: 6px; }
 .admin-brand { display: inline-flex; gap: 9px; align-items: center; color: var(--accent); font-size: 1.2rem; font-weight: 770; }
