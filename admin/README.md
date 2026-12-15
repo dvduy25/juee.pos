@@ -12,6 +12,10 @@ Mở [trang đăng nhập](http://127.0.0.1:3002/login). Dùng tài khoản qu�
 
 Để chạy bản production trên máy, dựng bằng `npm run build:api` và `npm run build:admin`, rồi chạy `npm run start:admin`. Lệnh này dùng cổng API đã ghi trong bản dựng Admin.
 
+### Quên mật khẩu
+
+Để gửi thư khôi phục, cấu hình `SMTP_URL` và `MAIL_FROM` trong `backend/.env` trên máy quản trị. Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email quản trị. Mở liên kết nhận được trong vòng 30 phút trên máy đang chạy Super Admin, rồi nhập mã Authenticator và mật khẩu mới. Sau khi đặt lại, các phiên cũ được thu hồi. Dùng mã Authenticator ở lượt tiếp theo để đăng nhập.
+
 ## Vận hành
 
 - **Tài khoản** cho phép tra cứu theo tên, email, số điện thoại hoặc mã. Mở chi tiết để xem chi nhánh, phiên còn hiệu lực và thu hồi từng phiên của khách.

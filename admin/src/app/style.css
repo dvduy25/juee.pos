@@ -77,6 +77,8 @@ label.check { display: flex; align-items: center; }
 .admin-auth > .card { width: min(100%, 450px); }
 .admin-login { padding: clamp(19px, 5vw, 36px); }
 .admin-login h1 { margin: 13px 0 19px; }
+.admin-auth-links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; }
+.admin-auth-feedback { margin-bottom: 13px; padding: 8px 11px; border-radius: 8px; background: var(--tint); }
 .admin-brand { display: inline-flex; gap: 9px; align-items: center; color: var(--accent); font-size: 1.2rem; font-weight: 770; }
 .admin-brand small { font-size: .82rem; }
 .admin-shell { min-height: 100dvh; display: grid; grid-template-columns: 225px minmax(0, 1fr); }

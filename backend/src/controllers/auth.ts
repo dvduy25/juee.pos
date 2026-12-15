@@ -1,20 +1,21 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Logger,
   Param, Post, Query, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { hash, verify } from 'argon2';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import type { ClientSession, Types } from 'mongoose';
 import { authenticator } from 'otplib';
 import { z } from 'zod';
 import { found, isDuplicate } from '../utils/db';
 import { accountEmail as email, accountPassword as password, accountPhone, label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
-import { AccountToken, Branch, PlatformGrant, User, UserSession } from '../models';
+import { AccountToken, AdminAuditLog, Branch, PlatformGrant, User, UserSession } from '../models';
 import { canAdmin, canManageBranches } from '../middleware/policy';
 import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verifyAdminOrigin, verifyOrigin, type SessionSurface } from '../middleware/auth';
-import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
+import { notifyAdminPasswordChanged, requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
 import { checkRegistrationOtp, consumeRegistrationOtp, registrationOtpChannels, registrationOtpOptions, sendRegistrationOtp } from '../services/registration-otp';
 import { requireBusinessAvailable, canSignIntoBusinessAccount, tenantMembership } from '../services/tenants';
 import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googleFlowCookie, googleSignupCookie,
@@ -26,6 +27,8 @@ import { localDesktop } from '../services/desktop-mode';
 import { discardDesktopRecovery, offerDesktopRecovery } from '../services/desktop-recovery';
 
 const accountToken = z.string().regex(/^[a-f0-9]{64}$/);
+const authenticatorCode = z.string().regex(/^\d{6}$/, 'Mã Authenticator phải có 6 chữ số.');
+const adminReadPermissions = ['platform.admin', 'platform.read'];
 const signupConflict = 'Số điện thoại hoặc CCCD đã được đăng ký.';
 const registrationIdentity = z.object({
   phone: accountPhone,
@@ -76,14 +79,19 @@ function sessionResponse(res: Response, sessionId: string, refresh: string, expi
   return accessResponse(sessionId, modeVersion, surface);
 }
 
+async function consumeAdminOtp(grant: { _id: Types.ObjectId; totpSecret: string }, step: number, session: ClientSession) {
+  const used = await PlatformGrant.updateOne({ _id: grant._id, totpSecret: grant.totpSecret, permissions: { $all: adminReadPermissions },
+    $or: [{ lastOtpStep: { $lt: step } }, { lastOtpStep: { $exists: false } }] }, { $set: { lastOtpStep: step } }, { session });
+  if (!used.matchedCount) throw new UnauthorizedException('Mã xác thực đã được dùng hoặc đã thay đổi. Hãy đợi mã tiếp theo.');
+}
+
 async function loginSession(req: Request, res: Response, body: unknown, surface: SessionSurface) {
   const admin = surface === 'admin';
   if (admin) verifyAdminOrigin(req);
   else verifyOrigin(req);
   const credentials = z.object({ email, password }).strict();
   const phoneCredentials = z.object({ phone: accountPhone, password }).strict();
-  const otp = z.string().regex(/^\d{6}$/);
-  const input = admin ? read(credentials.extend({ otp }), body) : read(z.union([phoneCredentials, credentials]), body);
+  const input = admin ? read(credentials.extend({ otp: authenticatorCode }), body) : read(z.union([phoneCredentials, credentials]), body);
   const cloud = !admin && localDesktop ? await openDesktopCloudAccount(read(desktopCredentials, body)) : undefined;
   let recoveryOffered = false;
   try {
@@ -95,18 +103,17 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
     const grant = await PlatformGrant.findOne({ userId: user._id });
     if (!admin && grant) throw new ForbiddenException('Hãy đăng nhập từ địa chỉ quản trị.');
     const code = 'otp' in input && typeof input.otp === 'string' ? input.otp : undefined;
-    if (admin && (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !code || !authenticator.check(code, grant.totpSecret))) {
+    const otpTime = Date.now();
+    if (admin && (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !code ||
+      !authenticator.clone({ epoch: otpTime }).check(code, grant.totpSecret))) {
       throw new UnauthorizedException('Thông tin đăng nhập hoặc mã xác thực không hợp lệ.');
     }
     if (user.emailVerificationRequired && !user.emailVerifiedAt) throw new ForbiddenException('Hãy xác minh email trước khi đăng nhập.');
     const refresh = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + sessionLifetimes[surface]);
-    const step = Math.floor(Date.now() / 30000);
     const session = await transaction(async session => {
       if (admin && grant) {
-        const used = await PlatformGrant.updateOne({ _id: grant._id, totpSecret: grant.totpSecret,
-          $or: [{ lastOtpStep: { $lt: step } }, { lastOtpStep: { $exists: false } }] }, { $set: { lastOtpStep: step } }, { session });
-        if (!used.matchedCount) throw new UnauthorizedException('Mã xác thực đã được dùng hoặc đã thay đổi.');
+        await consumeAdminOtp(grant, Math.floor(otpTime / 30_000), session);
       } else if (!await canSignIntoBusinessAccount(user._id, session)) {
         throw new ForbiddenException('Cửa hàng chỉ cấp quyền đăng nhập cho chủ doanh nghiệp và quản lý.');
       }
@@ -205,6 +212,8 @@ async function logoutSession(req: Request, res: Response, surface: SessionSurfac
 
 @Controller('admin-auth')
 export class AdminAuthController {
+  private readonly logger = new Logger('AdminAuth');
+
   @Get('ready')
   ready() {
     return { service: 'juee-local-admin' };
@@ -213,6 +222,57 @@ export class AdminAuthController {
   @Post('login')
   login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return loginSession(req, res, body, 'admin');
+  }
+
+  @Post('forgot-password')
+  @HttpCode(202)
+  forgotPassword(@Req() req: Request, @Body() body: unknown) {
+    verifyAdminOrigin(req);
+    requireAccountMail();
+    const input = read(z.object({ email }).strict(), body);
+    void this.sendPasswordLink(input.email).catch(() => this.logger.warn('Không xử lý được yêu cầu khôi phục mật khẩu Super Admin'));
+    return { ok: true };
+  }
+
+  private async sendPasswordLink(address: string) {
+    const user = await User.findOne({ email: address, locked: { $ne: true } }).select('email');
+    if (user?.email && await PlatformGrant.exists({ userId: user._id, permissions: { $all: adminReadPermissions } })) {
+      await requestAccountLink({ id: user.id, email: user.email }, 'RESET_ADMIN_PASSWORD');
+    }
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  async resetPassword(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    verifyAdminOrigin(req);
+    const input = read(z.object({ token: accountToken, otp: authenticatorCode,
+      password: z.string().min(16, 'Mật khẩu Super Admin cần có ít nhất 16 ký tự.').max(128),
+    }).strict(), body);
+    const token = await AccountToken.findOneAndUpdate({ kind: 'RESET_ADMIN_PASSWORD', digest: tokenDigest(input.token),
+      expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { returnDocument: 'after' }).lean();
+    if (!token?.recipientEmail) throw invalidAccountLink();
+    const grant = await PlatformGrant.findOne({ userId: token.userId }).select('permissions totpSecret').lean();
+    const otpTime = Date.now();
+    if (!grant || !canAdmin(true, grant.permissions, 'platform.read') || !authenticator.clone({ epoch: otpTime }).check(input.otp, grant.totpSecret)) {
+      throw new UnauthorizedException('Mã Authenticator không hợp lệ hoặc đã hết hạn.');
+    }
+
+    const passwordHash = await hash(input.password);
+    const recipientEmail = token.recipientEmail;
+    await transaction(async session => {
+      const consumed = await AccountToken.deleteOne({ _id: token._id, digest: token.digest, expiresAt: { $gt: new Date() } }, { session });
+      if (!consumed.deletedCount) throw invalidAccountLink();
+      await consumeAdminOtp(grant, Math.floor(otpTime / 30_000), session);
+      const changed = await User.updateOne({ _id: token.userId, email: recipientEmail, locked: { $ne: true } }, { $set: { passwordHash } }, { session });
+      if (!changed.matchedCount) throw invalidAccountLink();
+      await UserSession.deleteMany({ userId: token.userId }, { session });
+      await AccountToken.deleteMany({ userId: token.userId, kind: 'RESET_PASSWORD' }, { session });
+      await AdminAuditLog.insertOne({ actorId: token.userId, targetId: token.userId, action: 'ADMIN_RESET_PASSWORD',
+        reason: 'Khôi phục mật khẩu qua email và Authenticator' }, { session });
+    });
+    res.clearCookie(authCookies.admin, cookieOptions('admin'));
+    void notifyAdminPasswordChanged(recipientEmail);
+    return { ok: true };
   }
 
   @Post('refresh')

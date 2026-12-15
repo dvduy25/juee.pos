@@ -193,6 +193,12 @@ async function main() {
     message: 'Bạn đã thử đăng nhập Zalo quá nhiều lần.' }));
   app.use('/api/v1/admin-auth/login', apiRateLimit({ windowMs: authWindow, limit: 12, postOnly: true,
     skipSuccessfulRequests: true, message: 'Bạn đã thử đăng nhập quản trị quá nhiều lần.' }));
+  if (adminOnly) {
+    for (const route of ['forgot-password', 'reset-password']) {
+      app.use(`/api/v1/admin-auth/${route}`, apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
+        message: 'Bạn đã gửi quá nhiều yêu cầu khôi phục mật khẩu Super Admin.' }));
+    }
+  }
   app.use('/api/v1/auth/work-mode', apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,
     skipSuccessfulRequests: true, message: 'Bạn đã thử mở chế độ Quản lý quá nhiều lần.' }));
   app.use('/api/v1/auth/branch-access', apiRateLimit({ windowMs: authWindow, limit: 10, postOnly: true,

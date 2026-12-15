@@ -27,6 +27,7 @@ export const auditLabels: Record<string, string> = {
   SUBSCRIPTION_EXTEND: 'Gia hạn thuê bao', SUBSCRIPTION_STATUS: 'Đổi trạng thái thuê bao', INVOICE_RECEIPT: 'Ghi nhận thực thu',
   NOTIFICATION_PUBLISH: 'Đăng thông báo',
   USER_REVOKE_SESSION: 'Thu hồi một phiên đăng nhập', SUBSCRIPTION_TRANSFER_REVIEW: 'Xác nhận đã đối soát',
+  ADMIN_RESET_PASSWORD: 'Khôi phục mật khẩu Super Admin',
 };
 type Revision = { version: number; monthlyVnd: string; yearlyVnd?: string; maxBranches: number; maxStaff: number; maxQrTables: number; features: string[] };
 type PlanVersion = Revision & { id: string; plan?: { id: string; name: string; code: string } };

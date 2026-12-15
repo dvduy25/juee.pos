@@ -18,7 +18,8 @@ export const retailBranchModes: readonly BranchMode[] = ['RETAIL', 'HYBRID', ...
 export const memberCredentialMethods = ['CARD', 'FINGERPRINT', 'FACE'] as const;
 export const memberCheckInMethods = ['MEMBER_CODE', ...memberCredentialMethods] as const;
 export const memberKioskMethods = ['CARD', 'MEMBER_CODE'] as const;
-export type AccountTokenKind = 'VERIFY_EMAIL' | 'RESET_PASSWORD';
+const accountTokenKinds = ['VERIFY_EMAIL', 'RESET_PASSWORD', 'RESET_ADMIN_PASSWORD'] as const;
+export type AccountTokenKind = typeof accountTokenKinds[number];
 
 const users = new Schema({
   email: String, name: text, phone: String, registrationPhone: String, passwordHash: String, googleSubject: String, zaloSubject: String,
@@ -39,9 +40,9 @@ users.index({ registrationIdDigest: 1 }, registrationIdIndex);
 export const User = model('User', users);
 
 const accountTokens = new Schema({
-  userId: id, kind: { ...text, enum: ['VERIFY_EMAIL', 'RESET_PASSWORD'] },
+  userId: id, kind: { ...text, enum: accountTokenKinds },
   digest: { ...text, unique: true }, expiresAt: { type: Date, required: true, expires: 0 },
-  issuedAt: Date, attempts: { type: Number, default: 0 },
+  issuedAt: Date, attempts: { type: Number, default: 0 }, recipientEmail: String,
 }, { collection: 'AccountToken' });
 accountTokens.index({ userId: 1, kind: 1 }, { unique: true });
 export const AccountToken = model('AccountToken', accountTokens);

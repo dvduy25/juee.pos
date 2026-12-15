@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Layers3 } from 'lucide-react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -52,6 +53,7 @@ export function AdminLogin() {
         <label>Mã từ ứng dụng Authenticator<input name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
         <button className="button" disabled={pending || retryAt > 0}>{pending ? 'Đang đăng nhập…' : retryAt ? 'Vui lòng chờ…' : 'Đăng nhập'}</button>
       </form>
+      <div className="admin-auth-links"><Link className="platform-link" href="/reset-password">Quên mật khẩu?</Link></div>
     </section>
   </main>;
 }
