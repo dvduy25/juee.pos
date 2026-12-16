@@ -382,6 +382,28 @@ export class StaffWorkController {
     });
   }
 
+  @Patch('staff-attendance/:id/camera-review')
+  reviewCameraPunch(@Req() req: Request, @Param() route: Route, @Body() body: unknown) {
+    verifyOrigin(req);
+    const id = read(objectId, route.id);
+    const { decision } = read(z.object({ decision: z.enum(['APPROVED', 'REJECTED']) }).strict(), body);
+    return transaction(async session => {
+      const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'staff.schedule', session);
+      const record = found(await StaffAttendance.findOne({ ...scope, _id: id }).session(session), 'Không tìm thấy lượt chấm công.');
+      await requireOwnerForOwnerReview(scope, membership.role, record.membershipId, session);
+      if (membership.role !== 'OWNER' && record.membershipId.equals(membership._id)) {
+        throw new ForbiddenException('Hãy nhờ người quản lý khác hoặc chủ doanh nghiệp xác nhận lượt chấm công của bạn.');
+      }
+      if (record.status !== 'CLOSED' || record.cameraReview !== 'PENDING' || record.payrollPaymentId) {
+        throw new ConflictException('Lượt chấm công này cần kết thúc và đang chờ xác nhận.');
+      }
+      record.set({ cameraReview: decision, cameraReviewedAt: new Date(), cameraReviewedBy: mongoId(actorId) });
+      await record.save({ session });
+      await logChange(scope, actorId, 'STAFF_CAMERA_REVIEW', record._id, session, { decision, membershipId: record.membershipId });
+      return { id, decision };
+    });
+  }
+
   @Get('staff-clock')
   @Header('Cache-Control', 'private, no-store')
   async clock(@Req() req: Request, @Param() route: Route, @Query() query: unknown) {

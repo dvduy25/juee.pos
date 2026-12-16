@@ -144,10 +144,18 @@ export class PlatformController {
     const localStart = (m: number, d = 1) => new Date(Date.UTC(year, m, d) - 7 * 3600000);
     const demos = await Tenant.find({ demoMode: { $ne: null } }).select('_id').lean();
     const realBranches = { tenantId: { $nin: demos.map(item => item._id) } };
-    const [users, tenants, branches, rawContracts, invoices, canceled, unlocked, allTime] = await Promise.all([
+    type RevenueBucket = { _id: number; total: { toString(): string }; today: { toString(): string } | number };
+    const [users, tenants, branches, rawContracts, buckets, canceled, unlocked, allTime] = await Promise.all([
       User.countDocuments(), Tenant.countDocuments({ demoMode: null }), Branch.countDocuments(realBranches),
       Subscription.find({ ...activeSubscriptionFilter(now), ...realBranches }).lean(),
-      SaaSInvoice.find({ paidAt: { $gte: localStart(0), $lte: now } }).select('paidAt amountVnd').setOptions({ useBigInt64: true }).lean(),
+      SaaSInvoice.aggregate<RevenueBucket>([
+        { $match: { paidAt: { $gte: localStart(0), $lte: now } } },
+        { $group: {
+          _id: { $month: { date: '$paidAt', timezone: 'Asia/Ho_Chi_Minh' } },
+          total: { $sum: { $toDecimal: '$amountVnd' } },
+          today: { $sum: { $cond: [{ $gte: ['$paidAt', localStart(month, day)] }, { $toDecimal: '$amountVnd' }, 0] } },
+        } },
+      ]),
       Subscription.countDocuments({ ...realBranches, status: 'CANCELED' }),
       Tenant.find({ locked: { $ne: true }, demoMode: null }).select('_id').lean(),
       SaaSInvoice.aggregate<{ total: { toString(): string } }>([
@@ -156,16 +164,17 @@ export class PlatformController {
     ]);
     const allowed = new Set(unlocked.map(item => String(item._id)));
     const contracts = await withPlans(rawContracts.filter(item => allowed.has(String(item.tenantId))));
-    const sum = (from: Date, until = now) => invoices.reduce((total, invoice) =>
-      invoice.paidAt && invoice.paidAt >= from && invoice.paidAt <= now && invoice.paidAt < until ? total + invoice.amountVnd : total, 0n);
+    const monthly = new Map(buckets.map(bucket => [bucket._id, BigInt(bucket.total.toString())]));
+    const today = BigInt(buckets.find(bucket => bucket._id === month + 1)?.today.toString() ?? '0');
+    const yearTotal = [...monthly.values()].reduce((total, value) => total + value, 0n);
     const paid = contracts.filter(item => !item.simulated && (item.planVersion?.monthlyVnd ?? 0n) > 0n);
     const mrr = paid.reduce((total, item) => total + (item.planVersion?.monthlyVnd ?? 0n), 0n);
     return { users, tenants, branches, demoStores: demos.length, active: contracts.length, paid: paid.length, canceled,
       free: contracts.filter(item => item.planVersion?.plan?.code === 'FREE').length,
       trial: contracts.filter(item => item.trial).length, totalCollected: allTime[0]?.total.toString() ?? '0',
       newThisMonth: contracts.filter(item => item.startsAt >= localStart(month)).length,
-      mrr, arr: mrr * 12n, today: sum(localStart(month, day)), month: sum(localStart(month)), year: sum(localStart(0)),
-      series: Array.from({ length: month + 1 }, (_, index) => ({ month: `T${index + 1}`, amount: sum(localStart(index), localStart(index + 1)) })),
+      mrr, arr: mrr * 12n, today, month: monthly.get(month + 1) ?? 0n, year: yearTotal,
+      series: Array.from({ length: month + 1 }, (_, index) => ({ month: `T${index + 1}`, amount: monthly.get(index + 1) ?? 0n })),
     };
   }
 

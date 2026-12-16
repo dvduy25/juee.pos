@@ -1,4 +1,5 @@
 import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { globSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,19 +24,28 @@ async function copyDirectory(from, to, excluded = []) {
 
 async function copyDependencies() {
   const readPackage = async file => JSON.parse(await readFile(file, 'utf8'));
-  const manifests = await Promise.all(['backend', 'frontend'].map(folder => readPackage(path.join(build, folder, 'package.json'))));
-  const pending = new Set(manifests.flatMap(manifest => Object.keys(manifest.dependencies)));
-  // The web build already places the face models and browser runtime in public/face-models.
-  pending.delete('@vladmandic/human');
+  const backend = await readPackage(path.join(build, 'backend', 'package.json'));
+  const nextBuild = path.join(build, 'frontend', '.next');
+  const traced = new Set();
+  for (const file of globSync('**/*.nft.json', { cwd: nextBuild, exclude: ['cache'] })) {
+    const { files } = await readPackage(path.join(nextBuild, file));
+    for (const entry of files) {
+      const name = entry.match(/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1];
+      if (name) traced.add(name);
+    }
+  }
+  if (!traced.has('next')) throw new Error('Thiếu danh sách thư viện máy chủ Next.js. Hãy dựng lại giao diện Android.');
+  // Client libraries are already in the compiled web assets.
+  const pending = new Set([...Object.keys(backend.dependencies), ...traced]);
   pending.add('@img/sharp-wasm32');
   const included = new Set();
   while (pending.size) {
     const name = pending.values().next().value;
     pending.delete(name);
     if (included.has(name) || name === 'argon2' || /^@(?:img|next)\/(?:sharp-|swc-)/.test(name) && name !== '@img/sharp-wasm32') continue;
-    const candidates = [mobileMods, path.join(build, 'node_modules')];
+    const workspaceMods = [path.join(build, 'node_modules'), path.join(build, 'frontend', 'node_modules')];
     const vendor = name.startsWith('@img/sharp-wasm32') || name.startsWith('@emnapi/');
-    if (!vendor) candidates.reverse();
+    const candidates = vendor ? [mobileMods, ...workspaceMods] : [...workspaceMods, mobileMods];
     let directory, manifest;
     for (const root of candidates) {
       directory = path.join(root, name);

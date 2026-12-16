@@ -371,6 +371,8 @@ const staffAttendances = new Schema({ tenantId: id, branchId: id, membershipId: 
   scheduledKind: { type: String, enum: staffShiftKinds }, scheduledTargetMinutes: Number,
   checkInMethod: { type: String, enum: staffAttendanceMethods }, checkOutMethod: { type: String, enum: staffAttendanceMethods },
   checkInDeviceId: Schema.Types.ObjectId, checkOutDeviceId: Schema.Types.ObjectId,
+  cameraReview: { type: String, enum: ['PENDING', 'APPROVED', 'REJECTED'] },
+  cameraReviewedAt: Date, cameraReviewedBy: Schema.Types.ObjectId,
   checkedInAt: { type: Date, required: true }, checkedOutAt: Date, closedBy: Schema.Types.ObjectId, closeReason: String,
   autoClosedAt: Date, outsideWorkApprovedAt: Date,
   outsideOvertimeMinutes: { type: Number, min: 1, max: Number.MAX_SAFE_INTEGER, validate: Number.isInteger },

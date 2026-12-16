@@ -33,7 +33,7 @@ if [[ -n "${JUEE_ANDROID_FULL_BUNDLE:-}" ]]; then
   for library in libjuee_native_node.so libjuee_qemu.so libjuee_mongo.so libjuee_argon2.so; do
     test -s "$bundle/lib/arm64-v8a/$library"
   done
-  link_options=(-A "$bundle/assets" --version-code 10 --version-name 0.3.6 --replace-version)
+  link_options=(-A "$bundle/assets" --version-code 11 --version-name 0.3.7 --replace-version)
   artifact="JUEE-POS-Android-Full.apk"
 fi
 "$tools/aapt2" link --manifest "$project/AndroidManifest.xml" -I "$platform" --min-sdk-version 26 \

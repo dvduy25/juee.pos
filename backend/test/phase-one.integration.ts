@@ -63,11 +63,11 @@ async function request(path: string, method = 'GET', data?: unknown, accessToken
   const adminRoute = /^\/(?:platform|admin-auth)(?:[/?]|$)/.test(path);
   return fetch((adminRoute ? adminBase : base) + path, {
     method,
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(path.includes('/kitchen/stream') ? 15_000 : 5000),
     headers: { Origin: path.startsWith('/platform') ? adminOrigin : origin, ...(data instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...extra },
     body: data instanceof FormData ? data : JSON.stringify(data),
-  });
+  }).catch(cause => { throw new Error(`${method} ${path} failed`, { cause }); });
 }
 
 async function login(email: string, value = password) {
@@ -813,6 +813,12 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(terminalOutResponse.status, 201);
     const terminalOut = await terminalOutResponse.json();
     assert.equal(terminalOut.checkOutMethod, 'FACE');
+    assert.equal(terminalOut.cameraReview, 'PENDING');
+    const cameraReviewPath = `${secondRoot}/staff-attendance/${terminalOut.id}/camera-review`;
+    const approveCamera = { decision: 'APPROVED' };
+    assert.equal((await request(cameraReviewPath, 'PATCH', approveCamera, staffTerminal)).status, 403);
+    assert.equal((await request(cameraReviewPath, 'PATCH', approveCamera, delegatedManager)).status, 200);
+    assert.equal((await StaffAttendance.findById(terminalOut.id).lean())?.cameraReview, 'APPROVED');
     const recentPath = `${secondRoot}/staff-clock/recent`;
     const recentClockResponse = await request(recentPath, 'GET', undefined, staffTerminal);
     assert.equal(recentClockResponse.status, 200);
@@ -1364,12 +1370,33 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
       const result = await request(`${branchRoot}/kitchen/items/${ticket.items[0].id}/transition`, 'POST', { status: 'SERVED' }, owner);
       assert.equal(result.status, 201);
     }
-    const statusStream = await request(`${branchRoot}/kitchen/stream`, 'GET', undefined, owner);
-    assert.equal(statusStream.status, 200);
-    assert.match(statusStream.headers.get('content-type') ?? '', /text\/event-stream/);
-    const reader = statusStream.body!.getReader();
-    assert.match(new TextDecoder().decode((await reader.read()).value), /event: sync/);
-    await reader.cancel();
+    const streams = await Promise.all([request(`${branchRoot}/kitchen/stream`, 'GET', undefined, owner),
+      request(`${branchRoot}/kitchen/stream?view=service`, 'GET', undefined, owner)]);
+    const readers = streams.map(stream => {
+      assert.equal(stream.status, 200);
+      assert.match(stream.headers.get('content-type') ?? '', /text\/event-stream/);
+      return stream.body!.getReader();
+    });
+    const decode = new TextDecoder();
+    let deadline: ReturnType<typeof globalThis.setTimeout> | undefined;
+    try {
+      for (const reader of readers) assert.match(decode.decode((await reader.read()).value), /event: sync/);
+      const event = await OutboxEvent.create({ tenantId: ownerTenant, branchId: primary.id, type: 'kitchen.updated', resourceId: serviceId });
+      await Promise.race([
+        Promise.all(readers.map(async reader => {
+          let data = '';
+          while (!data.includes(`id: ${event.id}\n`)) {
+            const chunk = await reader.read();
+            assert.equal(chunk.done, false, 'Kitchen stream closed before the update arrived');
+            data += decode.decode(chunk.value);
+          }
+        })),
+        new Promise((_, reject) => { deadline = globalThis.setTimeout(() => reject(new Error('Kitchen update did not reach both displays')), 5000); }),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+      await Promise.all(readers.map(reader => reader.cancel()));
+    }
     assert.equal((await request(`${branchRoot}/bills`, 'POST', { orderIds: [guestOrder.id] }, owner, { 'Idempotency-Key': randomUUID() })).status, 409);
     const { revision, subtotal, orders, unservedQuantity } = await (await request(`${tableRoot}/cart`, 'GET', undefined, owner)).json();
     assert.equal(subtotal, 85000);
@@ -1387,6 +1414,13 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     const waitingCart = await (await request(`${tableRoot}/cart`, 'GET', undefined, owner)).json();
     assert.equal(waitingCart.checkoutBillId, billId);
     assert.equal(waitingCart.due, 76500);
+    const activity = await request('/guest/activity', 'GET', undefined, undefined, guest);
+    assert.equal(activity.status, 200);
+    assert.match(activity.headers.get('cache-control') ?? '', /no-store/);
+    assert.deepEqual(await activity.json(), {
+      orders: await (await request('/guest/orders', 'GET', undefined, undefined, guest)).json(),
+      payment: await (await request('/guest/table-payment', 'GET', undefined, undefined, guest)).json(),
+    });
     assert.equal((await request(`${tableRoot}/close`, 'POST', undefined, owner)).status, 409);
     assert.equal((await request(`${branchRoot}/table-sessions`, 'POST', { tableId }, owner)).status, 409);
     const checkoutReplay = await request(`${tableRoot}/checkout`, 'POST', { revision, discountCode: 'giam10' }, owner, checkoutKey);
@@ -2231,6 +2265,13 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal((await request(`${payrollPath}/payments`, 'POST', { ...payInput, expectedAmount: beforeOvertime.amount,
       expectedRevision: beforeOvertime.revision }, current, payoutKey)).status, 409);
     assert.equal((await request(`${payrollPath}/payments`, 'POST', { ...payInput, expectedAmount: 1 }, current, payoutKey)).status, 409);
+    const cameraAttendance = await StaffAttendance.create({ ...scopeForPayroll, staffName: profilePayload.staffName,
+      status: 'CLOSED', cameraReview: 'PENDING', checkInMethod: 'FACE', checkOutMethod: 'FACE',
+      checkedInAt: new Date(`${historicalDay}T08:00:00+07:00`), checkedOutAt: new Date(`${historicalDay}T09:00:00+07:00`) });
+    assert.equal((await (await request(payrollQuery, 'GET', undefined, current)).json()).pendingCameraReviews, 1);
+    assert.equal((await request(`${payrollPath}/payments`, 'POST', payInput, current, payoutKey)).status, 409);
+    const rejectCamera = await request(`${secondRoot}/staff-attendance/${cameraAttendance.id}/camera-review`, 'PATCH', { decision: 'REJECTED' }, current);
+    assert.equal(rejectCamera.status, 200);
     const paidPayroll = await request(`${payrollPath}/payments`, 'POST', payInput, current, payoutKey);
     assert.equal(paidPayroll.status, 201);
     assert.equal((await request(overtimePath, 'PATCH', { ...overtimeApproval, approved: false }, current)).status, 409);

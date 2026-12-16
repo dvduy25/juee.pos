@@ -52,7 +52,7 @@ export function RetailSync({ formId, busy, onDisable }: { formId: string; busy: 
   </section>;
 }
 
-type Queue = Omit<Status, 'branches' | 'detail'> & { entries: { billId: string; sent: boolean; totalAmount: number; paidAt: string; detail?: string }[];
+type Queue = Omit<Status, 'branches' | 'detail'> & { held?: number; entries: { billId: string; sent: boolean; totalAmount: number; paidAt: string; detail?: string }[];
   incomingIssue?: { billId: string; detail: string } };
 
 export function CounterSync() {
@@ -66,7 +66,7 @@ export function CounterSync() {
   const query = useQuery({ queryKey: ['business', root, 'sale-queue', channel, page],
     queryFn: () => api<Queue>(`${path}?channel=${channel}&page=${page}`), refetchInterval: 6000, networkMode: 'always' });
   const status = query.data;
-  const label = status?.waiting ? t('{0} đơn chờ gửi', status.waiting) : status?.running ? t('Đang đồng bộ…') :
+  const label = status?.held ? t('{0} đơn cần kiểm tra', status.held) : status?.waiting ? t('{0} đơn chờ gửi', status.waiting) : status?.running ? t('Đang đồng bộ…') :
     status?.error === 'connection' ? t('Chờ kết nối') : status?.error === 'permission' || status?.incomingIssue ? t('Cần kiểm tra đồng bộ') :
     status?.enabled && status.syncedAt ? t('Đã đồng bộ với web') : t('Đồng bộ đơn hàng');
   return <div className="counter-sync no-print">
@@ -76,6 +76,7 @@ export function CounterSync() {
     {open && <BusinessDialog title={t('Đồng bộ đơn hàng')} close={() => { setOpen(false); setPage(1); }}>
       <State query={query}/>
       {status && <><p className="muted">{t('Đơn chờ gửi được giữ trên máy. Ứng dụng tự gửi lại khi đang mở và có mạng.')}</p>
+        {!!status.held && <p className="notice" role="status">{t('Kiểm tra các đơn báo lỗi rồi bấm thử lại. Những đơn độc lập vẫn được đồng bộ.')}</p>}
         {status.syncedAt && <p>{t('Đồng bộ lần cuối lúc {0}', date(status.syncedAt))}</p>}
         {status.error === 'connection' && <p className="notice" role="status">{t('Đang chờ kết nối. Ứng dụng sẽ tự đồng bộ lại.')}</p>}
         {(!status.enabled || status.error === 'permission') && <p className="notice" role="status">

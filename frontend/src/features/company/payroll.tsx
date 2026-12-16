@@ -15,6 +15,7 @@ type Line = Omit<Rate, 'effectiveOn'> & { day: string; label: string; attendance
   overtimeMinutes: number; baseAmount: number; overtimeAmount: number };
 type Preview = { employee: Worker; lines: Line[]; rates: Rate[]; amount: number; baseAmount: number; overtimeAmount: number;
   regularMinutes: number; overtimeMinutes: number; unapprovedOvertimeMinutes?: number; revision: string;
+  pendingCameraReviews?: number;
   skipped: { alreadyPaid: number; open: number; noRate: number; outsideApproval?: number; invalid: number } };
 type Payment = Period & { id: string; paidAt: string; amount: number; method: PaymentMethod };
 
@@ -89,9 +90,11 @@ function EmployeePayroll({ workerId, period }: { workerId: string; period: Perio
         </div>
         {warnings && <p className="muted">{warnings}.</p>}
         {!!data.skipped.outsideApproval && <p className="notice">{t('{0} lượt ngoài ca đang chờ xác nhận.', data.skipped.outsideApproval)}</p>}
+        {!!data.pendingCameraReviews && <p className="notice">{t('{0} lượt camera cần xử lý trong mục Chấm công trước khi chốt lương.', data.pendingCameraReviews)}</p>}
         {!!data.unapprovedOvertimeMinutes && <p className="notice">{t('{0} làm thêm đang chờ duyệt trong mục Chấm công.', duration(data.unapprovedOvertimeMinutes))}</p>}
         {data.lines.length > 0 ? <PayrollLines lines={data.lines}/> : <p className="muted">{t("Chưa có khoản lương chờ trả trong kỳ.")}</p>}
-        {manage && data.amount > 0 && <button type="button" className="button" onClick={() => setPaying(true)}>{t("Chốt lương")}</button>}
+        {manage && data.amount > 0 && <button type="button" className="button" disabled={!!data.pendingCameraReviews}
+          onClick={() => setPaying(true)}>{t("Chốt lương")}</button>}
         <details>
           <summary>{t("Lịch sử đơn giá")}</summary>
           {!data.rates.length && <p className="muted">{t("Chưa cài đơn giá.")}</p>}

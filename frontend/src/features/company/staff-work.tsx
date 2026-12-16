@@ -38,6 +38,7 @@ type Schedule = { id: string; membershipId: string; staffName: string; title: st
   kind?: 'FIXED' | 'FLEXIBLE'; seriesId?: string; createdCount?: number; updatedCount?: number };
 type Attendance = OutsideWorkRecord & { membershipId: string; status: 'OPEN' | 'CLOSED';
   scheduleId?: string; overtimeApproved?: boolean; missedPreviousCheckInAt?: string;
+  cameraReview?: 'PENDING' | 'APPROVED' | 'REJECTED';
   checkInMethod?: DeviceMethod | 'MANUAL'; checkOutMethod?: DeviceMethod | 'MANUAL';
   scheduleTitle?: string; scheduledStartsAt?: string; scheduledEndsAt?: string; closeReason?: string };
 type RecentPunch = { id: string; staffName: string; at: string; direction: 'IN' | 'OUT'; automatic?: boolean; earlyMinutes?: number; lateMinutes?: number };
@@ -450,6 +451,7 @@ function AttendanceHistory() {
         </div>
         <div className="actions member-face-actions">
           <span className="badge">{minutes === undefined ? t("Đang làm") : `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`}</span>
+          {item.cameraReview && <CameraPunchReview item={item}/>}
           {!item.scheduleId && <OutsideWorkReview item={item}/>}
           {item.scheduleId && item.overtimeApproved !== undefined && <OvertimeControl scheduleId={item.scheduleId}
             membershipId={item.membershipId} staffName={item.staffName} approved={item.overtimeApproved} paid={!!item.payrollPaymentId}/>}
@@ -465,6 +467,33 @@ function AttendanceHistory() {
     {closing && <CloseAttendance item={closing} close={() => setClosing(undefined)}
       saved={() => { setClosing(undefined); setNotice('Đã check-out.'); }}/>}
   </Panel>;
+}
+
+function CameraPunchReview({ item }: { item: Attendance }) {
+  const { t } = useLanguage();
+  const action = useAction();
+  const [open, setOpen] = useState(false);
+  if (item.cameraReview === 'APPROVED') return <span className="badge">{t('Đã xác nhận chấm công qua camera')}</span>;
+  if (item.cameraReview === 'REJECTED') return <span className="badge">{t('Lượt camera đã bị loại khỏi bảng lương')}</span>;
+  function review(decision: 'APPROVED' | 'REJECTED') {
+    void action.send(`/staff-attendance/${item.id}/camera-review`, { decision }, { method: 'PATCH' })
+      .then(result => { if (result) setOpen(false); });
+  }
+  return <>
+    <span className="badge">{t('Chờ xác nhận chấm công qua camera')}</span>
+    {item.status === 'CLOSED' && <button type="button" className="plain" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      {t('Xem xét lượt chấm công')}
+    </button>}
+    {open && <BusinessDialog title={t('Xác nhận chấm công qua camera')} close={() => setOpen(false)} pending={action.pending}>
+      <p><strong>{item.staffName}</strong> · {date(item.checkedInAt)} – {item.checkedOutAt && date(item.checkedOutAt)}</p>
+      <p className="muted">{t('Đối chiếu nhân viên và giờ vào, giờ ra trước khi đưa lượt chấm công vào bảng lương.')}</p>
+      <div className="actions">
+        <button type="button" className="button" disabled={action.pending} onClick={() => review('APPROVED')}>{t('Xác nhận lượt')}</button>
+        <button type="button" className="plain" disabled={action.pending} onClick={() => review('REJECTED')}>{t('Loại khỏi bảng lương')}</button>
+      </div>
+      {action.feedback}
+    </BusinessDialog>}
+  </>;
 }
 
 function OvertimeControl({ scheduleId, membershipId, staffName, approved, paid }: {

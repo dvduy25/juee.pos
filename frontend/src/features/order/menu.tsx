@@ -25,6 +25,23 @@ type SavedOrder = { id: string; createdAt: string; totalAmount: number; status: 
 type Session = { token: string; expiresAt: string; serviceId: string; name?: string };
 type GuestName = { name: string; serviceId?: string };
 type TablePayment = { requested: boolean; due: number; status?: string; billId?: string; qrAvailable: boolean; buffet?: Buffet };
+type GuestActivity = { orders: SavedOrder[]; payment: TablePayment };
+
+async function guestActivity(token: string, legacy: { current: boolean }): Promise<GuestActivity> {
+  const headers = { Authorization: `Guest ${token}` };
+  if (!legacy.current) {
+    try { return await api<GuestActivity>('/guest/activity', 'GET', undefined, headers); }
+    catch (cause) {
+      if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
+      legacy.current = true;
+    }
+  }
+  const [orders, payment] = await Promise.all([
+    api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers), api<TablePayment>('/guest/table-payment', 'GET', undefined, headers),
+  ]);
+  return { orders, payment };
+}
+
 type PaymentQr = { paid: true } | { paid: false; billId: string; qrUrl: string; amount: number; reference: string;
   bankAccount: { bank: string; account: string; holder: string }; expiresAt: string };
 const statusLabels: Record<string, string> = { PLACED: 'Chờ xác nhận', ACCEPTED: 'Đã nhận', COMPLETED: 'Đã thanh toán', CANCELED: 'Đã hủy',
@@ -136,6 +153,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   const [selectedId, setSelectedId] = useState<string>();
   const [menuPending, setMenuPending] = useState(true);
   const [reload, setReload] = useState(0);
+  const legacyActivity = useRef(false);
+  const activityRevision = useRef(0);
   const [busy, setBusy] = useState(false);
   const [menuError, setMenuError] = useState('');
   const [error, setError] = useState('');
@@ -217,36 +236,47 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       }
     }
     const timer = window.setTimeout(() => void loadMenu(true), search ? 250 : 0);
-    const refresh = window.setInterval(() => void loadMenu(), 5000);
-    const onFocus = () => void loadMenu();
-    window.addEventListener('focus', onFocus);
-    return () => { current = false; window.clearTimeout(timer); window.clearInterval(refresh); window.removeEventListener('focus', onFocus); };
+    const refresh = window.setInterval(() => { if (!document.hidden) void loadMenu(); }, 25000);
+    const resume = () => { if (!document.hidden) void loadMenu(); };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    return () => {
+      current = false; window.clearTimeout(timer); window.clearInterval(refresh);
+      document.removeEventListener('visibilitychange', resume); window.removeEventListener('focus', resume);
+    };
   }, [tenantId, tableToken, page, categoryId, search, reload, section]);
 
   useEffect(() => {
     if (!session) return;
+    const { token } = session;
     let current = true;
+    let inFlight = false;
     async function getOrders() {
-      if (active.current) return;
+      if (active.current || inFlight || document.hidden) return;
+      const revision = activityRevision.current;
+      inFlight = true;
+      const isCurrent = () => current && !active.current && revision === activityRevision.current;
       try {
-        const headers = { Authorization: `Guest ${session!.token}` };
-        const [result, status] = await Promise.all([
-          api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers), api<TablePayment>('/guest/table-payment', 'GET', undefined, headers),
-        ]);
-        if (current && !active.current) { setOrders(result); setTablePayment(status); }
+        const result = await guestActivity(token, legacyActivity);
+        if (isCurrent()) { setOrders(result.orders); setTablePayment(result.payment); }
       } catch (cause) {
-        if (current && !active.current && cause instanceof ApiError && cause.status === 401) {
+        if (isCurrent() && cause instanceof ApiError && cause.status === 401) {
           setSession(undefined); setOrders([]); setTablePayment(undefined); setPayment(undefined); setOrdersOpen(false);
           setSection('included'); setPage(1); setCategoryId(''); setSelectedId(undefined); setReload(count => count + 1);
           if (needsDifferentName(cause)) { setGuest(undefined); setNameError(cause.message); }
           else setError(cause.message);
           try { sessionStorage.removeItem(sessionKey); } catch {}
         }
-      }
+      } finally { inFlight = false; }
     }
     void getOrders();
     const refresh = window.setInterval(getOrders, 5000);
-    return () => { current = false; window.clearInterval(refresh); };
+    document.addEventListener('visibilitychange', getOrders);
+    window.addEventListener('focus', getOrders);
+    return () => {
+      current = false; window.clearInterval(refresh);
+      document.removeEventListener('visibilitychange', getOrders); window.removeEventListener('focus', getOrders);
+    };
   }, [session, sessionKey]);
 
   async function freshPosition() {
@@ -331,6 +361,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
   async function send() {
     if (active.current || !locationAllowed || !guest || !nameAccepted || !cart.length || menu?.orderState !== 'READY' || billFinalized) return;
     setFeedbackInCart(true);
+    activityRevision.current++;
     active.current = true; setBusy(true); setError(''); setNotice('');
     const items = cart.map(({ variantId, quantity, modifierIds, note }) => ({ variantId, quantity, modifierIds, note }));
     try {
@@ -341,12 +372,8 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
       if (retry.current?.signature !== signature) retry.current = { signature, key: requestKey() };
       const headers = { Authorization: `Guest ${connected.token}`, 'Idempotency-Key': retry.current.key };
       const sent = await api<Pick<SavedOrder, 'status'>>('/guest/orders', 'POST', { items, position }, headers);
-      const [current, status] = await Promise.all([
-        api<SavedOrder[]>('/guest/orders', 'GET', undefined, headers).catch(() => undefined),
-        api<TablePayment>('/guest/table-payment', 'GET', undefined, headers).catch(() => undefined),
-      ]);
-      if (current) setOrders(current);
-      if (status) setTablePayment(status);
+      const activity = await guestActivity(connected.token, legacyActivity).catch(() => undefined);
+      if (activity) { setOrders(activity.orders); setTablePayment(activity.payment); }
       retry.current = undefined; setCart([]);
       setNotice(sent.status === 'ACCEPTED' ? 'Đã gửi món tới bếp.' : 'Đã gửi món. Nhân viên sẽ xác nhận đơn.');
       setReload(count => count + 1);
@@ -361,6 +388,7 @@ export function GuestOrder({ tenantId, tableToken }: { tenantId: string; tableTo
 
   async function pay(request: boolean) {
     if (!session || active.current) return;
+    activityRevision.current++;
     active.current = true; setBusy(true);
     setPayment(undefined);
     const headers = { Authorization: `Guest ${session.token}` };

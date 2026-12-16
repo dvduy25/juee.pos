@@ -269,6 +269,50 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     await until(async () => (await localGet(queuePath)).waiting === 0, 'Paid restaurant orders did not retry after a lost acknowledgement');
     assert.equal(await cloudDbClient.collection('payments').countDocuments({ branchId: new mongoose.Types.ObjectId(restaurant.id) }), 2);
     assert.equal((await cloudDbClient.collection('warehouseitems').findOne({ _id: new mongoose.Types.ObjectId(ingredient.id) }))?.onHand, 9200);
+    const independentProduct = new mongoose.Types.ObjectId();
+    const independentVariant = new mongoose.Types.ObjectId();
+    const independentStock = new mongoose.Types.ObjectId();
+    for (const db of [downloadedDb, cloudDbClient]) {
+      await db.collection('products').insertOne({ _id: independentProduct, tenantId: ownedId, retailBranchId: branchId,
+        productType: 'RETAIL', status: 'ACTIVE', name: 'Hàng đồng bộ độc lập', warehouseItemId: independentStock });
+      await db.collection('productvariants').insertOne({ _id: independentVariant, tenantId: ownedId, productId: independentProduct,
+        sku: 'SYNC-INDEPENDENT', basePrice: 10000, costPrice: 5000 });
+      await db.collection('warehouseitems').insertOne({ _id: independentStock, tenantId: ownedId, branchId, name: 'Hàng đồng bộ độc lập',
+        code: 'SYNC-INDEPENDENT', unit: 'cái', onHand: 10000, minimum: 0, revision: 0, lots: [{ quantity: 10000 }] });
+    }
+    await stop(cloudServer);
+    const disputedStock = cloudDbClient.collection('warehouseitems');
+    await disputedStock.updateOne({ _id: itemId }, { $set: { onHand: 0, lots: [] } });
+    const smallSale = { items: [{ variantId: String(variantId), quantity: 1 }], method: 'CASH', expectedTotal: 15000 };
+    const firstHeld = await localPost(checkoutPath, smallSale);
+    const secondHeld = await localPost(checkoutPath, smallSale);
+    const independentSale = { items: [{ variantId: String(independentVariant), quantity: 1 }], method: 'CASH', expectedTotal: 10000 };
+    const independentLocal = await localPost(checkoutPath, independentSale);
+    cloudServer = launch(cloudDb, cloud, cloudPort);
+    await ready(cloud);
+    const retailQueuePath = `/desktop-backups/sync/${ownedId}/${branchId}`;
+    const paymentId = (sale: { payment: { id: string } }) => new mongoose.Types.ObjectId(sale.payment.id);
+    await until(async () => (await localGet(retailQueuePath)).held === 2 &&
+      !!await cloudDbClient.collection('payments').findOne({ _id: paymentId(independentLocal) }), 'An unrelated sale was blocked by a stock conflict');
+    const queue = await localGet(retailQueuePath);
+    assert.equal(queue.waiting, 2);
+    assert.match(queue.entries[0].detail, /Kho không đủ/);
+    assert.match(queue.entries[1].detail, /Đơn dùng chung hàng/);
+    assert.equal(await cloudDbClient.collection('payments').countDocuments({ _id: { $in: [paymentId(firstHeld), paymentId(secondHeld)] } }), 0);
+    const independentWeb = await cloudPost(checkoutPath, independentSale);
+    await until(async () => !!await downloadedDb.collection('payments').findOne({ _id: paymentId(independentWeb) }),
+      'An incoming receipt was blocked by an outgoing conflict');
+    await stop(downloadServer);
+    downloadServer = launch(downloadStaged!, download, downloadPort, true, downloadControlDb);
+    await ready(download);
+    assert.equal((await localGet(retailQueuePath)).held, 2);
+    await disputedStock.updateOne({ _id: itemId }, { $set: { onHand: 5000, lots: [{ quantity: 5000 }] } });
+    await expectStatus(await request(download, retailQueuePath + '/retry', 'POST', undefined, imported.accessToken), 200);
+    await until(async () => (await localGet(retailQueuePath)).waiting === 0, 'Reconciled receipts did not leave the held queue');
+    assert.equal(await cloudDbClient.collection('payments').countDocuments({ _id: { $in: [paymentId(firstHeld), paymentId(secondHeld)] } }), 2);
+    assert.equal((await disputedStock.findOne({ _id: itemId }))?.onHand, 3000);
+    assert.equal((await disputedStock.findOne({ _id: independentStock }))?.onHand, 8000);
+    assert.equal((await downloadedDb.collection('warehouseitems').findOne({ _id: independentStock }))?.onHand, 8000);
     const saved = await expectStatus(await request(local, '/desktop-backups/backup', 'POST', { password }, token), 200);
     assert.ok(saved.size > 0);
     const backupCollection = client.db(cloudDb).collection('DesktopCloudBackup');

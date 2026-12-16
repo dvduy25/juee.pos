@@ -17,7 +17,7 @@ const settings = z.object({
   secret: z.string().trim().regex(/^[!-~]{16,128}$/),
   environment: z.enum(vnpayEnvironments),
 }).strict();
-const callback = z.record(z.string().max(600)).refine(value => Object.keys(value).length <= 30);
+const callback = z.record(z.string(), z.string().max(600)).refine(value => Object.keys(value).length <= 30);
 
 @Controller(settingsRoute)
 export class VnpaySettingsController {

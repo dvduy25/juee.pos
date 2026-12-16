@@ -1,6 +1,6 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus,
-  Param, Post, Query, Req, Res, UnauthorizedException,
+  Param, Post, Query, Req, Res, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { hash, verify } from 'argon2';
@@ -48,8 +48,16 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function registrationIdentityKey() {
+  const configured = process.env.ACCOUNT_IDENTITY_SECRET;
+  if (process.env.NODE_ENV === 'production' && (!configured || configured.trim().length < 32)) {
+    throw new ServiceUnavailableException('Đăng ký tài khoản tạm thời chưa sẵn sàng. Vui lòng liên hệ quản trị.');
+  }
+  return configured || signingSecret();
+}
+
 function registrationDetails(identity: z.output<typeof registrationIdentity>) {
-  const registrationIdDigest = createHmac('sha256', process.env.ACCOUNT_IDENTITY_SECRET || signingSecret())
+  const registrationIdDigest = createHmac('sha256', registrationIdentityKey())
     .update(`juee:registration-id:${identity.citizenId}`).digest('hex');
   return { registrationPhone: identity.phone, registrationIdDigest, citizenIdIssuedOn: identity.issuedOn };
 }
@@ -383,7 +391,12 @@ export class AuthController {
 
   @Get('registration-otp')
   async registrationOtp() {
-    return localDesktop ? (await desktopCloudRequest('/auth/registration-otp')).json() : registrationOtpOptions();
+    if (localDesktop) return (await desktopCloudRequest('/auth/registration-otp')).json();
+    const options = registrationOtpOptions();
+    if (process.env.NODE_ENV === 'production' && (process.env.ACCOUNT_IDENTITY_SECRET?.trim().length ?? 0) < 32) {
+      return { required: true, channels: [] };
+    }
+    return options;
   }
 
   @Post('registration-otp')
@@ -392,6 +405,7 @@ export class AuthController {
     verifyOrigin(req);
     const { phone, channel } = read(z.object({ phone: accountPhone, channel: z.enum(registrationOtpChannels) }).strict(), body);
     if (localDesktop) return (await desktopCloudRequest('/auth/registration-otp', { method: 'POST', data: { phone, channel } })).json();
+    registrationIdentityKey();
     if (await User.exists({ registrationPhone: phone })) throw new ConflictException(signupConflict);
     const result = await sendRegistrationOtp(phone, channel);
     if (result.retryAfter) {

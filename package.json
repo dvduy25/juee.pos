@@ -8,6 +8,10 @@
   "engines": {
     "node": ">=22"
   },
+  "overrides": {
+    "cross-spawn": "7.1.1",
+    "next": { "postcss": "8.5.23" }
+  },
   "scripts": {
     "db:seed": "npm run seed -w @juee/api",
     "build": "npm run build --workspaces --if-present && npm run build:admin",

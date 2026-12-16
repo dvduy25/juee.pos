@@ -943,10 +943,13 @@ public final class OfflineRetailActivity extends Activity {
                 card.setBackground(touch(SURFACE, 12, LINE));
                 String total = money(sale.getLong("totalAmount"));
                 boolean waiting = sale.getInt("state") == RetailStore.PENDING;
-                String state = waiting ? "Chờ gửi" : sale.getInt("state") == RetailStore.FROM_WEB ? "Từ web" : "Đã lên web";
+                String issue = sale.optString("syncIssue", "");
+                String state = waiting ? (issue.isEmpty() ? "Chờ gửi" : "Cần kiểm tra") :
+                    sale.getInt("state") == RetailStore.FROM_WEB ? "Từ web" : "Đã lên web";
                 String at = LOCAL_TIME.format(Instant.parse(sale.getString("paidAt")));
                 card.addView(text(total, 17, INK, true));
                 card.addView(text(at + " · " + state, 13, waiting ? WARN : ACCENT, false));
+                if (!issue.isEmpty()) card.addView(text(issue, 13, WARN, false));
                 card.setFocusable(true);
                 card.setContentDescription(total + ", " + at + ", " + state);
                 card.setOnClickListener(view -> {
@@ -986,7 +989,7 @@ public final class OfflineRetailActivity extends Activity {
         cloudStatus.addView(syncDetailsHint);
         content.addView(cloudStatus);
         space(content, 10);
-        syncNow = button("Đồng bộ ngay", true, view -> sync(true));
+        syncNow = button("Đồng bộ ngay", true, view -> sync(true, true));
         content.addView(syncNow);
         space(content, 14);
         syncStep(content, "Lưu đơn trên điện thoại",
@@ -1066,6 +1069,10 @@ public final class OfflineRetailActivity extends Activity {
     }
 
     private void sync(boolean urgent) {
+        sync(urgent, false);
+    }
+
+    private void sync(boolean urgent, boolean retry) {
         if (syncing) return;
         if (!RetailCloud.online(this)) { refresh(); return; }
         syncing = true;
@@ -1073,7 +1080,7 @@ public final class OfflineRetailActivity extends Activity {
         refresh(true);
         final android.content.Context context = getApplicationContext();
         network.execute(() -> {
-            RetailSync.run(context);
+            RetailSync.run(context, retry);
             runOnUiThread(() -> {
                 syncing = false;
                 if (!isDestroyed()) refresh();

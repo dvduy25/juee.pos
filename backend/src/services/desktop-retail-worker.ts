@@ -11,7 +11,8 @@ import {
   authorizeRetailScope, ownedRetailScopes, receiveRetailSale, retailCursorId, retailSale, type RetailSale,
 } from './desktop-retail-sync';
 import { receiveRestaurantSale, restaurantSale, type RestaurantSale } from './desktop-restaurant-sync';
-import { saleCursors, saleEntriesAfter, saleScopeId, syncPageSize, syncPosition, syncScope, type SaleChannel, type SaleIdentity, type SyncScope } from './desktop-sales-journal';
+import { advanceSaleCursor, finishHeldSale, holdSale, heldSaleById, heldSaleQueue, saleCursors, saleEntriesAfter, saleScopeId,
+  syncPageSize, syncPosition, syncScope, type HeldSale, type SaleChannel, type SyncDirection, type SyncScope } from './desktop-sales-journal';
 
 const key = () => createHmac('sha256', signingSecret()).update('juee:desktop:retail-sync').digest();
 const token = z.string().regex(retailSyncToken);
@@ -19,6 +20,36 @@ const receipt = z.object({ accepted: z.literal(true) });
 const pullPage = z.object({ entries: z.array(z.object({ position: syncPosition, sale: retailSale })).max(syncPageSize) });
 const restaurantPage = z.object({ entries: z.array(z.object({ position: syncPosition, sale: restaurantSale })).max(syncPageSize) });
 const scopeError = (cause: unknown) => cause instanceof HttpException && [400, 403, 404, 409, 413].includes(cause.getStatus());
+const saleRejected = (cause: unknown): cause is HttpException => cause instanceof HttpException && [400, 409, 413].includes(cause.getStatus());
+const waitingForRelatedSale = 'Đơn dùng chung hàng hoặc lượt bàn với đơn đang chờ xử lý.';
+type SyncSale = RetailSale | RestaurantSale;
+type SyncEntry = { position: number; sale: SyncSale };
+type Deliver = (entry: SyncEntry, heldId?: string) => Promise<void>;
+type Holds = { pending: boolean; dependencies: Set<string> };
+
+function saleDependencies(sale: SyncSale) {
+  const keys = new Set<string>();
+  const restaurant = 'orders' in sale;
+  const items = restaurant ? sale.orders.flatMap(order => order.items) : sale.items;
+  if (restaurant) {
+    if (sale.service) keys.add(`service:${sale.service.id}`);
+    for (const order of sale.orders) for (const item of order.items) {
+      for (const ingredient of item.ingredients ?? []) keys.add(`stock:${ingredient.itemId}`);
+      for (const shortage of item.shortages ?? []) keys.add(`stock:${shortage.itemId}`);
+    }
+  }
+  for (const item of items) {
+    keys.add(`variant:${item.variantId}`);
+    if (item.warehouseItemId) keys.add(`stock:${item.warehouseItemId}`);
+    for (const lot of item.stockLots ?? []) keys.add(`stock:${lot.itemId}`);
+  }
+  return [...keys];
+}
+
+function keepOnHold(holds: Holds, dependencies: string[]) {
+  holds.pending = true;
+  for (const key of dependencies) holds.dependencies.add(key);
+}
 
 function protect(secret: string, ownerId: string) {
   const nonce = randomBytes(12);
@@ -111,41 +142,74 @@ export class DesktopRetailWorker {
     } catch { /* The credential may already have been replaced. */ }
   }
 
-  private async recordIssue(id: string, direction: 'pullIssue' | 'pushIssue', entry: { position: number; sale: SaleIdentity }, cause: unknown) {
-    if (scopeError(cause)) {
-      const issue = { position: entry.position, billId: entry.sale.billId, detail: (cause as HttpException).message.slice(0, 500) };
-      await saleCursors().updateOne({ _id: id }, { $set: { [direction]: issue } }, { upsert: true });
+  private async retryHeld(id: string, direction: SyncDirection, deliver: Deliver) {
+    const holds: Holds = { pending: false, dependencies: new Set() };
+    let attempted = 0;
+    const fields = { dependencies: 1, retryRequested: 1, blockedByEarlier: 1 };
+    for await (const item of heldSaleQueue(id, direction).project<Pick<HeldSale, '_id' | 'dependencies' | 'retryRequested' | 'blockedByEarlier'>>(fields)) {
+      if ((item.retryRequested || item.blockedByEarlier) && attempted < syncPageSize &&
+          !item.dependencies.some(key => holds.dependencies.has(key))) {
+        const entry = await heldSaleById<SyncSale>(item._id);
+        if (!entry) continue;
+        attempted++;
+        try {
+          await deliver(entry, item._id);
+          continue;
+        } catch (cause) {
+          if (!saleRejected(cause)) throw cause;
+          await holdSale(id, direction, entry, item.dependencies, cause.message.slice(0, 500), false);
+        }
+      }
+      keepOnHold(holds, item.dependencies);
     }
-    throw cause;
+    return holds;
+  }
+
+  private async transfer(id: string, direction: SyncDirection, entries: SyncEntry[], deliver: Deliver, holds: Holds) {
+    for (const entry of entries) {
+      const dependencies = saleDependencies(entry.sale);
+      const blockedByEarlier = dependencies.some(key => holds.dependencies.has(key));
+      let detail = waitingForRelatedSale;
+      if (!blockedByEarlier) {
+        try {
+          await deliver(entry);
+          continue;
+        } catch (cause) {
+          if (!saleRejected(cause)) throw cause;
+          detail = cause.message.slice(0, 500);
+        }
+      }
+      await holdSale(id, direction, entry, dependencies, detail, blockedByEarlier);
+      keepOnHold(holds, dependencies);
+    }
   }
 
   private async exchange(scope: SyncScope, channel: SaleChannel, localId: string, secret: string) {
     const id = saleScopeId(scope, channel);
     const basePath = '/desktop-cloud/sync' + (channel === 'restaurant' ? '/restaurant' : '');
-    const cursor = await saleCursors().findOne({ _id: id });
-    for (const entry of await saleEntriesAfter<RetailSale | RestaurantSale>(id, cursor?.pushed ?? 0)) {
-      try {
-        const response = await desktopCloudRequest(`${basePath}/push`, {
-          token: secret, method: 'POST', data: { scope, sale: entry.sale }, timeout: 15_000,
-        });
-        receipt.parse(await response.json());
-        await saleCursors().updateOne({ _id: id }, { $max: { pushed: entry.position }, $unset: { pushIssue: '' } }, { upsert: true });
-      } catch (cause) { await this.recordIssue(id, 'pushIssue', entry, cause); }
-    }
-    const response = await desktopCloudRequest(`${basePath}/pull`, {
-      token: secret, method: 'POST', data: { scope, after: cursor?.pulled ?? 0 }, timeout: 15_000,
+    const send: Deliver = async (entry, heldId) => {
+      const response = await desktopCloudRequest(`${basePath}/push`, { token: secret, method: 'POST', data: { scope, sale: entry.sale }, timeout: 15_000 });
+      receipt.parse(await response.json());
+      if (heldId) await finishHeldSale(heldId);
+      else await advanceSaleCursor(id, 'push', entry.position);
+    };
+    const receive: Deliver = (entry, heldId) => transaction(async session => {
+      const authorized = await authorizeRetailScope(localId, scope, session, true, channel);
+      if ('orders' in entry.sale) await receiveRestaurantSale(authorized, localId, entry.sale, session);
+      else await receiveRetailSale(authorized, localId, entry.sale, session);
+      if (heldId) await finishHeldSale(heldId, session);
+      else await advanceSaleCursor(id, 'pull', entry.position, session);
     });
+
+    const cursor = await saleCursors().findOne({ _id: id });
+    const outgoing = await this.retryHeld(id, 'push', send);
+    await this.transfer(id, 'push', await saleEntriesAfter<SyncSale>(id, cursor?.pushed ?? 0), send, outgoing);
+
+    const incoming = await this.retryHeld(id, 'pull', receive);
+    const response = await desktopCloudRequest(`${basePath}/pull`, { token: secret, method: 'POST', data: { scope, after: cursor?.pulled ?? 0 }, timeout: 15_000 });
     const { entries } = (channel === 'restaurant' ? restaurantPage : pullPage).parse(await response.json());
-    for (const entry of entries) {
-      try {
-        await transaction(async session => {
-          const authorized = await authorizeRetailScope(localId, scope, session, true, channel);
-          if ('orders' in entry.sale) await receiveRestaurantSale(authorized, localId, entry.sale, session);
-          else await receiveRetailSale(authorized, localId, entry.sale, session);
-          await saleCursors().updateOne({ _id: id }, { $max: { pulled: entry.position }, $unset: { pullIssue: '' } }, { upsert: true, session });
-        });
-      } catch (cause) { await this.recordIssue(id, 'pullIssue', entry, cause); }
-    }
+    await this.transfer(id, 'pull', entries, receive, incoming);
+    return outgoing.pending || incoming.pending;
   }
 
   private async tick() {
@@ -168,7 +232,10 @@ export class DesktopRetailWorker {
         for (const { scope, channel } of linked) {
           if (this.stopped) return;
           try {
-            await this.exchange(scope, channel, binding.localId, secret);
+            if (await this.exchange(scope, channel, binding.localId, secret)) {
+              error = 'conflict';
+              detail = 'Có giao dịch cần xử lý trong danh sách đồng bộ.';
+            }
           } catch (cause) {
             if (!scopeError(cause)) throw cause;
             error = 'conflict';

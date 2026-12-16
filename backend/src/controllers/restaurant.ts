@@ -27,7 +27,7 @@ const guestToken = z.string().regex(/^[a-f0-9]{64}$/);
 const missingGuestName = 'Hãy nhập tên để gọi món tại bàn.';
 const differentGuestName = { code: 'TABLE_GUEST_NAME_MISMATCH',
   message: 'Bàn này đã có tên gọi món. Hãy nhập đúng tên đã xác nhận cho bàn hoặc liên hệ nhân viên.' };
-const guestName = z.string({ required_error: missingGuestName }).trim().min(1, missingGuestName).max(80)
+const guestName = z.string({ error: issue => issue.input === undefined ? missingGuestName : undefined }).trim().min(1, missingGuestName).max(80)
   .transform(value => value.normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase('vi'));
 const waitingKitchenStatuses = ['NEW', 'COOKING', 'READY'] as const;
 const kitchenView = z.enum(['kitchen', 'service']).default('kitchen');
@@ -865,18 +865,37 @@ export class GuestController {
   async orders(@Headers('authorization') authorization?: string) {
     const { guest, scope } = await authorizedGuest(authorization, undefined, true);
     const orders = await Order.find({ ...scope, tableSessionId: guest.tableSessionId }).select('items totalAmount status createdAt').sort('createdAt _id').lean();
+    return this.guestOrders(scope, orders);
+  }
+
+  @Get('activity')
+  @Header('Cache-Control', 'private, no-store')
+  async activity(@Headers('authorization') authorization?: string) {
+    const { scope, tableSession, branch } = await authorizedGuest(authorization, undefined, true);
+    const cart = await tableCart(scope, tableSession);
+    return { orders: await this.guestOrders(scope, cart.orders), payment: this.guestPayment(tableSession, branch, cart) };
+  }
+
+  private async guestOrders(scope: Scope, orders: Awaited<ReturnType<typeof tableCart>>['orders']) {
+    if (!orders.length) return [];
     const tickets = await KitchenTicket.find({ ...scope, orderId: { $in: orders.map(order => order._id) } })
       .select('orderId items.orderItemId items.status items.readyAt items.servedAt').lean();
     const byOrder = new Map(tickets.map(ticket => [String(ticket.orderId), ticket.items.map(({ orderItemId, status, readyAt, servedAt }) =>
       ({ orderItemId, status, readyAt, servedAt }))]));
-    return orders.map(order => ({ ...order, items: order.items.map(({ ingredients, stockLots, ingredientCost, ingredientCostIncomplete, unitCost, ...item }) => ({ ...item, sku: undefined })),
-      kitchen: byOrder.get(String(order._id)) ?? [] }));
+    return orders.map(({ _id, items, totalAmount, status, createdAt }) => ({ _id, totalAmount, status, createdAt,
+      items: items.map(({ ingredients, stockLots, ingredientCost, ingredientCostIncomplete, unitCost, ...item }) => ({ ...item, sku: undefined })),
+      kitchen: byOrder.get(String(_id)) ?? [] }));
   }
 
   @Get('table-payment')
   async tablePayment(@Headers('authorization') authorization?: string) {
     const { scope, tableSession, branch } = await authorizedGuest(authorization, undefined, true);
     const cart = await tableCart(scope, tableSession);
+    return this.guestPayment(tableSession, branch, cart);
+  }
+
+  private guestPayment(tableSession: Pick<InstanceType<typeof TableSession>, 'checkoutBillId' | 'paymentRequestedAt' | 'buffet'>,
+    branch: Pick<InstanceType<typeof Branch>, 'bankAccount'>, cart: Awaited<ReturnType<typeof tableCart>>) {
     const bill = cart.bills.find(item => item._id.equals(tableSession.checkoutBillId));
     return { requested: !!tableSession.paymentRequestedAt, due: cart.due, status: bill?.status, billId: bill?._id.toString(), buffet: bill?.buffet ?? tableSession.buffet,
       qrAvailable: bill?.status === 'OPEN' && !!branch.bankAccount?.bank && !!branch.bankAccount.account };

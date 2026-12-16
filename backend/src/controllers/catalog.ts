@@ -386,6 +386,8 @@ export class CatalogController {
     const id = read(objectId, params.id);
     const imageFile = await this.uploadImage(req, params, 'catalog.branch-write', file);
     const { categoryId, removeImage, ...input } = read(productSchema.partial().extend({
+      images: productSchema.shape.images.removeDefault().optional(), productType: productSchema.shape.productType.removeDefault().optional(),
+      modifierGroups: productSchema.shape.modifierGroups.removeDefault().optional(),
       categoryId: objectId.nullable().optional(), status: z.enum(['ACTIVE', 'ARCHIVED']).optional(), removeImage: z.literal(true).optional(),
     }).refine(value => !!imageFile || Object.keys(value).length > 0), productBody(req, body));
     return transaction(async session => {
@@ -490,7 +492,8 @@ export class CatalogController {
 
   @Patch('products/:id/variants/:variantId')
   async updateVariant(@Req() req: Request, @Param() params: { tenantId: string; branchId: string; id: string; variantId: string }, @Body() body: unknown) {
-    const input = read(variantSchema.partial().refine(value => Object.keys(value).length > 0), body);
+    const input = read(variantSchema.partial().extend({ costPrice: variantSchema.shape.costPrice.removeDefault().optional() })
+      .refine(value => Object.keys(value).length > 0), body);
     const productId = read(objectId, params.id);
     const variantId = read(objectId, params.variantId);
     return transaction(async session => {

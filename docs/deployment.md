@@ -39,7 +39,7 @@ Tạo và cấu hình ứng dụng Social API trong [Zalo for Developers](https:
 
 Đặt `ZALO_APP_ID` và `ZALO_APP_SECRET` tại dịch vụ **API**. Nếu callback thuộc địa chỉ web thứ hai, đặt `ZALO_WEB_ORIGIN` bằng đúng địa chỉ web đó. Giữ nguyên App ID sau khi khách đã đăng ký vì tài khoản được gắn với định danh Zalo của ứng dụng này. Nút đăng nhập hiện ở địa chỉ web có callback đã cấu hình.
 
-Lần đầu dùng Zalo, khách điền số điện thoại, số CCCD và ngày cấp. Đăng nhập Zalo xác thực tài khoản Zalo. Khi `REGISTRATION_OTP_REQUIRED=true`, luồng đăng ký cũng cần mã OTP để xác minh số điện thoại. Khách có thể đặt mật khẩu trong **Bảo mật tài khoản** để xác nhận khi vào chi nhánh.
+Lần đầu dùng Zalo, khách điền số điện thoại, số CCCD và ngày cấp. Đăng nhập Zalo xác thực tài khoản Zalo. Đăng ký production cũng cần mã OTP để xác minh số điện thoại. Khách có thể đặt mật khẩu trong **Bảo mật tài khoản** để xác nhận khi vào chi nhánh.
 
 ### OTP đăng ký bằng Zalo hoặc SMS
 
@@ -48,7 +48,9 @@ Thêm `ESMS_API_KEY` và `ESMS_SECRET_KEY` vào biến môi trường của **d�
 - **SMS.** Điền `ESMS_SMS_BRANDNAME` và `ESMS_SMS_OTP_TEMPLATE` theo mẫu đã được duyệt cho thương hiệu. Trong nội dung mẫu, dùng `{otp}` tại vị trí mã. [Tài liệu SMS OTP của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-sms-otp-cskh)
 - **Zalo.** Điền `ESMS_ZALO_OA_ID` và `ESMS_ZALO_OTP_TEMPLATE_ID` theo OA đã xác thực và mẫu tin xác minh có một biến mã. Nếu mẫu dùng tên biến khác `otp`, điền tên đó vào `ESMS_ZALO_OTP_FIELD`. [Tài liệu gửi qua Zalo của eSMS](https://developers.esms.vn/esms-api/ham-gui-tin/tin-nhan-zalo)
 
-Đặt `REGISTRATION_OTP_REQUIRED=true` khi ít nhất một kênh đã sẵn sàng. Các trang đăng ký sẽ hiện các kênh được cấu hình. Kiểm tra nhận mã trên thiết bị thật bằng số thử nghiệm của bạn sau khi bật. Mã hết hạn sau 5 phút, tối đa 5 lần nhập. Mỗi số có thể yêu cầu tối đa 5 mã trong một giờ và cần đợi 60 giây giữa hai lần gửi.
+Trước khi triển khai, bật ít nhất một kênh đã được duyệt và kiểm tra nhận mã trên thiết bị thật. API production yêu cầu OTP cho tài khoản mới. `REGISTRATION_OTP_REQUIRED=true` dùng để bật cùng quy trình ở môi trường thử nghiệm. Mã hết hạn sau 5 phút và cho tối đa 5 lần nhập. Mỗi số có thể yêu cầu tối đa 5 mã trong một giờ, cách nhau ít nhất 60 giây.
+
+Đặt `ACCOUNT_IDENTITY_SECRET` dài ít nhất 32 ký tự để kiểm tra trùng CCCD. Với cơ sở dữ liệu đã tạo tài khoản bằng khóa dự phòng `JWT_SECRET`, dùng giá trị **JWT_SECRET trước đây** để cấu hình `ACCOUNT_IDENTITY_SECRET` trước khi luân chuyển khóa JWT. Giá trị băm cũ sẽ tiếp tục so khớp. Chỉ đặt các giá trị này trong kho bí mật của API.
 
 ```sh
 docker build -f frontend/Dockerfile \

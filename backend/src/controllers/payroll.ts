@@ -49,7 +49,12 @@ async function payrollPreview(scope: Scope, membershipId: string, period: Period
   const approved = new Set((await StaffSchedule.distinct('_id', { ...scope, membershipId, canceledAt: null, leaveAt: null,
     overtimeApprovedAt: { $type: 'date' }, _id: { $in: work.flatMap(item => item.scheduleId ? [item.scheduleId] : []) },
   }).session(session ?? null)).map(String));
-  return calculatePayroll(work.map(item => ({ ...item, overtimeApproved: approved.has(String(item.scheduleId)) })), rates);
+  const pendingCameraReviews = work.filter(item => item.cameraReview === 'PENDING' && !item.payrollPaymentId).length;
+  const verifiedWork = work.filter(item => item.cameraReview !== 'PENDING' && item.cameraReview !== 'REJECTED');
+  return {
+    ...calculatePayroll(verifiedWork.map(item => ({ ...item, overtimeApproved: approved.has(String(item.scheduleId)) })), rates),
+    pendingCameraReviews,
+  };
 }
 
 @Controller(scopedRoute)
@@ -127,6 +132,9 @@ export class PayrollController {
       const { membership } = await access(req, route.tenantId, route.branchId, 'finance.manage', session);
       const worker = await payrollWorker(scope, id, membership.role === 'OWNER', session);
       const preview = await payrollPreview(scope, id, period, session);
+      if (preview.pendingCameraReviews) {
+        throw new ConflictException('Hãy xử lý các lượt chấm công qua camera còn chờ xác nhận trước khi chốt lương.');
+      }
       if (!preview.amount || preview.amount !== expectedAmount || preview.revision !== expectedRevision) {
         throw new ConflictException('Bảng lương đã thay đổi hoặc đã được trả. Hãy tải lại trước khi xác nhận.');
       }

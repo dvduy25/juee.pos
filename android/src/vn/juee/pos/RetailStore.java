@@ -34,7 +34,7 @@ final class RetailStore extends SQLiteOpenHelper {
     }
 
     private RetailStore(Context context) {
-        super(context, "juee-retail.db", null, 1);
+        super(context, "juee-retail.db", null, 2);
         setWriteAheadLoggingEnabled(true);
     }
 
@@ -48,13 +48,17 @@ final class RetailStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE products (id TEXT PRIMARY KEY, row TEXT NOT NULL, position INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE stock (id TEXT PRIMARY KEY, row TEXT NOT NULL)");
         db.execSQL("CREATE TABLE receipts (serial INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, "
-            + "scope TEXT NOT NULL, state INTEGER NOT NULL, paidAt TEXT NOT NULL, row TEXT NOT NULL)");
+            + "scope TEXT NOT NULL, state INTEGER NOT NULL, paidAt TEXT NOT NULL, row TEXT NOT NULL, "
+            + "syncIssue TEXT, blockedByEarlier INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX receipts_scope_state ON receipts(scope,state,serial)");
         db.execSQL("CREATE INDEX receipts_scope_date ON receipts(scope,paidAt DESC)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        throw new IllegalStateException("Phiên bản dữ liệu chưa được hỗ trợ.");
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE receipts ADD COLUMN syncIssue TEXT");
+            db.execSQL("ALTER TABLE receipts ADD COLUMN blockedByEarlier INTEGER NOT NULL DEFAULT 0");
+        }
     }
 
     static final class Link {
@@ -263,18 +267,57 @@ final class RetailStore extends SQLiteOpenHelper {
         return values;
     }
 
-    synchronized List<JSONObject> outgoing(Link link) throws JSONException {
-        List<JSONObject> sales = new ArrayList<>();
+    static final class PendingReceipt {
+        final long serial;
+        final JSONObject sale;
+        final String issue;
+        final boolean blocked;
+
+        PendingReceipt(Cursor cursor) throws JSONException {
+            serial = cursor.getLong(0);
+            sale = new JSONObject(cursor.getString(1));
+            issue = cursor.getString(2);
+            blocked = cursor.getInt(3) != 0;
+        }
+    }
+
+    synchronized List<PendingReceipt> outgoing(Link link, long after) throws JSONException {
+        List<PendingReceipt> sales = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT row FROM receipts WHERE scope=? AND state=0 ORDER BY serial LIMIT 16", new String[]{link.key})) {
-            while (cursor.moveToNext()) sales.add(new JSONObject(cursor.getString(0)));
+                "SELECT serial,row,syncIssue,blockedByEarlier FROM receipts WHERE scope=? AND state=0 AND serial>? ORDER BY serial LIMIT 32",
+                new String[]{link.key, String.valueOf(after)})) {
+            while (cursor.moveToNext()) sales.add(new PendingReceipt(cursor));
         }
         return sales;
+    }
+
+    synchronized void requestRetry(Link link) {
+        ContentValues row = new ContentValues();
+        row.putNull("syncIssue");
+        row.put("blockedByEarlier", 0);
+        getWritableDatabase().update("receipts", row, "scope=? AND state=0 AND syncIssue IS NOT NULL", new String[]{link.key});
+    }
+
+    synchronized void markHeld(Link link, String id, String detail, boolean blocked) {
+        ContentValues row = new ContentValues();
+        row.put("syncIssue", detail);
+        row.put("blockedByEarlier", blocked ? 1 : 0);
+        getWritableDatabase().update("receipts", row, "id=? AND scope=? AND state=0", new String[]{id, link.key});
+    }
+
+    synchronized String firstIssue(Link link) {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT syncIssue FROM receipts WHERE scope=? AND state=0 AND syncIssue IS NOT NULL ORDER BY serial LIMIT 1",
+                new String[]{link.key})) {
+            return cursor.moveToFirst() ? cursor.getString(0) : "";
+        }
     }
 
     synchronized void markSent(Link link, String id) {
         ContentValues row = new ContentValues();
         row.put("state", SENT);
+        row.putNull("syncIssue");
+        row.put("blockedByEarlier", 0);
         getWritableDatabase().update("receipts", row, "id=? AND scope=? AND state=0", new String[]{id, link.key});
     }
 
@@ -300,8 +343,8 @@ final class RetailStore extends SQLiteOpenHelper {
     synchronized List<JSONObject> recent(Link link) throws JSONException {
         List<JSONObject> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT row,state FROM receipts WHERE scope=? ORDER BY paidAt DESC LIMIT 30", new String[]{link.key})) {
-            while (cursor.moveToNext()) result.add(new JSONObject(cursor.getString(0)).put("state", cursor.getInt(1)));
+                "SELECT row,state,syncIssue FROM receipts WHERE scope=? ORDER BY paidAt DESC LIMIT 30", new String[]{link.key})) {
+            while (cursor.moveToNext()) result.add(new JSONObject(cursor.getString(0)).put("state", cursor.getInt(1)).put("syncIssue", cursor.getString(2)));
         }
         return result;
     }

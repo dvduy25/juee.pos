@@ -1,14 +1,58 @@
-import { Controller, Get, Header, Headers, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, Req, Res } from '@nestjs/common';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { Types } from 'mongoose';
-import { access, allows, assertRestaurantMode } from '../middleware/business-access';
-import { mongoId } from '../utils/db';
-import { objectId, read } from '../validators/common';
+import { access, allows, assertRestaurantMode, type Scope } from '../middleware/business-access';
+import { read } from '../validators/common';
 import { BookingRequest, FacilityMember, KitchenTicket, Order, OutboxEvent, Shift, TableSession, WarehouseItem, memberBranchModes, tableBranchModes } from '../models';
 import { scopedRoute } from '../routes/branch';
 import { expiringMemberships, facilityToday, shiftDays } from '../services/membership-plans';
 import { stockAlertFilters } from '../services/stock-lots';
+
+type KitchenSubscriber = { changed: (id: string) => void; close: () => void };
+type KitchenFeed = { timer: NodeJS.Timeout; subscribers: Set<KitchenSubscriber> };
+const kitchenFeeds = new Map<string, KitchenFeed>();
+const kitchenEvents = ['order.accepted', 'order.cancelled', 'kitchen.updated'];
+
+function subscribeToKitchen(scope: Scope, subscriber: KitchenSubscriber) {
+  const key = `${scope.tenantId}/${scope.branchId}`;
+  let feed = kitchenFeeds.get(key);
+  if (!feed) {
+    const subscribers = new Set<KitchenSubscriber>();
+    let seen = new Set<string>();
+    let reading = false;
+    const timer = setInterval(async () => {
+      if (reading || !subscribers.size) return;
+      reading = true;
+      try {
+        // The overlap catches events committed by another process after an earlier poll.
+        const cutoff = Types.ObjectId.createFromTime(Math.floor(Date.now() / 1000) - 10);
+        const recent = await OutboxEvent.find({ ...scope, _id: { $gte: cutoff }, type: { $in: kitchenEvents } })
+          .sort('-createdAt -_id').limit(100).select('_id').lean();
+        const ids = recent.map(event => event._id.toHexString());
+        const latest = ids.find(id => !seen.has(id));
+        seen = new Set(ids);
+        if (latest) {
+          // Each notification invalidates the current view, so one notification covers the entire batch.
+          for (const listener of subscribers) listener.changed(latest);
+        }
+      } catch {
+        for (const listener of subscribers) listener.close();
+      } finally { reading = false; }
+    }, 1500).unref();
+    feed = { timer, subscribers };
+    kitchenFeeds.set(key, feed);
+  }
+  const { timer, subscribers } = feed;
+  subscribers.add(subscriber);
+  return () => {
+    subscribers.delete(subscriber);
+    if (!subscribers.size) {
+      clearInterval(timer);
+      kitchenFeeds.delete(key);
+    }
+  };
+}
 
 @Controller(scopedRoute)
 export class RealtimeController {
@@ -60,7 +104,6 @@ export class RealtimeController {
     @Req() req: Request, @Res() res: Response,
     @Param() route: { tenantId: string; branchId: string },
     @Query('view') rawView?: string,
-    @Headers('last-event-id') rawId?: string,
   ) {
     const view = read(z.enum(['kitchen', 'service']).default('kitchen'), rawView);
     const authenticate = async () => {
@@ -69,49 +112,42 @@ export class RealtimeController {
       return scope;
     };
     const scope = await authenticate();
-    const start = objectId.safeParse(rawId);
-    let cursor = start.success ? mongoId(start.data) :
-      (await OutboxEvent.findOne(scope).sort('-_id').select('_id').lean())?._id;
     if (res.destroyed) return;
     res.set({
       'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
       'X-Accel-Buffering': 'no',
     });
-    res.flushHeaders();
-    res.write('event: sync\ndata: {}\n\n');
-    let busy = false;
     let closed = false;
+    let checking = false;
+    let pendingId: string | undefined;
     let authorizedUntil = Date.now() + 5000;
-    const tick = setInterval(async () => {
-      if (busy || closed) return;
-      busy = true;
+    const end = () => { if (!closed && !res.writableEnded) res.end(); };
+    const flush = async () => {
+      if (checking || closed || res.writableEnded) return;
+      checking = true;
       try {
         if (Date.now() >= authorizedUntil) {
           await authenticate();
           authorizedUntil = Date.now() + 5000;
-          if (!closed) res.write(': connected\n\n');
         }
-        const changes = await OutboxEvent.find({
-          ...scope, type: { $in: ['order.accepted', 'order.cancelled', 'kitchen.updated'] },
-          ...(cursor ? { _id: { $gt: cursor } } : {}),
-        }).sort('_id').limit(100).select('type').lean();
-        for (const change of changes) {
-          if (closed) break;
-          cursor = change._id;
-          if (!res.write(`id: ${cursor}\nevent: sync\ndata: {}\n\n`)) {
-            res.end();
-            break;
-          }
-        }
-      } catch {
-        if (!closed) res.end();
-      } finally { busy = false; }
-    }, 1500);
-    const timeout = setTimeout(() => res.end(), 55000);
-    res.on('close', () => {
+        if (closed || res.writableEnded) return;
+        const message = pendingId ? `id: ${pendingId}\nevent: sync\ndata: {}\n\n` : ': connected\n\n';
+        pendingId = undefined;
+        if (!res.write(message)) end();
+      } catch { end(); } finally { checking = false; }
+    };
+    const unsubscribe = subscribeToKitchen(scope, {
+      changed: id => { pendingId = id; void flush(); }, close: end,
+    });
+    const heartbeat = setInterval(() => void flush(), 5000).unref();
+    const timeout = setTimeout(end, 55000).unref();
+    res.once('close', () => {
       closed = true;
-      clearInterval(tick);
+      unsubscribe();
+      clearInterval(heartbeat);
       clearTimeout(timeout);
     });
+    res.flushHeaders();
+    if (!res.write('event: sync\ndata: {}\n\n')) end();
   }
 }

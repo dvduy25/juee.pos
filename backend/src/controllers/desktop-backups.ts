@@ -14,7 +14,7 @@ import { accountPassword, read } from '../validators/common';
 import { DesktopRetailWorker } from '../services/desktop-retail-worker';
 import { pendingRetailSales } from '../services/desktop-retail-sync';
 import { access } from '../middleware/business-access';
-import { saleQueue, saleScopeId } from '../services/desktop-sales-journal';
+import { requestHeldSaleRetry, saleQueue, saleScopeId } from '../services/desktop-sales-journal';
 import { pageSchema } from '../validators/sales';
 
 const queueQuery = z.object({ page: pageSchema, channel: z.enum(['retail', 'restaurant']).default('retail') });
@@ -87,6 +87,7 @@ export class DesktopBackupsController implements OnModuleInit, OnModuleDestroy {
     const { channel } = read(queueQuery, query);
     const config = await this.linkedSync(route, channel);
     if (!config || config.error === 'permission') throw new ConflictException('Hãy kết nối lại đồng bộ trong Sao lưu đám mây.');
+    await requestHeldSaleRetry(saleScopeId(route, channel));
     this.retailSync.schedule();
     return { ok: true };
   }

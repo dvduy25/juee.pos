@@ -94,6 +94,20 @@ test('local admin reviews subscription transfers and revokes individual customer
     await call(path + '/review', 409, writer, { reason: 'Thử lặp lại xác nhận' });
     assert.equal((await call('/platform/transfers?status=reviewed', 200, reader)).total, 1);
     assert.equal(await db.collection('SaaSInvoice').countDocuments(), 0);
+    const invoice = db.collection('SaaSInvoice');
+    const local = new Date(Date.now() + 7 * 3600_000);
+    const year = local.getUTCFullYear();
+    const month = local.getUTCMonth();
+    const midnight = new Date(Date.UTC(year, month, local.getUTCDate()) - 7 * 3600_000);
+    await invoice.insertMany([
+      { reference: 'PAID-TODAY', amountVnd: mongoose.mongo.Long.fromString('9007199254740993'), paidAt: midnight },
+      { reference: 'PAID-LAST-YEAR', amountVnd: 3000, paidAt: new Date(Date.UTC(year, 0, 1) - 7 * 3600_000 - 1) },
+      { reference: 'UNPAID', amountVnd: 4000 },
+    ]);
+    const income = await call('/platform/revenue', 200, reader);
+    assert.deepEqual([income.today, income.month, income.year, income.totalCollected],
+      ['9007199254740993', '9007199254740993', '9007199254740993', '9007199254743993']);
+    assert.deepEqual(income.series.at(-1), { month: `T${month + 1}`, amount: '9007199254740993' });
     const notice = await call('/platform/notifications', 201, writer, { title: 'Bảo trì thử nghiệm', body: 'Nội dung mẫu',
       kind: 'MAINTENANCE', target: { type: 'all' }, reason: 'Thử thông báo nội bộ' });
     assert.equal(notice.recipients, 1);

@@ -34,7 +34,7 @@ function esmsConfig() {
 }
 
 function required() {
-  return process.env.REGISTRATION_OTP_REQUIRED === 'true';
+  return process.env.NODE_ENV === 'production' || process.env.REGISTRATION_OTP_REQUIRED === 'true';
 }
 
 export function registrationOtpOptions() {
@@ -109,6 +109,7 @@ function invalidCode() {
 
 export async function checkRegistrationOtp(phone: string, code?: string): Promise<PhoneProof | undefined> {
   if (!required()) return undefined;
+  if (!registrationOtpOptions().channels.length) throw new ServiceUnavailableException(unavailable);
   if (!code) throw new BadRequestException('Hãy nhập mã OTP gửi đến số điện thoại của bạn.');
   const key = digest(`phone:${phone}`);
   const challenge = await RegistrationPhoneOtp.findOneAndUpdate({ _id: key,

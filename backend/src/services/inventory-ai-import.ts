@@ -13,7 +13,7 @@ import { assertCustomBarcode, warehouseItemForInternalBarcode } from './item-bar
 
 const unit = z.string().trim().min(1).max(32);
 const retailBarcode = z.string().trim().min(1).max(80);
-const receiptBarcode = z.string().trim().min(1, 'Hãy nhập hoặc quét mã vạch cho từng mặt hàng.').max(80).default('');
+const receiptBarcode = z.string().trim().min(1, 'Hãy nhập hoặc quét mã vạch cho từng mặt hàng.').max(80).prefault('');
 const receiptFields = purchaseLine.omit({ itemId: true }).extend({ unit, barcode: receiptBarcode });
 const receiptLine = z.union([receiptFields.extend({ itemId: objectId }), receiptFields.extend({ name: label })]);
 export const aiReceiptInput = purchaseHeader.extend({ lines: z.array(receiptLine).min(1).max(30) });

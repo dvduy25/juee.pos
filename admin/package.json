@@ -5,6 +5,7 @@
   "engines": {
     "node": ">=22"
   },
+  "overrides": { "next": { "postcss": "8.5.23" } },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3002",
     "build": "next build",

@@ -34,7 +34,14 @@ test('registration verifies eSMS Zalo and SMS codes once and limits resends and 
   await connectDatabase();
   try {
     await RegistrationPhoneOtp.createIndexes();
+    process.env.NODE_ENV = 'production';
+    process.env.REGISTRATION_OTP_REQUIRED = 'false';
     assert.deepEqual(registrationOtpOptions(), { required: true, channels: ['ZALO', 'SMS'] });
+    await assert.rejects(checkRegistrationOtp('+84901234580'), /Hãy nhập mã OTP/);
+    delete process.env.ESMS_API_KEY;
+    assert.deepEqual(registrationOtpOptions(), { required: true, channels: [] });
+    await assert.rejects(checkRegistrationOtp('+84901234580'), /Kênh gửi mã OTP chưa sẵn sàng/);
+    process.env.ESMS_API_KEY = 'test-api-key';
     const zaloPhone = '+84901234580';
     const smsPhone = '+84901234581';
     assert.deepEqual(await Promise.all([sendRegistrationOtp(zaloPhone, 'ZALO'), sendRegistrationOtp(zaloPhone, 'ZALO')])

@@ -66,6 +66,7 @@ export async function clockIn(scope: Scope, worker: Awaited<ReturnType<typeof st
   }
   const item = await StaffAttendance.insertOne({ ...scope, membershipId, staffName, checkedInAt: source.at, status: 'OPEN',
     checkInMethod: source.method, checkInDeviceId: source.deviceId,
+    ...(source.method === 'FACE' && !source.deviceId && { cameraReview: 'PENDING' }),
     ...(schedule && { scheduleId: schedule._id, scheduleTitle: schedule.title, scheduledStartsAt: schedule.startsAt,
       scheduledEndsAt: schedule.endsAt, scheduledKind: schedule.kind, scheduledTargetMinutes: schedule.targetMinutes }),
   }, { session });
@@ -84,7 +85,9 @@ export async function clockOut(scope: Scope, item: OpenAttendance, source: Sourc
     item.outsideOvertimeMinutes = undefined;
   }
   item.set({ checkedOutAt: source.at, closedBy: source.actorId && mongoId(source.actorId), status: 'CLOSED', closeReason: reason,
-    checkOutMethod: source.method, checkOutDeviceId: source.deviceId, autoClosedAt: undefined });
+    checkOutMethod: source.method, checkOutDeviceId: source.deviceId, autoClosedAt: undefined,
+    ...(source.method === 'FACE' && !source.deviceId && { cameraReview: 'PENDING', cameraReviewedAt: undefined, cameraReviewedBy: undefined }),
+  });
   await item.save({ session });
   await logChange(scope, source.actorId, 'STAFF_CHECK_OUT', item._id, session, { reason, deviceId: source.deviceId });
   return item.toObject();

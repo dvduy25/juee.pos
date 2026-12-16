@@ -10,7 +10,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 public final class RetailSync {
@@ -20,6 +23,7 @@ public final class RetailSync {
 
     static final String REAUTH = "Hãy kết nối lại tài khoản để tiếp tục đồng bộ.";
     static final String WAITING = "Đang chờ Internet để đồng bộ.";
+    static final String RELATED_ORDER = "Đơn dùng chung hàng với đơn đang chờ xử lý.";
     private static final ReentrantLock exchange = new ReentrantLock();
     private static final int JOB_ID = 2865;
 
@@ -40,6 +44,10 @@ public final class RetailSync {
     }
 
     static boolean run(Context context) {
+        return run(context, false);
+    }
+
+    static boolean run(Context context, boolean retry) {
         RetailStore store = RetailStore.get(context);
         if (!RetailCloud.online(context)) {
             try {
@@ -48,11 +56,12 @@ public final class RetailSync {
             } catch (Exception ignored) { }
             return false;
         }
-        return run(store, new RetailCloud());
+        return run(store, new RetailCloud(), retry);
     }
 
-    static boolean run(RetailStore store, Remote remote) {
-        if (!exchange.tryLock()) return false;
+    static boolean run(RetailStore store, Remote remote, boolean retry) {
+        if (retry) exchange.lock();
+        else if (!exchange.tryLock()) return false;
         RetailStore.Link link = null;
         try {
             link = store.link();
@@ -64,27 +73,21 @@ public final class RetailSync {
                 store.status(link, REAUTH);
                 return true;
             }
-            List<JSONObject> sales = store.outgoing(link);
-            for (JSONObject sale : sales) {
-                JSONObject response = remote.post("/desktop-cloud/sync/push", new JSONObject().put("scope", link.ids)
-                    .put("sale", sale), token);
-                if (!response.optBoolean("accepted")) throw new IllegalStateException("Máy chủ chưa xác nhận đã lưu đơn.");
-                store.markSent(link, sale.getString("paymentId"));
-            }
+            if (retry) store.requestRetry(link);
+            int attempted = sendReceipts(store, remote, link, token);
             long revision = store.saleRevision();
-            if (store.waiting(link) > 0) return false;
             long after = store.pulled(link);
             JSONArray receipts = remote.post("/desktop-cloud/sync/pull", new JSONObject().put("scope", link.ids)
                 .put("after", after), token).getJSONArray("entries");
             store.importReceipts(link, receipts);
             String catalogAt = store.catalogAt();
-            if (!sales.isEmpty() || receipts.length() > 0 || catalogAt.isEmpty() ||
-                    Duration.between(Instant.parse(catalogAt), Instant.now()).abs().getSeconds() >= 120) {
+            if (store.waiting(link) == 0 && (attempted > 0 || receipts.length() > 0 || catalogAt.isEmpty() ||
+                    Duration.between(Instant.parse(catalogAt), Instant.now()).abs().getSeconds() >= 120)) {
                 JSONObject catalog = remote.post("/desktop-cloud/sync/catalog", link.ids, token);
                 store.refreshCatalog(link, revision, catalog);
             }
-            store.status(link, "");
-            return store.waiting(link) == 0;
+            store.status(link, store.firstIssue(link));
+            return attempted < 16 && receipts.length() < 8;
         } catch (Exception error) {
             String message = WAITING;
             boolean reauth = false;
@@ -104,6 +107,53 @@ public final class RetailSync {
         } finally {
             exchange.unlock();
         }
+    }
+
+    private static int sendReceipts(RetailStore store, Remote remote, RetailStore.Link link, String token) throws Exception {
+        int attempted = 0;
+        long cursor = 0;
+        Set<String> heldStock = new HashSet<>();
+        while (attempted < 16) {
+            List<RetailStore.PendingReceipt> receipts = store.outgoing(link, cursor);
+            if (receipts.isEmpty()) break;
+            for (RetailStore.PendingReceipt entry : receipts) {
+                cursor = entry.serial;
+                JSONObject sale = entry.sale;
+                String id = sale.getString("paymentId");
+                Set<String> stock = stockKeys(sale.getJSONArray("items"));
+                if (!Collections.disjoint(heldStock, stock)) {
+                    if (entry.issue == null) store.markHeld(link, id, RELATED_ORDER, true);
+                } else if (entry.issue == null || entry.blocked) {
+                    attempted++;
+                    try {
+                        JSONObject response = remote.post("/desktop-cloud/sync/push",
+                            new JSONObject().put("scope", link.ids).put("sale", sale), token);
+                        if (!response.optBoolean("accepted")) throw new IllegalStateException("Máy chủ chưa xác nhận đã lưu đơn.");
+                        store.markSent(link, id);
+                    } catch (RetailCloud.Rejected rejected) {
+                        if (rejected.status != 400 && rejected.status != 409 && rejected.status != 413) throw rejected;
+                        store.markHeld(link, id, rejected.getMessage(), false);
+                        heldStock.addAll(stock);
+                    }
+                    if (attempted >= 16) break;
+                    continue;
+                }
+                heldStock.addAll(stock);
+            }
+        }
+        return attempted;
+    }
+
+    private static Set<String> stockKeys(JSONArray items) throws Exception {
+        Set<String> keys = new HashSet<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            keys.add("variant:" + item.getString("variantId"));
+            if (item.has("warehouseItemId") && !item.isNull("warehouseItemId")) {
+                keys.add("stock:" + item.getString("warehouseItemId"));
+            }
+        }
+        return keys;
     }
 
     static void schedule(Context context) {

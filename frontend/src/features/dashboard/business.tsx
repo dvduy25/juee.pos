@@ -14,42 +14,47 @@ import { BusinessContext, useBusiness, type CompanySelection } from '@/hooks/use
 import type { Branch, Membership, WorkspaceMode } from '@/types/business';
 import { subscriptionActive, usesMemberships, usesTables } from '@/types/business';
 import { maskAccountContact } from '@/lib/format';
-import { Pos, Takeaway } from './catalog';
-import { MenuPhotosDesk } from './menu-photos';
-import { Orders, Tables, Kitchen } from './sales';
-import { TableBookings } from './table-bookings';
-import { PaymentDesk } from './payment-desk';
-import { AccountSecurity } from './security';
-import { BranchSettings } from './branch-settings';
-import { MemberCheckIn, MemberDirectory, MemberVisits } from './members';
-import { MemberClasses } from './member-classes';
-import { HotelBookings, HotelCalendar, HotelRooms } from './hotel';
-import { TicketAdmissions, TicketSales } from './tickets';
 import { RetailHome, RestaurantHome } from './branch-home';
 import { BranchLayout, CompanyLayout } from './branch-layouts';
-import { branchNames, canView, counterSections, dashboardHref, managementHref, managementTabs, menus, modesFor, navigation, sectionTitle, type Section } from './navigation';
-import { StoreSetup } from './store-setup';
-import { StoreSubscription } from './store-subscription';
+import { branchNames, canView, cloudBackupHref, counterSections, dashboardHref, managementHref, managementTabs, menus, modesFor, navigation, sectionTitle, type Section } from './navigation';
 import { WorkModeControl } from './work-mode';
 import { BranchAccessDialog } from './branch-access';
 import { ChooseBranch } from './choose-branch';
 import { useCustomerActivity } from './customer-activity';
 import { AuthScene } from '@/features/auth/auth-scene';
-import { CloudBackups, cloudBackupHref } from './cloud-backups';
-import { DailyWork } from './daily-work';
 import { MobileShortcuts } from './mobile-shortcuts';
-import { RegisterShifts } from './register-shifts';
 import { CounterSync } from './retail-sync';
 
 const desktop = process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP === 'true';
-const StaffWorkspace = dynamic(() => import('@/features/company/staff-work').then(module => module.StaffWorkspace), { loading: () => <PageLoading/> });
+const sectionLoading = () => <PageLoading/>;
+const PaymentDesk = dynamic(() => import('./payment-desk').then(module => module.PaymentDesk), { loading: sectionLoading });
+const AccountSecurity = dynamic(() => import('./security').then(module => module.AccountSecurity), { loading: sectionLoading });
+const BranchSettings = dynamic(() => import('./branch-settings').then(module => module.BranchSettings), { loading: sectionLoading });
+const CloudBackups = dynamic(() => import('./cloud-backups').then(module => module.CloudBackups), { loading: sectionLoading });
+const StoreSetup = dynamic(() => import('./store-setup').then(module => module.StoreSetup), { loading: sectionLoading });
+const StoreSubscription = dynamic(() => import('./store-subscription').then(module => module.StoreSubscription), { loading: sectionLoading });
+const MemberCheckIn = dynamic(() => import('./members').then(module => module.MemberCheckIn), { loading: sectionLoading });
 
 const views: Partial<Record<Section, ComponentType>> = {
-  pos: Pos, 'menu-photos': MenuPhotosDesk, takeaway: Takeaway, orders: Orders, tables: Tables, 'table-bookings': TableBookings, kitchen: Kitchen,
-  payments: PaymentDesk, members: MemberDirectory, 'member-visits': MemberVisits, 'member-classes': MemberClasses,
-  'hotel-rooms': HotelRooms, 'hotel-bookings': HotelBookings, 'hotel-calendar': HotelCalendar,
-  'ticket-sales': TicketSales, 'ticket-admissions': TicketAdmissions,
-  'staff-attendance': StaffWorkspace, today: DailyWork, shifts: RegisterShifts,
+  pos: dynamic(() => import('./catalog').then(module => module.Pos), { loading: sectionLoading }),
+  takeaway: dynamic(() => import('./catalog').then(module => module.Takeaway), { loading: sectionLoading }),
+  'menu-photos': dynamic(() => import('./menu-photos').then(module => module.MenuPhotosDesk), { loading: sectionLoading }),
+  orders: dynamic(() => import('./sales').then(module => module.Orders), { loading: sectionLoading }),
+  tables: dynamic(() => import('./sales').then(module => module.Tables), { loading: sectionLoading }),
+  kitchen: dynamic(() => import('./sales').then(module => module.Kitchen), { loading: sectionLoading }),
+  'table-bookings': dynamic(() => import('./table-bookings').then(module => module.TableBookings), { loading: sectionLoading }),
+  payments: PaymentDesk,
+  members: dynamic(() => import('./members').then(module => module.MemberDirectory), { loading: sectionLoading }),
+  'member-visits': dynamic(() => import('./members').then(module => module.MemberVisits), { loading: sectionLoading }),
+  'member-classes': dynamic(() => import('./member-classes').then(module => module.MemberClasses), { loading: sectionLoading }),
+  'hotel-rooms': dynamic(() => import('./hotel').then(module => module.HotelRooms), { loading: sectionLoading }),
+  'hotel-bookings': dynamic(() => import('./hotel').then(module => module.HotelBookings), { loading: sectionLoading }),
+  'hotel-calendar': dynamic(() => import('./hotel').then(module => module.HotelCalendar), { loading: sectionLoading }),
+  'ticket-sales': dynamic(() => import('./tickets').then(module => module.TicketSales), { loading: sectionLoading }),
+  'ticket-admissions': dynamic(() => import('./tickets').then(module => module.TicketAdmissions), { loading: sectionLoading }),
+  'staff-attendance': dynamic(() => import('@/features/company/staff-work').then(module => module.StaffWorkspace), { loading: sectionLoading }),
+  today: dynamic(() => import('./daily-work').then(module => module.DailyWork), { loading: sectionLoading }),
+  shifts: dynamic(() => import('./register-shifts').then(module => module.RegisterShifts), { loading: sectionLoading }),
 };
 function employeeSections(mode: WorkspaceMode): Section[] {
   const counter: Section[] = [...counterSections, 'table-bookings', 'staff-attendance', 'today', 'shifts'];
