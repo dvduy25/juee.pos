@@ -68,7 +68,7 @@ test('reception can register members while profile changes require management ri
   assert.equal(allows('CASHIER', 'members.write'), false);
 });
 
-test('only management roles sign in and the counter can record shared face attendance', () => {
+test('regular business logins require management roles and the counter can record shared face attendance', () => {
   assert.deepEqual(loginRoles, ['OWNER', 'MANAGER']);
   assert.equal(allows('OWNER', 'staff.manage'), true);
   assert.equal(allows('MANAGER', 'staff.manage'), false);

@@ -88,7 +88,7 @@ async function* exportRows(ownerId: string, scope: ExportScope) {
         ...options, projection: { name: 1, email: 1, registrationPhone: 1, createdAt: 1 },
       });
       yield* db.collection('User').find({ _id: { $ne: owner }, managedByTenantId: { $in: tenantIds } }, {
-        ...options, projection: { name: 1, managedByTenantId: 1, locked: 1, createdAt: 1 },
+        ...options, projection: { name: 1, managedByTenantId: 1, counterUsername: 1, locked: 1, createdAt: 1 },
       });
     }
     yield* collection('User', users());

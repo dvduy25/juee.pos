@@ -175,7 +175,8 @@ function registrationIdentity(form: FormData) {
 }
 
 async function signIn(identifier: string, password: string) {
-  const account = identifier.includes('@') ? { email: identifier } : { phone: identifier };
+  const account = identifier.includes('@') ? { email: identifier } :
+    /^[a-z]/i.test(identifier) ? { username: identifier } : { phone: identifier };
   const session = await api<{ accessToken: string }>('/auth/login', 'POST', { ...account, password });
   setToken(session.accessToken);
 }
@@ -278,8 +279,8 @@ export function CustomerLogin() {
     {error && <p className="error access-feedback" role="alert">{t(error)}</p>}
     <form className="access-form" method="post" onSubmit={submit}>
       <fieldset disabled={busy} aria-busy={busy}>
-        <label className="access-field">{t("Số điện thoại hoặc email")}<input name="identifier" autoComplete="username"
-          autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="09xx xxx xxx" required/></label>
+        <label className="access-field">{t("Số điện thoại, email hoặc tên đăng nhập quầy")}<input name="identifier" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} maxLength={254} placeholder={t("09xx xxx xxx hoặc quay01")} required/></label>
         <PasswordField name="password" label={t("Mật khẩu")}/>
         <div className="access-help">
           <Link href={accountWebsite + '/forgot-password'}>{t("Quên mật khẩu?")}</Link>

@@ -26,6 +26,7 @@ import { activeStaffPayRate, saveStaffPayRate } from '../services/payroll';
 import { profilePayRateInput, type ProfilePayRateInput } from '../validators/staff-pay-rate';
 import { cashierShift, shiftTotals } from '../services/register-shifts';
 import { idempotent } from '../services/sales';
+import { counterAccount, prepareCounter, saveCounter } from '../services/counter-accounts';
 
 type Route = { tenantId: string; branchId: string; id: string };
 const identifier = (value: string) => read(objectId, value);
@@ -157,15 +158,15 @@ export class OperationsController {
     const match = q ? localFilter(q) : undefined;
     const includeActions = accountActions === 'true' && membership.role === 'OWNER';
     const items = await Membership.aggregate<{ _id: Types.ObjectId; role: string; userId?: Types.ObjectId;
-      user?: { name: string; email: string; locked?: boolean; managedByTenantId?: Types.ObjectId } }>([
+      user?: { name: string; email: string; locked?: boolean; managedByTenantId?: Types.ObjectId; counterUsername?: string } }>([
       { $match: { tenantId: scope.tenantId, archivedAt: null, ...(role && { role }),
         ...(branchId ? { $or: [{ branchIds: branchId }, ...(membership.role === 'OWNER' ? [{ role: 'OWNER' }] : [])] } : {}),
         ...(status ? { disabled: status === 'disabled' ? true : { $ne: true } } : {}) } },
       { $lookup: { from: User.collection.name, localField: 'userId', foreignField: '_id',
-        pipeline: [{ $project: { _id: 0, name: 1, email: 1, locked: 1, ...(includeActions && { managedByTenantId: 1 }) } }], as: 'user' } },
+        pipeline: [{ $project: { _id: 0, name: 1, email: 1, locked: 1, ...(includeActions && { managedByTenantId: 1, counterUsername: 1 }) } }], as: 'user' } },
       { $set: { user: { $first: '$user' } } },
       ...(match ? [{ $match: { $or: [{ staffName: match }, { position: match }, { specialty: match },
-        { 'user.name': match }, { 'user.email': match }] } }] : []),
+        { 'user.name': match }, { 'user.email': match }, { 'user.counterUsername': match }] } }] : []),
       ...(membership.role === 'OWNER' ? [] : [{ $set: {
         canEditProfile: { $and: [{ $ne: ['$role', 'MANAGER'] }, { $eq: [{ $ifNull: ['$userId', null] }, null] },
           { $setIsSubset: ['$branchIds', membership.branchIds] }] },
@@ -176,47 +177,54 @@ export class OperationsController {
     if (!includeActions) return items;
     const eligible = await resettableManagers(scope.tenantId, items.flatMap(item => item.role === 'MANAGER' && item.user && !item.user.locked && item.userId ?
       [{ _id: item._id, userId: item.userId, managedByTenantId: item.user.managedByTenantId }] : []));
-    return items.map(({ user, ...item }) => ({ ...item, ...(user && { user: { name: user.name, email: user.email, locked: user.locked } }),
+    return items.map(({ user, ...item }) => ({ ...item, ...(user && { user: { name: user.name, email: user.email, locked: user.locked,
+      counterUsername: user.counterUsername } }),
       canResetPassword: eligible.has(String(item._id)) }));
   }
 
   @Post('staff')
   @UseInterceptors(FileFieldsInterceptor(staffUploadFields, staffUploadOptions))
   async addStaff(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @UploadedFiles() files?: StaffFiles) {
-    const { email, role, branchIds, account, citizenId, payRate, ...profile } = read(staffProfile.extend({
+    const { email, role, branchIds, account, citizenId, payRate, counterAccount: counter, ...profile } = read(staffProfile.extend({
+      counterAccount: counterAccount.optional(),
       email: accountEmail.optional(), role: staffRoles, branchIds: assignments, account: staffAccount.optional(), citizenId: citizenIdInput.optional(),
     }).strict(), staffBody(req, body));
-    if (payRate) verifyOrigin(req);
+    if (payRate || counter) verifyOrigin(req);
+    if (counter && role === 'MANAGER') throw new BadRequestException('Tài khoản quản lý và tài khoản quầy phải tách riêng.');
     if (role === 'MANAGER' ? !email : (!!email || !!account || !profile.staffName)) {
       throw new BadRequestException(role === 'MANAGER' ? 'Hãy nhập email đăng nhập của quản lý.' :
-        'Hãy nhập họ tên nhân viên. Chỉ quản lý được cấp tài khoản đăng nhập.');
+        'Hãy nhập họ tên nhân viên. Chỉ quản lý được cấp tài khoản bằng email.');
     }
-    const accountChange = role === 'MANAGER' || !!account || !!email;
+    const accountChange = role === 'MANAGER' || !!account || !!email || !!counter;
     if (accountChange) await access(req, route.tenantId, route.branchId, 'staff.manage');
     if (!citizenId) throw new BadRequestException('Hãy nhập số CCCD của nhân viên.');
     const images = readStaffImages(files);
     const avatar = images.avatar;
     if (!avatar) throw new BadRequestException('Hãy chọn ảnh đại diện của nhân viên.');
     const prepared = await prepareAccount(email, account);
+    const counterChange = await prepareCounter(counter);
     const member = await transaction(async session => {
       const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'staff.profiles', session);
       requireStaffProfileRights(membership, branchIds, accountChange);
       if (await Branch.countDocuments({ tenantId: scope.tenantId, _id: { $in: branchIds } }).session(session) !== branchIds.length) throw new ForbiddenException();
-      const userId = email ? await linkedAccount(email, prepared, scope.tenantId, session) : undefined;
+      const userId = counterChange ? await saveCounter(scope.tenantId, {}, profile.staffName, branchIds, counterChange, session)
+        : email ? await linkedAccount(email, prepared, scope.tenantId, session) : undefined;
       const previous = userId ? await Membership.findOne({ tenantId: scope.tenantId, userId }).session(session) : null;
       if (previous && !previous.archivedAt) {
         throw new ConflictException('Tài khoản đã có hồ sơ trong doanh nghiệp. Hãy sửa hồ sơ đó.');
       }
       const item = previous ?? new Membership({ tenantId: scope.tenantId, userId });
       item.set({ staffName: undefined, phone: undefined, position: undefined, specialty: undefined, certifications: undefined, scheduleType: undefined,
-        ...profile, role, branchIds: branchIds.map(mongoId), archivedAt: undefined, disabled: false, staffAvatarVersion: avatar.version });
+        ...profile, role, branchIds: branchIds.map(mongoId), counterBranchId: counterChange?.branchId,
+        archivedAt: undefined, disabled: false, staffAvatarVersion: avatar.version });
       await item.save({ session });
       await saveStaffIdentity(scope, item._id, { ...images, citizenId }, session);
       if (payRate) await saveProfilePayRate(req, route.tenantId, item._id, branchIds, payRate, session);
-      await logChange(scope, actorId, 'STAFF_ADD', item._id, session, { role, branchIds, createdAccount: !!prepared });
+      await logChange(scope, actorId, 'STAFF_ADD', item._id, session, { role, branchIds, createdAccount: !!prepared, counterBranchId: counterChange?.branchId });
       return item.toObject();
     }).catch(error => {
-      if (isDuplicate(error)) throw new ConflictException('Tài khoản đã được cấp quyền hoặc dữ liệu vừa thay đổi. Hãy tải lại danh sách.');
+      if (isDuplicate(error)) throw new ConflictException(counter ? 'Tên đăng nhập quầy đã được sử dụng.' :
+        'Tài khoản đã được cấp quyền hoặc dữ liệu vừa thay đổi. Hãy tải lại danh sách.');
       throw error;
     });
     return accountResult(member, prepared);
@@ -227,20 +235,28 @@ export class OperationsController {
   async updateStaff(@Req() req: Request, @Param() route: Route, @Body() body: unknown, @UploadedFiles() files?: StaffFiles) {
     const id = identifier(route.id);
     const images = readStaffImages(files);
-    const { email, account, citizenId, removeDocumentIds, payRate, ...input } = read(staffProfile.extend({ role: staffRoles.optional(), branchIds: assignments.optional(),
+    const { email, account, citizenId, removeDocumentIds, payRate, counterAccount: counter, ...input } = read(staffProfile.extend({ role: staffRoles.optional(), branchIds: assignments.optional(),
+      counterAccount: counterAccount.nullable().optional(),
       disabled: z.boolean().optional(), email: accountEmail.optional(), account: staffAccount.optional(), citizenId: citizenIdInput.optional(),
       removeDocumentIds: z.array(objectId).max(8).optional() })
       .strict().refine(value => !!images.avatar || images.documents.length > 0 || Object.keys(value).length > 0), staffBody(req, body));
-    if (payRate) verifyOrigin(req);
+    if (payRate || counter !== undefined) verifyOrigin(req);
     if (account && !email) throw new BadRequestException('Hãy nhập email đăng nhập.');
-    if (account) await access(req, route.tenantId, route.branchId, 'staff.manage');
+    if (account || counter !== undefined) await access(req, route.tenantId, route.branchId, 'staff.manage');
     const prepared = await prepareAccount(email, account);
+    const counterChange = await prepareCounter(counter);
     const updated = await transaction(async session => {
       const { scope, actorId, membership } = await access(req, route.tenantId, route.branchId, 'staff.profiles', session);
       const filter = { tenantId: scope.tenantId, _id: id, archivedAt: null, role: { $ne: 'OWNER' as const } };
       const member = found(await Membership.findOne(filter).session(session).lean());
       const role = input.role ?? member.role;
-      requireStaffProfileRights(membership, input.branchIds ?? [], role === 'MANAGER' || !!email || !!account, member);
+      requireStaffProfileRights(membership, input.branchIds ?? [], role === 'MANAGER' || !!email || !!account || counter !== undefined, member);
+      if ((member.counterBranchId || counter !== undefined) && (role === 'MANAGER' || member.role === 'MANAGER' || email || account)) {
+        throw new BadRequestException('Hãy thu hồi tài khoản quầy trước khi cấp quyền quản lý.');
+      }
+      if (member.counterBranchId && counterChange === undefined && input.branchIds && !input.branchIds.includes(String(member.counterBranchId))) {
+        throw new BadRequestException('Hãy đổi quầy đăng nhập hoặc thu hồi tài khoản quầy trước khi bỏ chi nhánh.');
+      }
       if (role === 'MANAGER' && member.role !== 'MANAGER') {
         if (!citizenId && !await StaffIdentity.exists({ tenantId: scope.tenantId, membershipId: member._id, citizenId: { $type: 'string' } }).session(session)) {
           throw new BadRequestException('Hãy bổ sung số CCCD trước khi cấp quyền quản lý.');
@@ -259,6 +275,9 @@ export class OperationsController {
       }
       if (input.branchIds && await Branch.countDocuments({ tenantId: scope.tenantId, _id: { $in: input.branchIds } }).session(session) !== input.branchIds.length) throw new ForbiddenException();
       const branchIds = input.branchIds;
+      const counterId = counterChange !== undefined ? await saveCounter(scope.tenantId, member,
+        input.staffName === undefined ? member.staffName : input.staffName, branchIds ?? member.branchIds, counterChange, session) : undefined;
+      if (input.disabled && member.counterBranchId && member.userId) await UserSession.deleteMany({ userId: member.userId }, { session });
       const removedBranches = branchIds && member.branchIds.some(branchId => !branchIds.includes(String(branchId)));
       if (input.disabled || removedBranches) {
         await removeFutureShifts(scope.tenantId, member._id, session, input.disabled ? undefined : branchIds);
@@ -275,12 +294,16 @@ export class OperationsController {
       }
       await saveStaffIdentity(scope, member._id, { ...images, citizenId, removeDocumentIds }, session);
       const updated = found(await Membership.findOneAndUpdate(filter, { $set: { ...input, ...(email && { userId }),
-        ...(images.avatar && { staffAvatarVersion: images.avatar.version }) } }, { session, returnDocument: 'after', runValidators: true }).lean());
+        ...(counterChange && { userId: counterId, counterBranchId: counterChange.branchId }),
+        ...(images.avatar && { staffAvatarVersion: images.avatar.version }) },
+        ...(counterChange === null && { $unset: { counterBranchId: 1, userId: 1 } }) },
+        { session, returnDocument: 'after', runValidators: true }).lean());
       if (payRate) await saveProfilePayRate(req, route.tenantId, updated._id, updated.branchIds, payRate, session);
-      await logChange(scope, actorId, 'STAFF_UPDATE', updated._id, session, { ...input, createdAccount: !!prepared });
+      await logChange(scope, actorId, 'STAFF_UPDATE', updated._id, session, { ...input, createdAccount: !!prepared,
+        ...(counter !== undefined && { counterAccess: counter ? 'SAVED' : 'REVOKED', counterBranchId: counter?.branchId }) });
       return updated;
     }).catch(error => {
-      if (isDuplicate(error)) throw new ConflictException('Tài khoản vừa được liên kết với hồ sơ khác.');
+      if (isDuplicate(error)) throw new ConflictException(counter ? 'Tên đăng nhập quầy đã được sử dụng.' : 'Tài khoản vừa được liên kết với hồ sơ khác.');
       throw error;
     });
     return accountResult(updated, prepared);
@@ -365,6 +388,7 @@ export class OperationsController {
         .session(session), 'Không tìm thấy nhân viên.');
       requireStaffProfileRights(membership, [], false, member);
       await removeFutureShifts(scope.tenantId, member._id, session);
+      if (member.counterBranchId && member.userId) await saveCounter(scope.tenantId, member, member.staffName, member.branchIds, null, session);
       await StaffClockCredential.deleteMany({ tenantId: scope.tenantId, membershipId: member._id }).session(session);
       if (member.role === 'COACH') await releaseFutureClasses(scope.tenantId, member._id, session);
       member.set({ disabled: true, archivedAt: new Date() });

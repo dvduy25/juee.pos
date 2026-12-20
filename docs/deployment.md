@@ -121,6 +121,23 @@ Tạo khóa một lần bằng `node -e "console.log(require('node:crypto').rand
 
 Có thể giữ khóa và cấu hình sao lưu riêng trong tệp cục bộ `.env.database-backup`. Trên máy có quyền kết nối MongoDB, chạy `npm run db:backup`. Giữ tệp `.juee-backup` và khóa ở các nơi riêng có thể truy cập khi máy chủ gặp sự cố.
 
+### Lịch sao lưu trên Mac
+
+- Cài Node.js 22.12 trở lên và các thư viện dự án. Giới hạn quyền đọc `.env.database-backup` bằng `chmod 600 .env.database-backup`. Cất thêm khóa giải mã trong két mật khẩu riêng, tách khỏi Mac và kho chứa tệp. Nếu mất khóa, tất cả tệp dùng khóa đó sẽ không thể khôi phục.
+- Chạy `npm run db:schedule -- enable` bằng người dùng đăng nhập trên Mac. LaunchAgent `vn.juee.pos.database-backup` kiểm tra khi đăng nhập và mỗi 15 phút. Khi bản gần nhất đã đủ 6 giờ hoặc chưa có tệp, chương trình đọc MongoDB, nén, mã hóa và kiểm tra trước khi hoàn tất. Nếu Mac ngủ, tắt, đăng xuất hoặc mất mạng, bản sao có thể cũ hơn 6 giờ. Lịch thử lại khi máy hoạt động và có mạng.
+- Tệp tự động nằm trong `~/Library/Application Support/JUEE POS Backups` (quyền thư mục 700), có thể đổi bằng `BACKUP_SCHEDULE_DIR`. Thư mục này độc lập với `BACKUP_DIR` của lệnh thủ công. Giữ nguyên đường dẫn dự án và Node. Nếu chuyển thư mục, tắt lịch trước và bật lại từ chỗ mới.
+- Chạy `npm run db:schedule -- status` để xem giờ UTC trong `savedAt`, tên tệp, dung lượng và trạng thái lần chạy gần nhất. `fresh: false` báo bản sao đã quá 7 giờ hoặc lỗi thời gian. Xem `error.log` và kiểm tra LaunchAgent nếu `checkedAt` ngừng thay đổi khi máy vẫn đang hoạt động. Dùng `now` để tạo ngay, `tick` để kiểm tra đến hạn và gửi lại, `disable` để tắt lịch. Chạy `npm run db:verify -- "/đường dẫn/tệp.juee-backup"` để kiểm tra khóa và tính toàn vẹn mà không ghi dữ liệu đã giải mã.
+- Chương trình giữ các tệp cũ. Theo dõi dung lượng đĩa, chi phí lưu trữ và kiểm tra khôi phục định kỳ. Ước lượng dung lượng mỗi tháng bằng kích thước một bản nhân với 120. Sao lưu MongoDB phục vụ phục hồi sau sự cố, độc lập với đồng bộ giao dịch và sao lưu của từng cửa hàng trong ứng dụng.
+
+### Kho riêng có khóa chống xóa
+
+Trạng thái `remote: unconfigured` nghĩa là chỉ có tệp trên Mac. Muốn có bản độc lập với máy, cần kho và quyền truy cập riêng. Việc tạo tài nguyên AWS có thể phát sinh phí. Mẫu [CloudFormation](./backup-storage.json) tạo S3 riêng tư, bật phiên bản và [Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) ở chế độ **Compliance 30 ngày**. Mỗi phiên bản được bảo vệ không thể bị xóa hoặc rút ngắn thời hạn trong khoảng này, kể cả bởi tài khoản gốc. Hết 30 ngày tệp vẫn được giữ. Mẫu giữ nguyên kho khi xóa stack.
+
+1. Sau khi duyệt chi phí và thời hạn, dùng tài khoản AWS tách biệt với máy chủ web, bật MFA, tạo stack từ mẫu và xác nhận quyền tạo chính sách IAM. Kho không cấp quyền công khai. Chỉ gắn `UploaderPolicyArn` cho danh tính riêng của tác vụ sao lưu. Chính sách cho phép tải lên và kiểm tra khóa, không cấp quyền đọc nội dung hay xóa. Dùng danh tính riêng có quyền đọc phiên bản khi khôi phục. Xem [quyền S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html).
+2. Cài AWS CLI v2 có hỗ trợ [put-object và điều kiện ghi](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-object.html). Cấu hình hồ sơ AWS trên Mac dùng được trong tác vụ nền. Kiểm tra thời hạn đăng nhập. Tránh đặt thông tin xác thực trong mã, LaunchAgent hoặc trên Render.
+3. Trong `.env.database-backup` đặt `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_OWNER` lần lượt theo các đầu ra Bucket, Region, Owner của stack. Đặt `BACKUP_S3_PROFILE` bằng tên hồ sơ AWS dành riêng cho tác vụ. Chỉ bật khi đã đồng ý gửi cả những bản tự động trước đây trong thư mục này tới kho.
+4. Chạy `npm run db:schedule -- tick` rồi `npm run db:schedule -- status`. Mỗi lượt xử lý tối đa 4 tệp chưa xác nhận, ưu tiên bản mới nhất. Chương trình kiểm tra tệp, mã chủ kho, SHA-256, mã phiên bản và thời hạn khóa thực tế trước khi ghi biên nhận `.s3.json`. `locked` và `lockedUntil` cho biết đã xác nhận khóa của phiên bản mới nhất tại lần tải lên. Kiểm tra kho trực tiếp khi diễn tập khôi phục. Với `pending` hoặc `error`, kiểm tra hồ sơ, quyền và kết nối. Nếu mất biên nhận sau khi tải, đối chiếu phiên bản trên S3 trước khi thử lại. Tác vụ từ chối ghi đè tệp cùng tên.
+
 ### Khôi phục thử
 
 1. Tải tệp từ kho riêng. Đặt `BACKUP_ENCRYPTION_KEY` bằng khóa đã tạo tệp, `BACKUP_RESTORE_URI` bằng kết nối của môi trường kiểm tra và `BACKUP_RESTORE_DB` bằng tên database trống khác tên nguồn.

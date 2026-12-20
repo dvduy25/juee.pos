@@ -41,8 +41,9 @@ export function WorkModeControl({ staffMode, tenantId, branchId, description, ha
     }
   }
 
-  return <><button className="desk-icon work-mode-toggle" type="button" onClick={() => { setError(''); dialog.current?.showModal(); }}>
-    {staffMode ? <UserRound size={17}/> : <LockKeyhole size={17}/>} {staffMode ? t("Nhân viên") : t("Quản lý")}
+  return <><button className="desk-icon work-mode-toggle" type="button" title={staffMode ? t("Nhân viên") : t("Quản lý")}
+    onClick={() => { setError(''); dialog.current?.showModal(); }}>
+    {staffMode ? <UserRound size={17}/> : <LockKeyhole size={17}/>} <span>{staffMode ? t("Nhân viên") : t("Quản lý")}</span>
   </button><dialog ref={dialog} className="card work-mode-dialog" aria-labelledby="work-mode-title" onCancel={event => {
     if (pending) event.preventDefault();
   }}>

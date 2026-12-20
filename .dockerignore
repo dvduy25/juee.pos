@@ -8,6 +8,9 @@
 **/*.tsbuildinfo
 **/.DS_Store
 .mongo-data
+.database-backups
+**/*.juee-backup*
+android/signing
 generated_images
 frontend/public/gioi-thieu
 frontend/public/face-models

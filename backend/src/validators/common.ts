@@ -15,6 +15,8 @@ export const accountPhone = z.string({ error: issue => issue.input === undefined
   .refine(value => /^\+[1-9]\d{7,14}$/.test(value) && (!value.startsWith('+84') || vietnamesePhone.test(value)),
     'Số điện thoại không hợp lệ. Dùng dạng 09xxxxxxxx hoặc số có mã quốc gia.');
 export const accountPassword = z.string().min(12).max(128);
+export const counterUsername = z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9._-]{2,39}$/,
+  'Tên đăng nhập quầy cần 3–40 ký tự, bắt đầu bằng chữ cái không dấu.');
 export const vnd = z.number().int().min(0).max(1_000_000_000_000);
 
 export function read<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {

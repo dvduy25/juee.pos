@@ -4,6 +4,7 @@ import { api } from './api-client';
 
 export type BranchSelection = { tenantId: string; branchId: string };
 export type WorkspaceUser = {
+  counterOnly?: boolean;
   id: string; name: string; email?: string; phone?: string; hasPassword?: boolean; staffMode?: BranchSelection; selectedBranch?: BranchSelection;
 };
 

@@ -86,9 +86,9 @@ export async function requireSharedCatalog(tenantId: Types.ObjectId, membership:
   }
 }
 
-async function branchAccess(userId: string, scope: Scope, permission: Permission, session?: ClientSession, staffMode = false) {
-  const { membership, tenant } = await tenantMembership(userId, scope.tenantId, session);
-  if (staffMode && !canManageBranches(membership.role, membership.branchIds.map(String), String(scope.branchId))) throw new ForbiddenException();
+async function branchAccess(userId: string, scope: Scope, permission: Permission, session?: ClientSession, staffMode = false, counterOnly = false) {
+  const { membership, tenant } = await tenantMembership(userId, scope.tenantId, session, counterOnly ? scope.branchId : undefined);
+  if (staffMode && !counterOnly && !canManageBranches(membership.role, membership.branchIds.map(String), String(scope.branchId))) throw new ForbiddenException();
   const role = staffMode ? 'CASHIER' : membership.role;
   if (!allows(role, permission)) throw new ForbiddenException();
   if (!hasBranchAccess(membership.role, membership.branchIds, scope.branchId, (id, branch) => id.equals(branch))) throw new ForbiddenException();
@@ -105,12 +105,12 @@ async function branchAccess(userId: string, scope: Scope, permission: Permission
 }
 
 export async function access(req: Request, rawTenant: string, rawBranch: string, permission: Permission, session?: ClientSession) {
-  const { userId, staffMode } = await authenticate(req, { session });
+  const { userId, staffMode, counterOnly } = await authenticate(req, { session });
   const scope = { tenantId: mongoId(read(objectId, rawTenant)), branchId: mongoId(read(objectId, rawBranch)) };
   if (staffMode && (!staffPermissions.has(permission) || !staffMode.tenantId.equals(scope.tenantId) || !staffMode.branchId.equals(scope.branchId))) {
     throw new ForbiddenException('Thao tác vượt quá quyền của chế độ Nhân viên tại chi nhánh đã chọn.');
   }
-  return { scope, actorId: userId, ...await branchAccess(userId, scope, permission, session, !!staffMode) };
+  return { scope, actorId: userId, ...await branchAccess(userId, scope, permission, session, !!staffMode, counterOnly) };
 }
 
 export function assertRestaurantMode(mode: BranchMode) {

@@ -51,8 +51,8 @@ main.booking-page--table {
 
 .table-booking-venue h1 {
   margin-block: 2px 4px;
-  font: 400 clamp(44px, 6vw, 82px)/.98 Georgia, 'Times New Roman', serif;
-  letter-spacing: -.06em;
+  font: 400 clamp(44px, 6vw, 82px)/1.2 Georgia, 'Times New Roman', serif;
+  letter-spacing: -.035em;
 }
 
 .table-booking-venue-copy > span {

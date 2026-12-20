@@ -81,12 +81,18 @@ export async function authenticateToken(token?: string, options: AuthOptions = {
     : await UserSession.findOne(filter).lean();
   if (!session) throw new UnauthorizedException();
   if (options.management && session.staffMode) throw new ForbiddenException('Hãy chuyển về chế độ Quản lý để thực hiện thao tác này.');
-  const user = await User.findOne({ _id: session.userId, locked: { $ne: true } }).session(options.session ?? null).select('email name registrationPhone').lean();
+  const user = await User.findOne({ _id: session.userId, locked: { $ne: true } }).session(options.session ?? null)
+    .select('email name registrationPhone +counterUsername +managedByTenantId').lean();
   if (!user) throw new UnauthorizedException();
+  const counterOnly = !!user.counterUsername;
+  if (counterOnly && (surface !== 'customer' || !session.staffMode || !user.managedByTenantId?.equals(session.staffMode.tenantId))) {
+    throw new UnauthorizedException();
+  }
   const grant = !session.staffMode && await PlatformGrant.findOne({ userId: user._id }).session(options.session ?? null).select('permissions').lean();
   if (surface === 'admin' ? !canAdmin(session.mfa, grant ? grant.permissions : [], 'platform.read') : grant) throw new UnauthorizedException();
-  return { ...session, id: session._id.toString(), userId: session.userId.toString(),
-    user: { ...user, id: user._id.toString(), platformGrant: grant || null } };
+  return { ...session, counterOnly, id: session._id.toString(), userId: session.userId.toString(),
+    user: { _id: user._id, id: user._id.toString(), name: user.name, email: user.email, registrationPhone: user.registrationPhone,
+      platformGrant: grant || null } };
 }
 
 export async function platformActor(req: Request, permission: string) {

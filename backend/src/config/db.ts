@@ -1,5 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
-import { User, accountEmailIndex, registrationIdIndex, registrationPhoneIndex } from '../models';
+import { User, accountEmailIndex, counterUsernameIndex, registrationIdIndex, registrationPhoneIndex } from '../models';
 import { isDuplicate } from '../utils/db';
 import { accountPhone } from '../validators/common';
 
@@ -69,6 +69,7 @@ export async function ensureRegistrationPhones() {
 }
 
 export async function ensureAccountIdentityIndexes() {
+  await User.collection.createIndex({ counterUsername: 1 }, counterUsernameIndex);
   await User.collection.createIndex({ registrationIdDigest: 1 }, registrationIdIndex);
   await User.collection.createIndex({ email: 1 }, accountEmailIndex);
   const indexes = await User.collection.listIndexes().toArray();

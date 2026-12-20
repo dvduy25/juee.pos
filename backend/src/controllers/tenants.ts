@@ -8,7 +8,7 @@ import { found, isDuplicate, mongoId } from '../utils/db';
 import { label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
 import { Branch, HotelBooking, Membership, Plan, SaaSInvoice, Subscription, SystemNotification, TableSession, Tenant, UserSession, branchModes, loginRoles, tableBranchModes } from '../models';
-import { businessAccessStatus, requireBusinessAvailable, tenantMembership } from '../services/tenants';
+import { businessAccessStatus, counterAssignment, requireBusinessAvailable, tenantMembership } from '../services/tenants';
 import { revisions } from '../services/plans';
 import { freePlanCode, freeRevision } from '../services/service-plan-catalog';
 import { canManageBranches } from '../middleware/policy';
@@ -43,8 +43,9 @@ async function freePlanRevision(session: ClientSession) {
 export class TenantsController {
   @Get()
   async list(@Req() req: Request) {
-    const { userId, staffMode } = await authenticate(req);
-    const memberships = await Membership.find({ userId, role: { $in: loginRoles }, disabled: { $ne: true }, archivedAt: null,
+    const { userId, staffMode, counterOnly } = await authenticate(req);
+    const memberships = await Membership.find({ userId, disabled: { $ne: true }, archivedAt: null,
+      ...(counterOnly && staffMode ? counterAssignment(staffMode.branchId) : { role: { $in: loginRoles } }),
       ...(staffMode ? { tenantId: staffMode.tenantId } : {}) }).lean();
     const ids = memberships.map(item => item.tenantId);
     const [tenants, subscriptions, branches] = await Promise.all([
@@ -153,11 +154,11 @@ export class TenantsController {
 
   @Get(':id/branches')
   async branches(@Req() req: Request, @Param('id') rawId: string) {
-    const { userId, staffMode } = await authenticate(req);
+    const { userId, staffMode, counterOnly } = await authenticate(req);
     const tenantId = read(objectId, rawId);
     if (staffMode && String(staffMode.tenantId) !== tenantId) throw new ForbiddenException();
-    const { membership } = await tenantMembership(userId, tenantId);
-    if (staffMode && !canManageBranches(membership.role, membership.branchIds.map(String), String(staffMode.branchId))) throw new ForbiddenException();
+    const { membership } = await tenantMembership(userId, tenantId, undefined, counterOnly ? staffMode?.branchId : undefined);
+    if (staffMode && !counterOnly && !canManageBranches(membership.role, membership.branchIds.map(String), String(staffMode.branchId))) throw new ForbiddenException();
     const scope = staffMode ? { _id: staffMode.branchId } : membership.role === 'OWNER' ? {} : { _id: { $in: membership.branchIds } };
     return Branch.find({ tenantId, ...scope })
       .sort('createdAt _id').select(staffMode ? 'name tenantId mode createdAt' : branchFields).lean();

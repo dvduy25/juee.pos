@@ -12,6 +12,7 @@ dist/
 /.database-backups/
 *.juee-backup
 *.juee-backup.partial
+*.juee-backup.s3.json
 
 /frontend/public/gioi-thieu/
 /frontend/public/juee-site/

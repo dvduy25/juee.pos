@@ -2185,7 +2185,7 @@ test('JUEE POS API against an isolated MongoDB replica set', { timeout: 150000 }
     assert.equal(rejected.requestedPlanVersionId, undefined);
     assert.equal(rejected.rejectedRequest?.reason, 'Chưa thấy khoản thanh toán');
     const retried = await Subscription.findByIdAndUpdate(pending.id, { $set: { requestedPlanVersionId: legacyVersion._id,
-      requestedAt: new Date(), requestId: randomUUID() }, $unset: { rejectedRequest: 1 } }, { new: true }).orFail();
+      requestedAt: new Date(), requestId: randomUUID() }, $unset: { rejectedRequest: 1 } }, { returnDocument: 'after' }).orFail();
     const activation = { planVersionId: retried.requestedPlanVersionId, requestId: retried.requestId, reference: `SUB-${run}`, reason: 'Đã đối chiếu giao dịch' };
     assert.equal((await request(`/platform/subscriptions/${pending.id}/activate-request`, 'POST', { ...activation, requestId: pending.requestId }, admin)).status, 409);
     assert.equal((await request(`/platform/subscriptions/${pending.id}/activate-request`, 'POST', activation, admin)).status, 201);

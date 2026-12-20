@@ -4,7 +4,7 @@ import { appendFile, link, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip, createGunzip } from 'node:zlib';
 import mongoose from 'mongoose';
@@ -97,6 +97,7 @@ async function backup(key) {
     await writeFile(partial, Buffer.concat([signature, nonce]), { flag: 'wx', mode: 0o600 });
     await pipeline(Readable.from(snapshot(client, database)), createGzip(), cipher, createWriteStream(partial, { flags: 'a' }));
     await appendFile(partial, cipher.getAuthTag());
+    if (!desktopBackup) await decrypt(partial, undefined, key);
     await link(partial, join(destination, filename));
     console.log(`Đã tạo bản sao mã hóa ${filename}`);
   } finally {
@@ -120,7 +121,8 @@ async function decrypt(archive, target, key) {
     decipher.setAuthTag(tag);
     try {
       await pipeline(file.createReadStream({ start: dataOffset, end: size - tagBytes - 1, autoClose: false }),
-        decipher, createWriteStream(target, { flags: 'wx', mode: 0o600 }));
+        decipher, target ? createWriteStream(target, { flags: 'wx', mode: 0o600 })
+          : new Writable({ write(_chunk, _encoding, done) { done(); } }));
     } catch {
       throw new BackupError('Không giải mã được tệp. Hãy kiểm tra khóa và tải lại bản sao.');
     }
@@ -203,7 +205,10 @@ try {
   const [command, archive] = process.argv.slice(2);
   if (command === 'backup') await backup(encryptionKey());
   else if (command === 'restore') await restore(archive, encryptionKey());
-  else throw new BackupError('Dùng lệnh backup hoặc restore.');
+  else if (command === 'verify' && archive) {
+    await decrypt(archive, undefined, encryptionKey());
+    console.log('Khóa và tính toàn vẹn của bản sao hợp lệ.');
+  } else throw new BackupError('Dùng lệnh backup, verify hoặc restore.');
 } catch (error) {
   console.error(error instanceof BackupError ? error.message : 'Tác vụ cơ sở dữ liệu thất bại. Kiểm tra kết nối, quyền và dung lượng lưu trữ.');
   process.exitCode = 1;

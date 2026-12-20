@@ -21,7 +21,7 @@ export async function syncServicePlans() {
     const current = await Plan.findOne({ code: freePlanCode }).session(session).lean();
     if ((current?.catalogRevision ?? 0) >= catalogRevision) return;
     const plan = await Plan.findOneAndUpdate({ code: freePlanCode }, { $set: freePlan },
-      { upsert: true, new: true, session }).orFail();
+      { upsert: true, returnDocument: 'after', session }).orFail();
     const [latest] = await revisions(plan._id, session);
     await PlanVersion.insertOne({ ...freeRevision, planId: plan._id, version: (latest?.version ?? 0) + 1 }, { session });
     await Plan.updateMany({ code: { $ne: freePlanCode }, published: true }, { $set: { published: false } }, { session });

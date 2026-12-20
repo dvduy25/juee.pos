@@ -16,11 +16,12 @@ import { readStaffPayRate, StaffPayRateFields, type StaffPayRate } from './staff
 
 export const staffScheduleLabels = { FIXED: 'Ca cố định', FLEXIBLE: 'Ca không cố định' } as const;
 export type Employee = { id: string; role: string; branchIds: string[]; disabled?: boolean; scheduleType?: keyof typeof staffScheduleLabels;
+  counterBranchId?: string;
   canResetPassword?: boolean;
   canEditProfile?: boolean;
   staffAvatarVersion?: string;
   staffName?: string | null; phone?: string | null; position?: string | null; specialty?: string | null; certifications?: string | null;
-  user?: { name: string; email?: string; locked: boolean } };
+  user?: { name: string; email?: string; locked: boolean; counterUsername?: string } };
 export const employeeName = (item: Employee) => item.staffName ?? item.user?.name ?? 'Nhân viên';
 
 export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
@@ -39,7 +40,7 @@ export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
   const [notice, setNotice] = useState('');
   const params = new URLSearchParams({ page: String(page), ...(search.trim() ? { q: search.trim() } : {}),
     ...(scope ? { branch: scope } : {}), ...(status ? { status } : {}), ...(coaches ? { role: 'COACH' } : {}),
-    ...(owner && !coaches ? { accountActions: 'true' } : {}) });
+    ...(owner ? { accountActions: 'true' } : {}) });
   const employees = useData<Employee[]>(`/staff?${params}`);
   return <Panel title={coaches ? t("Danh sách huấn luyện viên") : t("Danh sách nhân viên")} action={canEdit && <div className="actions">
     {!coaches && <OwnStaffPortrait/>}
@@ -64,6 +65,7 @@ export function StaffDirectory({ coaches = false }: { coaches?: boolean }) {
         <strong>{employeeName(item)}</strong><small>{[(item.role === 'OWNER' || item.role === 'MANAGER') && item.user?.email &&
           maskAccountEmail(item.user.email), item.phone].filter(Boolean).join(' · ')}</small>
         {item.position && <small>{item.position}</small>}
+        {item.user?.counterUsername && <small>{t('Tài khoản quầy')} · {item.user.counterUsername} · {branches.find(b => b.id === item.counterBranchId)?.name}</small>}
         <small>{item.role === 'OWNER' ? t("Tất cả chi nhánh") :
           branches.filter(branch => item.branchIds.includes(branch.id)).map(branch => branch.name).join(', ')}</small>
         {item.role === 'COACH' && [item.specialty, item.certifications].filter(Boolean).map((entry, index) => <small key={index}>{entry}</small>)}
@@ -111,6 +113,9 @@ function StaffForm({ employee, initialRole, close, saved }: {
   const action = useAction();
   const [createAccount, setCreateAccount] = useState(true);
   const [role, setRole] = useState(employee?.role ?? initialRole);
+  const [counterEnabled, setCounterEnabled] = useState(!!employee?.counterBranchId);
+  const canIssueCounter = actorRole === 'OWNER' && role !== 'MANAGER' && (!employee?.user || !!employee.counterBranchId) &&
+    process.env.NEXT_PUBLIC_JUEE_LOCAL_DESKTOP !== 'true';
   const [notice, setNotice] = useState('');
   const [avatar, setAvatar] = useState<File>();
   const [assigned, setAssigned] = useState(employee?.branchIds ?? [branch.id]);
@@ -153,10 +158,20 @@ function StaffForm({ employee, initialRole, close, saved }: {
         position: value(form, 'position') || null, specialty: value(form, 'specialty') || null, certifications: value(form, 'certifications') || null };
       const credentials = needsAccount ? { email: value(form, 'email'), ...(createAccount &&
         { account: { name: staffName, password: String(form.get('password') ?? '') } }) } : {};
+      const username = value(form, 'counterUsername').toLowerCase();
+      const counterBranch = value(form, 'counterBranch');
+      const counterPassword = String(form.get('counterPassword') ?? '');
+      if (counterPassword !== String(form.get('counterConfirm') ?? '')) {
+        setNotice('Hai mật khẩu chưa khớp.'); return;
+      }
+      const counterChanged = username !== employee?.user?.counterUsername || counterBranch !== employee?.counterBranchId ||
+        !!counterPassword || staffName !== employee?.staffName;
+      const counterAccount = !canIssueCounter ? undefined : !counterEnabled ? (employee?.counterBranchId ? null : undefined) :
+        counterChanged ? { username, branchId: counterBranch, password: counterPassword || undefined } : undefined;
       const path = employee ? `/staff/${employee.id}` : '/staff';
       const citizenId = value(form, 'citizenId');
       const body = new FormData();
-      body.set('profile', JSON.stringify({ ...profile, ...credentials,
+      body.set('profile', JSON.stringify({ ...profile, ...credentials, counterAccount,
         ...(payRate && { payRate }),
         ...(citizenId && { citizenId }),
         ...(employee && { disabled: form.has('disabled'), removeDocumentIds: removals }),
@@ -171,7 +186,9 @@ function StaffForm({ employee, initialRole, close, saved }: {
           void client.invalidateQueries({ queryKey: ['business', `/tenants/${tenantId}/branches/${payRate.branchId}`] });
         }
         const message = employee ? t("Đã lưu hồ sơ nhân viên.") : t("Đã thêm nhân viên.");
-        saved(result.verificationRequired ? `${message} Quản lý cần xác minh email trước khi đăng nhập.` : message);
+        saved(counterAccount === null ? t('Đã thu hồi quyền đăng nhập quầy.') :
+          counterAccount ? t('Đã lưu hồ sơ và tài khoản quầy {0}.', username) :
+          result.verificationRequired ? `${message} Quản lý cần xác minh email trước khi đăng nhập.` : message);
       });
     })}>
       {needsAccount && <label>{t("Email đăng nhập")}<input name="email" type="email" maxLength={254} required/></label>}
@@ -182,7 +199,7 @@ function StaffForm({ employee, initialRole, close, saved }: {
       {needsAccount && createAccount && <label>{t("Mật khẩu đăng nhập")}<input name="password" type="password"
         autoComplete="new-password" minLength={12} maxLength={128} required/><small>{t("Từ 12 ký tự.")}</small></label>}
       <div className="columns"><label>{t("Vai trò")}<select name="role" value={role} onChange={event => setRole(event.target.value)}>
-        {Object.entries(roleNames).filter(([key]) => key !== 'OWNER' && (key !== 'MANAGER' || actorRole === 'OWNER'))
+        {Object.entries(roleNames).filter(([key]) => key !== 'OWNER' && (key !== 'MANAGER' || (actorRole === 'OWNER' && !employee?.counterBranchId)))
           .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label><label>{t("Chức vụ")}<input name="position" maxLength={120} defaultValue={employee?.position ?? ''} placeholder={t("Ví dụ: Trưởng ca")}/></label></div>
       <label>{t('Kiểu lịch làm việc')}<select name="scheduleType" required={!employee}
@@ -202,6 +219,29 @@ function StaffForm({ employee, initialRole, close, saved }: {
         setAssigned(next);
       }}
         label={role === 'MANAGER' ? t("Cửa hàng và chi nhánh được phép vào") : t("Chi nhánh làm việc")}/>
+      {canIssueCounter && <fieldset><legend>{t('Tài khoản quầy')}</legend>
+        <label className="check"><input type="checkbox" checked={counterEnabled} disabled={action.pending}
+          onChange={event => setCounterEnabled(event.target.checked)}/>{t('Cho phép đăng nhập tại quầy')}</label>
+        {counterEnabled ? <>
+          <p className="muted">{t('Chỉ dùng các chức năng phục vụ và thu ngân tại chi nhánh đã chọn. Không được vào Quản lý doanh nghiệp.')}</p>
+          <div className="columns">
+            <label>{t('Tên đăng nhập quầy')}<input name="counterUsername" required minLength={3} maxLength={40}
+              autoCapitalize="none" autoComplete="off" spellCheck={false} pattern="[a-zA-Z][a-zA-Z0-9._\-]{2,39}"
+              defaultValue={employee?.user?.counterUsername} placeholder="quay01"/>
+              <small>{t('Bắt đầu bằng chữ cái không dấu, có thể thêm số, dấu chấm, gạch dưới hoặc gạch ngang.')}</small></label>
+            <label>{t('Chi nhánh đăng nhập')}<select name="counterBranch" required defaultValue={employee?.counterBranchId ?? branch.id}>
+              {payBranches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select></label>
+          </div>
+          <div className="columns">
+            <label>{t(employee?.counterBranchId ? 'Mật khẩu mới' : 'Mật khẩu đăng nhập')}<input name="counterPassword" type="password"
+              required={!employee?.counterBranchId} minLength={12} maxLength={128} autoComplete="new-password"/></label>
+            <label>{t('Nhập lại mật khẩu')}<input name="counterConfirm" type="password"
+              required={!employee?.counterBranchId} minLength={12} maxLength={128} autoComplete="new-password"/></label>
+          </div>
+          <small>{t(employee?.counterBranchId ? 'Để trống để giữ mật khẩu. Đổi thông tin đăng nhập sẽ đăng xuất các phiên cũ.' : 'Ít nhất 12 ký tự.')}</small>
+        </> : employee?.counterBranchId && <p className="notice">{t('Lưu hồ sơ sẽ thu hồi tài khoản quầy và đăng xuất nhân viên.')}</p>}
+      </fieldset>}
       <fieldset><legend>{t('Lương')}</legend>
         {payBranch ? <>
           {payBranches.length > 1 ? <label>{t('Chi nhánh áp dụng đơn giá')}

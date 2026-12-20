@@ -160,3 +160,29 @@ td.row-actions { white-space: nowrap; }
   .admin-account { flex: 1; justify-content: space-between; }
   .admin-account > div { min-width: 0; }
 }
+
+/* Fit controls to the available panel, including the recovery form and drawers. */
+@media screen {
+  body { overflow-wrap: anywhere; }
+  :where(.admin-shell > *, .admin-content, .card, form, fieldset, label, input, textarea, select,
+    .list-row > *, .actions > *, .filters > *, .desk-section-header > *, .platform-facts > div) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .admin-auth, .admin-mobile-drawer[open], .platform-profile { grid-template-columns: minmax(0, 1fr); }
+  .admin-account { min-width: 0; flex-wrap: wrap; }
+  .admin-account > div { flex: 1 1 9rem; min-width: 0; }
+  .admin-top, .list-row { flex-wrap: wrap; }
+  .admin-menu-group a svg, .button svg, .plain svg, h2 svg { flex-shrink: 0; }
+  .badge, .button, .plain { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+  .business-dialog { overscroll-behavior: contain; }
+  .table-wrap { overscroll-behavior-x: contain; }
+  .table-wrap table { min-width: min-content; }
+  .table-wrap td:not(.row-actions) { min-width: 7rem; }
+  @media (max-width: 480px) {
+    .admin-login, .business-dialog, .admin-content .card { padding: 13px; }
+    .filters > label, .filters > .search { flex: 1 1 100%; }
+    .filters select { width: 100%; }
+    .business-dialog .actions > :is(.button, .plain) { flex: 1 1 8rem; }
+  }
+}

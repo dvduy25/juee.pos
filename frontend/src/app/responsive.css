@@ -1,0 +1,123 @@
+/* Screen-only sizing. Keep receipts and ticket print dimensions independent. */
+@media screen {
+  :where(.desk-frame, .auth, .access-page, .guest-content, .booking-page, .landing, .member-kiosk-page, dialog) {
+    overflow-wrap: anywhere;
+  }
+  :where(form, fieldset, label, input, textarea, select, legend, .columns > *, .form-grid > *, .actions,
+    .desk-section-header > *, .business-panel > *, .list-row > *, .company-section-head > *,
+    .staff-identity-avatar > div, .menu-list-panel > *, .service-split > *, .company-split > *) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  :where(input, select, textarea, button) { font-family: inherit; }
+  :where(input, select) { text-overflow: ellipsis; }
+  :where(input[type="file"]) { white-space: nowrap; overflow: hidden; }
+  :where(input[type="checkbox"], input[type="radio"], button > svg, .plain > svg, h2 > svg) { flex-shrink: 0; }
+  :where(button, .plain, .button, summary, .badge, .company-entity, .booking-public-header > *) { max-inline-size: 100%; }
+  :where(button, .plain, .button, summary) { overflow-wrap: anywhere; }
+  .actions, .auth-header, .landing footer, .booking-public-header, .guest-item-price,
+  .table-directory-actions, .staff-calendar-nav, .warehouse-count-totals > div { flex-wrap: wrap; }
+  .badge { white-space: normal; line-height: 1.35; }
+  .business-panel, .staff-identity-fields, .member-kiosk-page, .auth { grid-template-columns: minmax(0, 1fr); }
+  .business-dialog form > .columns, .business-dialog fieldset > .columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
+  }
+  .business-dialog .desk-section-header h2 { flex: 1 1 12rem; min-width: 0; }
+  .business-dialog > .desk-section-header > button { margin-inline-start: auto; }
+  .staff-identity-fields .staff-identity-avatar { flex-wrap: wrap; }
+  .staff-identity-fields .staff-identity-avatar label { flex: 1 1 15rem; }
+  .desk-content :is(.table-wrap, .company-table-wrap, .hotel-calendar-scroll) {
+    min-width: 0; max-width: 100%; overscroll-behavior-x: contain;
+  }
+  .company-table :is(th, td):first-child { white-space: normal; min-width: 9rem; }
+  .desk-sidebar nav, .desk-drawer-body nav, .desk-nav-group a > span { min-width: 0; }
+  .desk-drawer[open] { grid-template-columns: minmax(0, 1fr); }
+  .branch-picker-selects, .branch-picker-selects select { min-width: 0; }
+  .desk-account .desk-icon { min-height: 36px; }
+  .desk-content :is(input, select, textarea, button, [id]) { scroll-margin-top: calc(var(--header-height) + 12px); }
+
+  /* The catalog can be a narrow pane even on desktop. */
+  .counter-workspace .pos-catalog { container: catalog / inline-size; }
+  .scan-controls .button, .scan-controls .plain { justify-content: center; }
+  .scan-controls :is(.button, .plain) { min-height: 42px; }
+  .pos-catalog :is(.menu-toolbar, .menu-filters, .product-tile button) { max-width: 100%; }
+  .pos-catalog .product-tile { grid-template-columns: minmax(0, 1fr); }
+  .pos-catalog .product-tile > strong { line-height: 1.35; }
+  .counter-workspace .pos-catalog .product-tile button small { grid-column: 1 / -1; }
+  .product-tile button strong del { display: inline-block; margin-inline-start: 0; }
+  @container catalog (max-width: 485px) {
+    .counter-workspace .pos-catalog .product-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 141px), 1fr)); gap: 10px;
+    }
+    .counter-workspace .pos-catalog .product-tile { padding: 9px; }
+    .counter-workspace .pos-catalog .product-tile > strong { font-size: 15px; }
+    .scan-controls > label { flex-basis: 100%; }
+    .scan-controls > :is(.plain, .button) { flex: 1 1 7rem; padding-inline: 6px; }
+    .counter-workspace .menu-filters :is(input, select) { min-height: 40px; }
+    .menu-search svg { top: 50%; transform: translateY(-50%); }
+  }
+  @container catalog (max-width: 315px) {
+    .counter-workspace .menu-toolbar .pos-cart-link { margin-left: 0; }
+    .pos-catalog .menu-toolbar > .plain { flex-grow: 1; }
+  }
+  @media (min-width: 931px) and (max-width: 1130px) {
+    .desk-frame { grid-template-columns: 196px minmax(0, 1fr); --page-gutter: 14px; }
+    .desk-top .desk-username { display: none; }
+    .desk-top .branch-picker-selects { gap: 12px; }
+    .desk-sidebar { padding-inline: 9px; }
+  }
+  @media (max-width: 930px) {
+    .desk-top .desk-where:has(.branch-picker-selects) { display: none; }
+  }
+  @media (max-width: 600px) {
+    .desk-frame { --page-gutter: clamp(10px, 3.5vw, 16px); }
+    .desk-section-header > .actions:not(.menu-toolbar) { width: 100%; gap: 6px; }
+    .desk-section-header > .actions:not(.menu-toolbar) > :is(.plain, .button) { flex: 1 1 8rem; }
+    .company-filters > label { flex-basis: 10rem; }
+    .service-workspace :is(.business-panel, .payment-empty) { padding: 13px; }
+    .desk-frame :is(.button, .plain) { line-height: 1.4; }
+    .desk-section-header > h2, .list-row > :first-child { overflow-wrap: anywhere; }
+    .company-split .warehouse-count-panel, .guest-menu-tools { scroll-margin-top: calc(var(--header-height) + 8px); }
+    .company-stock-actions, .staff-week, .business-filters { max-width: 100%; }
+    .booking-public-header, .access-header { row-gap: 6px; }
+    .access-header { flex-wrap: wrap; }
+    .access-header-tools { margin-inline-start: auto; }
+    .access-title h1 { font-size: clamp(24px, 7.5vw, 30px); line-height: 1.2; }
+    .guest-venue-icon { align-self: start; }
+    .guest-order-page .guest-top { align-items: start; }
+    .guest-heading h1 { line-height: 1.2; }
+    .guest-item-price .guest-add { margin-inline-start: auto; }
+  }
+  @media (max-width: 420px) {
+    .guest-top .access-header-tools .language-switch svg { display: none; }
+    .guest-top .guest-venue { grid-template-columns: minmax(0, 1fr); }
+    .guest-top .guest-venue-icon { display: none; }
+    .guest-cart-bar .guest-cart-bar-icon { display: none; }
+    .branch-selection-entry.card { gap: 8px; padding: 10px; }
+    .branch-selection-entry .setup-icon { width: 36px; height: 36px; }
+    .business-dialog:not(.menu-photo-fullscreen) { padding: 13px; }
+    .retail-edit-line { grid-template-columns: minmax(0, 1fr) auto; }
+    .retail-edit-line > :first-child { grid-column: 1 / -1; }
+    .staff-calendar-grid { gap: 3px; }
+    .staff-calendar-day { padding: 2px; min-width: 0; align-items: center; }
+    .staff-calendar-number { max-width: 100%; }
+    .staff-calendar-counts { justify-content: center; }
+    .member-visit-time { justify-items: start; margin-left: 0; }
+    .hotel-state-icon { width: 30px; height: 30px; }
+    .hotel-queue-tabs { flex-wrap: wrap; }
+  }
+  @media (max-width: 350px) {
+    .desk-drawer[open] { width: min(295px, 95vw); }
+    .access-sheet { padding: 16px; }
+    .auth-card { padding: 15px; }
+    .hotel-status-summary, .guest-cart-row { grid-template-columns: minmax(0, 1fr); }
+    .guest-cart-row > button { justify-self: start; }
+    .guest-dish-footer .button { flex-basis: 100%; }
+  }
+  @media (max-height: 540px) {
+    .desk-frame:has(.company-content) .desk-sidebar { overflow-y: auto; }
+    .desk-sidebar:has(.company-navigation-footer) > nav { flex: none; overflow-y: visible; }
+    .counter-workspace .pos-catalog > .desk-section-header, .service-side, .warehouse-count-panel,
+    .guest-sidebar, .guest-menu-tools { position: static; }
+  }
+}

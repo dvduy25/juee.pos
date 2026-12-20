@@ -27,12 +27,15 @@ const users = new Schema({
   registrationIdDigest: { type: String, select: false }, citizenIdIssuedOn: { type: String, select: false }, registrationPhoneVerifiedAt: Date,
   emailVerifiedAt: Date, emailVerificationRequired: Boolean, lastLoginAt: Date, trialStartedAt: Date, tenantWriteToken: String,
   managedByTenantId: { type: Schema.Types.ObjectId, select: false },
+  counterUsername: { type: String, select: false },
   locked: { type: Boolean, default: false },
 }, { collection: 'User', timestamps: true });
 users.index({ googleSubject: 1 }, { unique: true, partialFilterExpression: { googleSubject: { $type: 'string' } } });
 export const zaloSubjectIndex = { unique: true, partialFilterExpression: { zaloSubject: { $type: 'string' } } };
 users.index({ zaloSubject: 1 }, zaloSubjectIndex);
 export const accountEmailIndex = { name: 'user_email_unique', unique: true, sparse: true };
+export const counterUsernameIndex = { unique: true, partialFilterExpression: { counterUsername: { $type: 'string' } } };
+users.index({ counterUsername: 1 }, counterUsernameIndex);
 users.index({ email: 1 }, accountEmailIndex);
 export const registrationPhoneIndex = { unique: true, partialFilterExpression: { registrationPhone: { $type: 'string' } } };
 users.index({ registrationPhone: 1 }, registrationPhoneIndex);
@@ -330,6 +333,7 @@ export const AdmissionTicket = model('AdmissionTicket', admissionTickets);
 
 export const staffShiftKinds = ['FIXED', 'FLEXIBLE'] as const;
 const memberships = new Schema({
+  counterBranchId: Schema.Types.ObjectId,
   userId: Schema.Types.ObjectId, tenantId: { ...id, index: true }, role: { type: String, enum: roles, required: true },
   branchIds: ids, disabled: { type: Boolean, default: false },
   staffName: String, phone: String, position: String, specialty: String, certifications: String, archivedAt: Date,

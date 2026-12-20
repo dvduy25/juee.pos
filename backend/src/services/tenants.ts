@@ -23,8 +23,13 @@ export function subscriptionStatus(status: string, simulated?: boolean | null) {
   return status === 'ACTIVE' && simulated && !simulatedSubscriptionsEnabled() ? 'PENDING' : status;
 }
 
-export async function tenantMembership(userId: string, tenantId: string | Types.ObjectId, session?: ClientSession) {
-  const membership = await Membership.findOne({ tenantId, userId, role: { $in: loginRoles }, disabled: { $ne: true }, archivedAt: null })
+export function counterAssignment(branchId: Types.ObjectId) {
+  return { counterBranchId: branchId, branchIds: branchId, role: { $nin: loginRoles } };
+}
+
+export async function tenantMembership(userId: string, tenantId: string | Types.ObjectId, session?: ClientSession, counterBranch?: Types.ObjectId) {
+  const membership = await Membership.findOne({ tenantId, userId, disabled: { $ne: true }, archivedAt: null,
+    ...(counterBranch ? counterAssignment(counterBranch) : { role: { $in: loginRoles } }) })
     .session(session ?? null).lean();
   const tenant = membership && await Tenant.findOne({ _id: tenantId, locked: { $ne: true } }).session(session ?? null).lean();
   if (!membership || !tenant) throw new ForbiddenException();

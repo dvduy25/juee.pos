@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { hash } from 'argon2';
 import mongoose from 'mongoose';
 
 const cloudPort = process.env.TEST_DESKTOP_CLOUD_PORT || '14109';
@@ -120,6 +121,12 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     const variantId = new mongoose.Types.ObjectId();
     const itemId = new mongoose.Types.ObjectId();
     const otherId = new mongoose.Types.ObjectId();
+    const cashierId = new mongoose.Types.ObjectId();
+    const counter = { username: 'staff-' + nonce, password: randomBytes(16).toString('hex') };
+    await cloudDbClient.collection('User').insertOne({ _id: cashierId, name: 'Thu ngân', counterUsername: counter.username,
+      managedByTenantId: ownedId, passwordHash: await hash(counter.password) });
+    await cloudDbClient.collection('Membership').insertOne({ tenantId: ownedId, userId: cashierId, role: 'CASHIER',
+      branchIds: [branchId], counterBranchId: branchId });
     await cloudDbClient.collection('Tenant').insertOne({ _id: otherId, name: 'Cửa hàng quản lý hộ' });
     await cloudDbClient.collection('Membership').insertOne({ userId: ownerId, tenantId: otherId, role: 'MANAGER' });
     await cloudDbClient.collection('products').insertMany([
@@ -163,6 +170,7 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
 
     downloadServer = launch(downloadDb, download, downloadPort, true, downloadControlDb);
     await ready(download);
+    assert.equal((await request(download, '/auth/login', 'POST', counter)).status, 403);
     const downloadLogin = await expectStatus(await request(download, '/auth/login', 'POST', credentials), 201);
     const checked = { backup: null, web: { stores: 1, branches: 2 } };
     assert.deepEqual(await expectStatus(await request(download, '/desktop-backups/check', 'POST', { password }, downloadLogin.accessToken), 200), checked);
@@ -178,7 +186,10 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     assert.deepEqual((await downloadedDb.collection('products').distinct('name')).sort(), ['Cơm kiểm tra', 'Hàng của chủ cửa hàng']);
     const webImage = await downloadedDb.collection('products', { promoteBuffers: true }).findOne({ tenantId: ownedId });
     assert.equal(webImage?.imageFile.bytes.toString(), 'test image');
-    assert.equal(await downloadedDb.collection('User').countDocuments(), 1);
+    assert.equal(await downloadedDb.collection('User').countDocuments(), 2);
+    const roster = await downloadedDb.collection('User').findOne({ _id: cashierId });
+    assert.equal(roster?.counterUsername, counter.username);
+    assert.equal(roster?.passwordHash, undefined);
     assert.equal((await downloadedDb.collection('User').findOne({ _id: ownerId }))?.passwordHash, undefined);
     assert.equal(await downloadedDb.collection('businessaisettings').countDocuments(), 0);
     assert.equal(await downloadedDb.collection('Session').countDocuments(), 0);
@@ -190,6 +201,11 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     downloadServer = launch(downloadStaged!, download, downloadPort, true, downloadControlDb);
     await ready(download);
     const imported = await expectStatus(await request(download, '/auth/login', 'POST', credentials), 201);
+    const cashier = await expectStatus(await request(download, '/auth/login', 'POST', counter), 201);
+    const employee = await expectStatus(await request(download, '/auth/me', 'GET', undefined, cashier.accessToken), 200);
+    assert.equal(employee.counterOnly, true);
+    assert.deepEqual(employee.staffMode, androidScope);
+    assert.equal((await request(download, '/desktop-backups/status', 'GET', undefined, cashier.accessToken)).status, 403);
     const importedStores = await expectStatus(await request(download, '/tenants', 'GET', undefined, imported.accessToken), 200);
     assert.deepEqual(importedStores.map((entry: { tenant: { name: string } }) => entry.tenant.name), ['Cửa hàng chỉ có trên web']);
     assert.deepEqual(await expectStatus(await request(local, '/desktop-backups/check', 'POST', { password }, token), 200), checked);
@@ -287,7 +303,8 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     const firstHeld = await localPost(checkoutPath, smallSale);
     const secondHeld = await localPost(checkoutPath, smallSale);
     const independentSale = { items: [{ variantId: String(independentVariant), quantity: 1 }], method: 'CASH', expectedTotal: 10000 };
-    const independentLocal = await localPost(checkoutPath, independentSale);
+    const independentLocal = await expectStatus(await request(download, checkoutPath, 'POST', independentSale,
+      cashier.accessToken, undefined, { 'Idempotency-Key': randomUUID() }), 201);
     cloudServer = launch(cloudDb, cloud, cloudPort);
     await ready(cloud);
     const retailQueuePath = `/desktop-backups/sync/${ownedId}/${branchId}`;
@@ -374,6 +391,12 @@ test('desktop restores private backups and synchronizes paid checkout after a ne
     await ready(cloud);
     await until(async () => (await backupCollection.findOne({ _id: registered.id }))?.size > 8 * 1024 * 1024, 'Large backup after reconnect did not arrive');
     await until(async () => !(await control.findOne({ _id: 'workspace' }))?.automatic?.lastError, 'Automatic backup did not clear the connection error');
+    // The manifest is committed before the archive files are closed. Wait for the same
+    // ready state as the settings screen before asking to disable automatic backup.
+    await until(async () => {
+      const status = await expectStatus(await request(local, '/desktop-backups/status', 'GET', undefined, token), 200);
+      return status.automatic && status.savedAt && !status.running && !status.automaticError;
+    }, 'Automatic backup did not release the archive lock');
     assert.deepEqual(await expectStatus(await request(local, '/desktop-backups/automatic', 'POST', { enabled: false }, token), 200), { enabled: false });
     assert.equal(await client.db(cloudDb).collection('DesktopCloudGrant').countDocuments(), 0);
 

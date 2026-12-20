@@ -10,9 +10,9 @@ import type { ClientSession, Types } from 'mongoose';
 import { authenticator } from 'otplib';
 import { z } from 'zod';
 import { found, isDuplicate } from '../utils/db';
-import { accountEmail as email, accountPassword as password, accountPhone, label, objectId, read } from '../validators/common';
+import { accountEmail as email, accountPassword as password, accountPhone, counterUsername, label, objectId, read } from '../validators/common';
 import { transaction } from '../config/db';
-import { AccountToken, Branch, PlatformGrant, User, UserSession } from '../models';
+import { AccountToken, Branch, Membership, PlatformGrant, Tenant, User, UserSession, loginRoles } from '../models';
 import { canAdmin, canManageBranches } from '../middleware/policy';
 import { authenticate, sessionIssuer, sessionSurfaceFilter, signingSecret, verifyAdminOrigin, verifyOrigin, type SessionSurface } from '../middleware/auth';
 import { requestAccountLink, requireAccountMail, tokenDigest, verificationDigest } from '../services/account-email';
@@ -22,7 +22,7 @@ import { beginGoogle, beginGoogleSignup, exchangeGoogleCode, googleConfig, googl
   readGoogleFlow, readGoogleSignup } from '../services/google-auth';
 import { socialDestination } from '../services/social-auth';
 import { beginZalo, beginZaloSignup, exchangeZaloCode, readZaloFlow, readZaloSignup, zaloConfig, zaloCookie } from '../services/zalo-auth';
-import { desktopBindings, desktopCloudRequest, desktopCredentials, findDesktopCloudUser, openDesktopCloudAccount } from '../services/desktop-account';
+import { desktopBindings, desktopCloudRequest, desktopCounter, desktopCredentials, findDesktopCloudUser, openDesktopCloudAccount } from '../services/desktop-account';
 import { localDesktop } from '../services/desktop-mode';
 import { discardDesktopRecovery, offerDesktopRecovery } from '../services/desktop-recovery';
 
@@ -93,19 +93,50 @@ export async function consumeAdminOtp(grant: { _id: Types.ObjectId; totpSecret: 
   if (!used.matchedCount) throw new UnauthorizedException('Mã xác thực đã được dùng hoặc đã thay đổi. Hãy đợi mã tiếp theo.');
 }
 
+type CounterScope = { tenantId: Types.ObjectId; branchId: Types.ObjectId };
+
+async function counterScope(userId: Types.ObjectId, tenantId?: Types.ObjectId | null, session?: ClientSession) {
+  if (!tenantId) throw new UnauthorizedException();
+  const member = await Membership.findOne({ tenantId, userId, role: { $nin: loginRoles }, disabled: { $ne: true }, archivedAt: null })
+    .select('branchIds counterBranchId').session(session ?? null).lean();
+  const branchId = member?.counterBranchId;
+  if (!branchId || !member.branchIds.some(id => id.equals(branchId)) ||
+      !await Tenant.exists({ _id: tenantId, locked: { $ne: true } }).session(session ?? null) ||
+      !await Branch.exists({ _id: branchId, tenantId }).session(session ?? null)) throw new UnauthorizedException();
+  await requireBusinessAvailable(tenantId, session);
+  return { tenantId, branchId };
+}
+
+async function sessionAllowed(userId: Types.ObjectId, staffMode?: CounterScope | null) {
+  if (staffMode) {
+    const user = await User.findById(userId).select('+counterUsername +managedByTenantId').lean();
+    if (user?.counterUsername) {
+      const scope = await counterScope(userId, user.managedByTenantId);
+      return scope.tenantId.equals(staffMode.tenantId) && scope.branchId.equals(staffMode.branchId);
+    }
+  }
+  return canSignIntoBusinessAccount(userId);
+}
+
 async function loginSession(req: Request, res: Response, body: unknown, surface: SessionSurface) {
   const admin = surface === 'admin';
   if (admin) verifyAdminOrigin(req);
   else verifyOrigin(req);
   const credentials = z.object({ email, password }).strict();
   const phoneCredentials = z.object({ phone: accountPhone, password }).strict();
-  const input = admin ? read(credentials.extend({ otp: authenticatorCode }), body) : read(z.union([phoneCredentials, credentials]), body);
-  const cloud = !admin && localDesktop ? await openDesktopCloudAccount(read(desktopCredentials, body)) : undefined;
+  const counterCredentials = z.object({ username: counterUsername, password }).strict();
+  const input = admin ? read(credentials.extend({ otp: authenticatorCode }), body) : read(z.union([phoneCredentials, credentials, counterCredentials]), body);
+  const counter = 'username' in input;
+  const remote = localDesktop && counter ? await desktopCounter(input) : undefined;
+  const cloud = !admin && !counter && localDesktop ? await openDesktopCloudAccount(read(desktopCredentials, body)) : undefined;
   let recoveryOffered = false;
   try {
     const user = cloud ? await findDesktopCloudUser(cloud.account, input.password) :
-      await User.findOne('phone' in input ? { registrationPhone: input.phone } : { email: input.email });
-    if (!user?.passwordHash || user.locked || (!cloud && !await verify(user.passwordHash, input.password))) {
+      await User.findOne(counter ? { counterUsername: input.username } : 'phone' in input ? { registrationPhone: input.phone } : { email: input.email })
+        .select('+counterUsername +managedByTenantId');
+    if (remote && (!user || user.id !== remote.id)) throw new ForbiddenException('Hãy nhờ chủ cửa hàng tải lại dữ liệu chi nhánh từ web.');
+    if (!user || user.locked || !!user.counterUsername !== counter ||
+        (!remote && (!user.passwordHash || (!cloud && !await verify(user.passwordHash, input.password))))) {
       throw new UnauthorizedException('Thông tin đăng nhập không hợp lệ');
     }
     const grant = await PlatformGrant.findOne({ userId: user._id });
@@ -120,16 +151,23 @@ async function loginSession(req: Request, res: Response, body: unknown, surface:
     const refresh = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + sessionLifetimes[surface]);
     const session = await transaction(async session => {
-      if (admin && grant) {
+      let staffMode: CounterScope | undefined;
+      if (counter) {
+        staffMode = await counterScope(user._id, user.managedByTenantId, session);
+        if (remote && (!staffMode.tenantId.equals(remote.staffMode.tenantId) || !staffMode.branchId.equals(remote.staffMode.branchId))) {
+          throw new ForbiddenException('Hãy nhờ chủ cửa hàng tải lại dữ liệu chi nhánh từ web.');
+        }
+      } else if (admin && grant) {
         await consumeAdminOtp(grant, Math.floor(otpTime / 30_000), session);
       } else if (!await canSignIntoBusinessAccount(user._id, session)) {
         throw new ForbiddenException('Cửa hàng chỉ cấp quyền đăng nhập cho chủ doanh nghiệp và quản lý.');
       }
-      const updated = await User.updateOne({ _id: user._id, locked: { $ne: true }, passwordHash: user.passwordHash },
+      const updated = await User.updateOne({ _id: user._id, locked: { $ne: true }, passwordHash: user.passwordHash,
+        ...(counter && { counterUsername: input.username }) },
         { $set: { lastLoginAt: new Date() } }, { session });
       if (!updated.matchedCount) throw new UnauthorizedException();
       return UserSession.insertOne({ userId: user._id, refreshHash: digest(refresh), expiresAt, mfa: admin, surface,
-        desktopVerified: cloud ? true : undefined }, { session });
+        staffMode, desktopVerified: cloud || remote ? true : undefined }, { session });
     });
     if (cloud) recoveryOffered = await offerDesktopRecovery(session.id, cloud).catch(() => false);
     return sessionResponse(res, session.id, refresh, expiresAt, undefined, surface);
@@ -186,7 +224,7 @@ async function refreshSession(req: Request, res: Response, surface: SessionSurfa
   const previous = await UserSession.findOne({ refreshHash, ...sessionSurfaceFilter(surface), expiresAt: { $gt: new Date() } });
   if (!previous || !await User.exists({ _id: previous.userId, locked: { $ne: true } })) throw new UnauthorizedException();
   const grant = await PlatformGrant.findOne({ userId: previous.userId }).select('permissions').lean();
-  if (surface === 'admin' ? !canAdmin(previous.mfa, grant?.permissions ?? [], 'platform.read') : grant || !await canSignIntoBusinessAccount(previous.userId)) {
+  if (surface === 'admin' ? !canAdmin(previous.mfa, grant?.permissions ?? [], 'platform.read') : grant || !await sessionAllowed(previous.userId, previous.staffMode)) {
     throw new UnauthorizedException();
   }
   // Android can terminate after the API returns a rotated cookie and before WebView persists it.
@@ -461,10 +499,11 @@ export class AuthController {
 
   @Get('me')
   async me(@Req() req: Request) {
-    const { user, staffMode, selectedBranch } = await authenticate(req);
-    if (!await canSignIntoBusinessAccount(user._id)) throw new UnauthorizedException();
+    const { user, staffMode, selectedBranch, counterOnly } = await authenticate(req);
+    if (!await sessionAllowed(user._id, staffMode)) throw new UnauthorizedException();
     const hasPassword = !!await User.exists({ _id: user._id, passwordHash: { $type: 'string', $ne: '' } });
-    return { id: user.id, name: user.name, email: user.email, phone: user.registrationPhone, hasPassword, staffMode, selectedBranch };
+    return { id: user.id, name: user.name, email: user.email, phone: user.registrationPhone, hasPassword, staffMode, selectedBranch,
+      ...(counterOnly && { counterOnly: true }) };
   }
 
   @Get('site-account')
@@ -472,12 +511,12 @@ export class AuthController {
     const token = cookieToken(req, 'customer');
     if (!token) return { name: null };
     const session = await UserSession.findOne({ refreshHash: digest(token), ...sessionSurfaceFilter('customer'),
-      expiresAt: { $gt: new Date() } }).select('userId').lean();
+      expiresAt: { $gt: new Date() } }).select('userId staffMode').lean();
     if (!session) return { name: null };
     const [user, grant, allowed] = await Promise.all([
       User.findOne({ _id: session.userId, locked: { $ne: true } }).select('name').lean(),
       PlatformGrant.exists({ userId: session.userId }),
-      canSignIntoBusinessAccount(session.userId),
+      sessionAllowed(session.userId, session.staffMode).catch(() => false),
     ]);
     return { name: !grant && allowed ? user?.name ?? null : null };
   }
@@ -522,6 +561,7 @@ export class AuthController {
     ]), body);
     return transaction(async session => {
       const current = await authenticate(req, { session });
+      if (current.counterOnly) throw new ForbiddenException('Tài khoản này chỉ được dùng tại quầy.');
       const user = found(await User.findById(current.userId).session(session).select('passwordHash').lean());
       const confirmedHash = requirePassword(user.passwordHash);
       if (input.mode === 'STAFF') {

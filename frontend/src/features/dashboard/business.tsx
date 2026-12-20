@@ -231,9 +231,10 @@ function BusinessLayout(props: WorkspaceLayoutProps) {
   </div>;
 
   const Layout = company ? CompanyLayout : BranchLayout;
-  const canSwitch = staffMode || (active && branch && (member?.role === 'OWNER' || member?.role === 'MANAGER'));
+  const canSwitch = !props.user.counterOnly && (staffMode || (active && branch && (member?.role === 'OWNER' || member?.role === 'MANAGER')));
   const accountSecurityHref = staffMode || security ? undefined : !member ? '/dashboard/security' :
     member.role === 'MANAGER' || !active ? '/dashboard/company/security' : undefined;
+  if (props.user.counterOnly && company) redirect('/dashboard');
   if (company && !error && (staffMode || !member)) return <CompanyLayout {...props} mode={mode} picker={null} navigation={null}>
     <section className="card desk-empty"><h1>{t("Quản lý doanh nghiệp")}</h1>
       <p>{t("Hãy dùng tài khoản chủ doanh nghiệp hoặc tài khoản quản lý được giao chi nhánh.")}</p>

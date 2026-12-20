@@ -1,0 +1,66 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Private versioned storage for JUEE POS encrypted backups. Retains new versions under S3 Object Lock for 30 days.",
+  "Resources": {
+    "Archive": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": { "Rules": [{ "ObjectOwnership": "BucketOwnerEnforced" }] },
+        "VersioningConfiguration": { "Status": "Enabled" },
+        "ObjectLockEnabled": true,
+        "ObjectLockConfiguration": {
+          "ObjectLockEnabled": "Enabled",
+          "Rule": { "DefaultRetention": { "Mode": "COMPLIANCE", "Days": 30 } }
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [{ "ServerSideEncryptionByDefault": { "SSEAlgorithm": "AES256" } }]
+        }
+      }
+    },
+    "RequireTLS": {
+      "Type": "AWS::S3::BucketPolicy",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "Bucket": { "Ref": "Archive" },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [{ "Fn::GetAtt": ["Archive", "Arn"] }, { "Fn::Sub": "${Archive.Arn}/*" }],
+            "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+          }]
+        }
+      }
+    },
+    "UploaderPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:PutObjectRetention", "s3:GetObjectRetention"],
+            "Resource": { "Fn::Sub": "${Archive.Arn}/juee/*.juee-backup" }
+          }]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Bucket": { "Value": { "Ref": "Archive" } },
+    "Region": { "Value": { "Ref": "AWS::Region" } },
+    "Owner": { "Value": { "Ref": "AWS::AccountId" } },
+    "UploaderPolicyArn": { "Value": { "Ref": "UploaderPolicy" } }
+  }
+}

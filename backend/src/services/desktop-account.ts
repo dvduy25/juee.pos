@@ -43,7 +43,9 @@ export async function desktopCloudRequest(path: string, options: CloudOptions = 
   return response;
 }
 
-export async function openDesktopCloudAccount(credentials: Credentials): Promise<DesktopCloudAccount> {
+type CounterCredentials = { username: string; password: string };
+
+async function verifiedCloudSession<T>(credentials: Credentials | CounterCredentials, schema: z.ZodType<T>) {
   const login = await desktopCloudRequest('/auth/login', { method: 'POST', data: credentials });
   const result = z.object({ accessToken: z.string().min(1).max(8192) }).safeParse(await login.json().catch(() => null));
   if (!result.success) throw new BadGatewayException('Máy chủ cloud trả về phiên đăng nhập không hợp lệ.');
@@ -51,13 +53,26 @@ export async function openDesktopCloudAccount(credentials: Credentials): Promise
   const close = () => { void desktopCloudRequest('/auth/logout', { method: 'POST', token, timeout: 5000 }).catch(() => {}); };
   try {
     const account = await desktopCloudRequest('/auth/me', { token });
-    const parsed = profile.safeParse(await account.json().catch(() => null));
+    const parsed = schema.safeParse(await account.json().catch(() => null));
     if (!parsed.success) throw new BadGatewayException('Không đọc được tài khoản JUEE POS trên cloud.');
     return { account: parsed.data, token, close };
   } catch (cause) {
     close();
     throw cause;
   }
+}
+
+export function openDesktopCloudAccount(credentials: Credentials): Promise<DesktopCloudAccount> {
+  return verifiedCloudSession(credentials, profile);
+}
+
+// Verify the branch on the web without binding the desktop to a cashier or caching a password.
+export async function desktopCounter(credentials: CounterCredentials) {
+  const verified = await verifiedCloudSession(credentials, z.object({
+    id: objectId, counterOnly: z.literal(true), staffMode: z.object({ tenantId: objectId, branchId: objectId }),
+  }));
+  verified.close();
+  return verified.account;
 }
 
 export async function withDesktopCloudAccount<T>(credentials: Credentials, use: (user: Profile, token: string) => Promise<T>) {
