@@ -13,7 +13,8 @@ const project = path.dirname(desktop);
 const output = path.join(desktop, 'dist');
 const cache = process.env.JUEE_DESKTOP_CACHE || path.join(homedir(), '.cache', 'juee-pos-desktop');
 const electronVersion = '45.7.0';
-const edition = '0.2.8';
+const edition = process.env.JUEE_VERSION || '0.2.8';
+if (!/^\d+\.\d+\.\d+$/.test(edition)) throw new Error('Expected JUEE_VERSION in x.y.z format');
 const title = 'JUEE POS Offline';
 const configurations = {
   mac: { platform: 'darwin', arch: 'arm64', checksum: '6ccded869a1211225ae94258a0988429fe02aedbdafd979e09fb91c9445a01b3' },
@@ -165,6 +166,7 @@ async function packageMac(stage, archive, config, deps) {
   await symlink('/Applications', path.join(disk, 'Applications'));
   const result = path.join(output, 'JUEE-POS-Offline-macOS-arm64.dmg');
   run('hdiutil', ['create', '-ov', '-fs', 'APFS', '-format', 'UDZO', '-volname', title, '-srcfolder', disk, result]);
+  run('hdiutil', ['verify', result]);
   return result;
 }
 
@@ -181,6 +183,7 @@ async function packageWindows(stage, archive, config, deps) {
   const zipped = path.join(stage, 'distribution.zip');
   run('zip', ['-q', '-9', '-r', zipped, title, installer], { cwd: stage });
   await rename(zipped, result);
+  run('unzip', ['-tq', result]);
   return result;
 }
 

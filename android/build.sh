@@ -5,24 +5,15 @@ project="$(cd "$(dirname "$0")" && pwd)"
 sdk="${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
 jdk="${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
 tools="$sdk/build-tools/35.0.0"
-platform="$sdk/platforms/android-35/android.jar"
+platform="$sdk/platforms/android-${JUEE_ANDROID_PLATFORM:-35}/android.jar"
 signing="$project/signing"
 dist="${JUEE_ANDROID_OUTPUT_DIR:-$project/dist}"
 stage="$(mktemp -d "${TMPDIR:-/tmp}/juee-apk-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 umask 077
-mkdir -p "$signing" "$dist" "$stage/classes" "$stage/dex" "$stage/res/mipmap"
+mkdir -p "$dist" "$stage/classes" "$stage/dex" "$stage/res/mipmap"
 cp -R "$project/res/." "$stage/res/"
-if [[ ! -s "$signing/password" ]]; then
-  openssl rand -hex 24 > "$signing/password"
-fi
-export JUEE_ANDROID_KEY_PASSWORD
-JUEE_ANDROID_KEY_PASSWORD="$(cat "$signing/password")"
-if [[ ! -s "$signing/release.p12" ]]; then
-  "$jdk/bin/keytool" -genkeypair -keystore "$signing/release.p12" -storetype PKCS12 -storepass:env JUEE_ANDROID_KEY_PASSWORD \
-    -keyalg RSA -keysize 3072 -validity 10000 -alias juee-pos -dname 'CN=JUEE POS' >/dev/null
-fi
-sips -z 192 192 "$project/../website/src/assets/mark.png" --out "$stage/res/mipmap/mark.png" >/dev/null
+(cd "$project/.." && node -e 'require("sharp")("website/src/assets/mark.png").resize(192,192).png().toFile(process.argv[1])' "$stage/res/mipmap/mark.png")
 "$tools/aapt2" compile --dir "$stage/res" -o "$stage/resources.zip"
 link_options=()
 artifact="JUEE-POS-Android.apk"
@@ -33,7 +24,10 @@ if [[ -n "${JUEE_ANDROID_FULL_BUNDLE:-}" ]]; then
   for library in libjuee_native_node.so libjuee_qemu.so libjuee_mongo.so libjuee_argon2.so; do
     test -s "$bundle/lib/arm64-v8a/$library"
   done
-  link_options=(-A "$bundle/assets" --version-code 11 --version-name 0.3.7 --replace-version)
+  version="${JUEE_VERSION:-0.3.7}"
+  code="${JUEE_VERSION_CODE:-11}"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[1-9][0-9]{0,9}$ && "$code" -le 2100000000 ]] || exit 1
+  link_options=(-A "$bundle/assets" --version-code "$code" --version-name "$version" --replace-version)
   artifact="JUEE-POS-Android-Full.apk"
 fi
 "$tools/aapt2" link --manifest "$project/AndroidManifest.xml" -I "$platform" --min-sdk-version 26 \
@@ -46,6 +40,16 @@ if [[ -n "${JUEE_ANDROID_FULL_BUNDLE:-}" ]]; then
   (cd "$bundle" && zip -q -r -9 "$stage/base.apk" lib/arm64-v8a)
 fi
 "$tools/zipalign" -f 4 "$stage/base.apk" "$stage/aligned.apk"
+if [[ "${JUEE_ANDROID_UNSIGNED:-}" == 1 ]]; then
+  mv "$stage/aligned.apk" "$dist/${artifact%.apk}-unsigned.apk"
+  exit 0
+fi
+if [[ ! -s "$signing/password" || ! -s "$signing/release.p12" ]]; then
+  echo 'Thiếu khóa ký gốc của JUEE POS. Dừng để tránh tạo APK không cài nâng cấp được.' >&2
+  exit 1
+fi
+export JUEE_ANDROID_KEY_PASSWORD
+JUEE_ANDROID_KEY_PASSWORD="$(cat "$signing/password")"
 "$tools/apksigner" sign --ks "$signing/release.p12" --ks-pass env:JUEE_ANDROID_KEY_PASSWORD \
   --out "$stage/signed.apk" "$stage/aligned.apk"
 "$tools/apksigner" verify --verbose "$stage/signed.apk"
